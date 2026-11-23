@@ -118,7 +118,16 @@
   .ts-detail{ flex-basis:100%; border-top:1px dashed var(--line); padding-top:8px; margin-top:2px; }
   .ts-row{ display:flex; gap:10px; align-items:flex-start; padding:6px 0; }
   .ts-row .t-text{ color:var(--muted); font-size:13.5px; margin-top:1px; }
-  .ts-row .btn{ margin-left:auto; flex-shrink:0; font-size:13px; padding:4px 12px; }
+  .ts-row .btn{ flex-shrink:0; font-size:13px; padding:4px 12px; }
+  .ts-acts{ margin-left:auto; display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end; }
+  .ts-del{ color:var(--muted) !important; }
+  .ts-item{ display:inline-flex; align-items:center; gap:2px; padding-right:4px; }
+  .ts-item-b{ border:none; background:transparent; color:inherit; font:inherit; padding:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  button.ts-item-b{ cursor:pointer; } button.ts-item-b:hover{ text-decoration:underline; }
+  .ts-x{ border:none; background:transparent; color:inherit; opacity:.55; cursor:pointer; font-size:15px; line-height:1; padding:0 4px; border-radius:999px; flex-shrink:0; }
+  .ts-x:hover{ opacity:1; background:rgba(0,0,0,.08); }
+  .ts-restore{ border:none; background:transparent; color:var(--muted-2); font-family:inherit; font-size:12.5px; cursor:pointer; padding:2px 4px; text-decoration:underline; white-space:nowrap; }
+  .ts-foot{ padding-top:6px; text-align:right; }
 
   /* ---- 전략 순위(옆 칸) ---- */
   .rk-total{ font-size:13.5px; color:var(--muted); margin-bottom:8px; }
@@ -1423,7 +1432,6 @@
             <option value="concentrated">모멘텀 + 집중투자(상위 2종목)</option>
             <option value="balanced_trailing">복합 균형형 + 트레일링스탑</option>
             <option value="balanced_regime">복합 균형형 + 시장상황 필터</option>
-            <option value="baseline">기준선(대조군, 조건 없음)</option>
           </select>
         </div>
       </div>
@@ -2389,28 +2397,41 @@
   }
 
   /* ---------------- 홈 "지금 할 일": 데이터가 끊겼는지, 점검할 때인지, 곧 휴장인지 ---------------- */
+  var homeTodos = [], homeTodoOpen = false;
   function loadHomeTodo(){
     var strip = document.getElementById('homeTodoStrip'), rk = document.getElementById('homeRank');
     if(!strip) return;
     fetch('/api/auto-trade-status?action=home').then(function(r){ return r.json().then(function(d){ if(!r.ok) throw new Error(d.error || '불러오지 못했어요.'); return d; }); }).then(function(d){
       // 지금 할 일: 위쪽 한 줄. 급한 것부터 짧은 제목만 보여주고, [자세히]를 누르면 설명과 버튼이 펼쳐져요.
       var status = '<span class="ts-status" title="분봉 데이터·장 상태">📊 분봉 '+(d.data.lastMinute ? escapeHtml(d.data.lastMinute.slice(5).replace('-', '/'))+'까지' : '없음')+' · '+(d.marketOpen ? '🟢 장중' : '장 닫힘')+'</span>';
+      homeTodos = d.todos;
+      var hiddenN = (d.hiddenTodos || []).length;
+      var restore = hiddenN ? '<button type="button" class="ts-restore" title="'+escapeHtml(d.hiddenTodos.map(function(h){ return h.title; }).join(' · '))+'">숨긴 알림 '+hiddenN+'개 다시 보기</button>' : '';
       if(!d.todos.length){
-        strip.innerHTML = '<span class="ts-label">지금 할 일</span><span class="ts-ok">👍 챙길 일이 없어요</span>' + status;
+        strip.innerHTML = '<span class="ts-label">지금 할 일</span><span class="ts-ok">👍 챙길 일이 없어요</span>' + restore + status;
         return renderRank(d);
       }
-      var items = d.todos.map(function(t){
+      // 줄의 알림마다 ×(지우기). 지운 알림은 상황이 바뀌면 다시 떠요.
+      var xBtn = function(i){ return '<button type="button" class="ts-x" data-todo-x="'+i+'" title="이 알림 지우기 (상황이 바뀌면 다시 떠요)" aria-label="알림 지우기">×</button>'; };
+      var items = d.todos.map(function(t, i){
         var tip = escapeHtml(t.title + ' — ' + t.text);
-        return t.go
-          ? '<button type="button" class="ts-item lv-'+t.level+'" data-todo-go="'+escapeHtml(t.go)+'" title="'+tip+'">'+t.icon+' '+escapeHtml(t.title)+' ›</button>'
-          : '<span class="ts-item lv-'+t.level+'" title="'+tip+'">'+t.icon+' '+escapeHtml(t.title)+'</span>';
+        var body = t.go
+          ? '<button type="button" class="ts-item-b" data-todo-go="'+escapeHtml(t.go)+'" title="'+tip+'">'+t.icon+' '+escapeHtml(t.title)+'</button>'
+          : '<span class="ts-item-b" title="'+tip+'">'+t.icon+' '+escapeHtml(t.title)+'</span>';
+        return '<span class="ts-item lv-'+t.level+'">'+body+xBtn(i)+'</span>';
       }).join('');
-      var detail = d.todos.map(function(t){
+      var detail = d.todos.map(function(t, i){
+        var fix = '';
+        if(t.fix && t.fix.type === 'copy') fix = '<button type="button" class="btn" data-todo-fix="'+i+'">'+escapeHtml(t.fix.label || '복사')+'</button>';
+        if(t.fix && t.fix.type === 'off') fix = '<button type="button" class="btn" data-todo-fix="'+i+'">'+escapeHtml(t.fix.label || '끄기')+'</button>';
         return '<div class="ts-row lv-'+t.level+'"><span>'+t.icon+'</span><div><b>'+escapeHtml(t.title)+'</b><div class="t-text">'+escapeHtml(t.text)+'</div></div>' +
-          (t.go ? '<button type="button" class="btn ghost" data-todo-go="'+escapeHtml(t.go)+'">'+(t.go.indexOf('trades:') === 0 ? '기록 보기' : '바로 가기')+'</button>' : '') + '</div>';
+          '<div class="ts-acts">' + fix +
+          (t.go ? '<button type="button" class="btn ghost" data-todo-go="'+escapeHtml(t.go)+'">'+(t.go.indexOf('trades:') === 0 ? '기록 보기' : '바로 가기')+'</button>' : '') +
+          '<button type="button" class="btn ghost ts-del" data-todo-x="'+i+'" title="상황이 바뀌면 다시 떠요">지우기</button></div></div>';
       }).join('');
       strip.innerHTML = '<span class="ts-label">지금 할 일 <b class="ts-count lv-'+d.todos[0].level+'">'+d.todos.length+'</b></span><div class="ts-items">'+items+'</div>' +
-        '<button type="button" class="ts-more" aria-expanded="false">자세히 ▾</button>' + status + '<div class="ts-detail" hidden>'+detail+'</div>';
+        '<button type="button" class="ts-more" aria-expanded="'+homeTodoOpen+'">'+(homeTodoOpen ? '접기 ▴' : '자세히 ▾')+'</button>' + status +
+        '<div class="ts-detail"'+(homeTodoOpen ? '' : ' hidden')+'>'+detail+(restore ? '<div class="ts-foot">'+restore+'</div>' : '')+'</div>';
       renderRank(d);
     }).catch(function(e){ strip.innerHTML = '<span class="ts-label">지금 할 일</span><span class="ts-ok" style="color:var(--muted-2);">'+escapeHtml(e.message)+'</span>'; });
 
@@ -2456,8 +2477,41 @@
     if(more){
       var det = this.querySelector('.ts-detail');
       det.hidden = !det.hidden;
+      homeTodoOpen = !det.hidden;
       more.textContent = det.hidden ? '자세히 ▾' : '접기 ▴';
       more.setAttribute('aria-expanded', String(!det.hidden));
+      return;
+    }
+    // 알림 지우기: 서버에 "이 상황은 봤어요"를 남겨요(다른 기기에서도 숨겨져요). 상황이 바뀌면 다시 떠요.
+    var x = e.target.closest('[data-todo-x]');
+    if(x){
+      var t = homeTodos[Number(x.getAttribute('data-todo-x'))];
+      if(!t) return;
+      x.disabled = true;
+      atPost('todo-dismiss', { key: t.key, sig: t.sig, level: t.level }).then(loadHomeTodo).catch(function(err){ x.disabled = false; alert(err.message); });
+      return;
+    }
+    if(e.target.closest('.ts-restore')){
+      atPost('todo-dismiss', { restore: true }).then(loadHomeTodo).catch(function(err){ alert(err.message); });
+      return;
+    }
+    // 알림 안에서 바로 처리: 주소 복사 / 전략 끄기(끄면 알림이 저절로 사라져요)
+    var f = e.target.closest('[data-todo-fix]');
+    if(f){
+      var tf = homeTodos[Number(f.getAttribute('data-todo-fix'))];
+      if(!tf || !tf.fix) return;
+      if(tf.fix.type === 'copy'){
+        var done = function(){ f.textContent = '복사했어요 ✓'; setTimeout(function(){ f.textContent = tf.fix.label || '복사'; }, 1500); };
+        if(navigator.clipboard) navigator.clipboard.writeText(tf.fix.text).then(done, function(){ window.prompt('이 주소를 복사해 주세요', tf.fix.text); });
+        else window.prompt('이 주소를 복사해 주세요', tf.fix.text);
+        return;
+      }
+      if(tf.fix.type === 'off'){
+        var note = window.prompt('"'+tf.fix.name+'"을(를) 끌게요. 끄는 이유를 적어 두면 카드에 남아요(비워도 돼요).', '최근 10일 계속 손해');
+        if(note === null) return;
+        f.disabled = true;
+        atPost('strategy-toggle', { strategyId: tf.fix.id, enabled: false, note: note }).then(loadHomeTodo).catch(function(err){ f.disabled = false; alert(err.message); });
+      }
       return;
     }
     var b = e.target.closest('[data-todo-go]');
@@ -5003,6 +5057,7 @@
   }
 
   // 지표 값 보여주기: 값 + 기준선 값, 그리고 "더 높으면 좋은/낮으면 좋은" 지표면 기준선보다 나은지 표시
+  var scdHasBase = true; // 기준선을 뺀 뒤에는 세부 지표 표에서 기준선 칸을 빼요
   function scdMetricRow(m){
     var fmtV = function(v){ return (v === null || v === undefined) ? '—' : (m.unit === '원' ? Math.round(v).toLocaleString()+'원' : fmt(v, Math.abs(v) >= 100 ? 0 : 2)+m.unit); };
     var mark = '';
@@ -5012,7 +5067,7 @@
     }
     return '<tr><td>'+escapeHtml(m.label)+(m.note ? '<div style="color:var(--muted-2); font-size:11px;">'+escapeHtml(m.note)+'</div>' : '')+'</td>' +
       '<td style="text-align:right; font-weight:600; white-space:nowrap;">'+fmtV(m.value)+'</td>' +
-      '<td style="text-align:right; color:var(--muted); white-space:nowrap;">'+fmtV(m.baseline)+'</td><td style="font-size:11px; white-space:nowrap;">'+mark+'</td></tr>';
+      (scdHasBase ? '<td style="text-align:right; color:var(--muted); white-space:nowrap;">'+fmtV(m.baseline)+'</td><td style="font-size:11px; white-space:nowrap;">'+mark+'</td>' : '') + '</tr>';
   }
 
   function scdTradesTable(list){
@@ -5030,11 +5085,12 @@
     var panel = document.getElementById('scdDetailPanel');
     var color = d.grade ? SCD_GRADE_COLOR[d.grade] : 'var(--muted-2)';
     var others = (scdData && scdData.strategies || []).filter(function(s){ return s.id !== d.id && s.id !== 'baseline'; });
+    scdHasBase = !!d.baselineCats;
     var html = '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">' +
       '<div><div style="font-size:12px; color:var(--muted-2);">상세 성적표</div><div style="font-size:17px; font-weight:800;">'+atStratLabel(d.id)+'</div>' +
       '<div style="font-size:12px; color:var(--muted);">신뢰도 '+escapeHtml(d.confidence)+' · 판 '+d.sells+'번 · 산 '+d.buys+'번'+(d.priced ? '' : ' · <span style="color:var(--up);">시세를 못 불러와 일부 부문 빠짐</span>')+'</div></div>' +
       '<div style="display:flex; align-items:center; gap:14px;"><div style="text-align:center;"><div style="font-size:34px; font-weight:800; color:'+color+'; line-height:1;">'+(d.grade||'—')+'</div><div style="font-size:12px;">'+(d.total===null?'—':d.total+'점')+'</div></div>' +
-      '<div style="font-size:11.5px; color:var(--muted);">기준선<br><b>'+(d.baselineTotal===null||d.baselineTotal===undefined?'—':d.baselineTotal+'점')+'</b></div>' +
+      (scdHasBase ? '<div style="font-size:11.5px; color:var(--muted);">기준선<br><b>'+(d.baselineTotal===null||d.baselineTotal===undefined?'—':d.baselineTotal+'점')+'</b></div>' : '') +
       '<button type="button" class="icon-btn" id="scdDetailClose" aria-label="닫기">✕</button></div></div>';
 
     html += '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0;">' +
@@ -5044,7 +5100,7 @@
     // 부문 비교 그래프(거미줄 모양): 이 전략 vs 기준선 (+ 비교할 전략, 30일 채점표 기준)
     html += '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"><b style="font-size:13px;">부문 비교</b>' +
       '<label style="font-size:12px;">함께 볼 전략 <select id="scdCompare"><option value="">없음</option>'+others.map(function(s){ return '<option value="'+escapeHtml(s.id)+'"'+(scdDetail.compare===s.id?' selected':'')+'>'+escapeHtml(s.name)+'</option>'; }).join('')+'</select></label></div>' +
-      '<p class="easy" style="font-size:12px; margin:4px 0;">바깥으로 넓을수록 점수가 높아요. 점선은 기준선(아무 조건 없이 산 대조군)이에요. 함께 볼 전략은 30일 채점표 점수로 그려요.</p>' +
+      '<p class="easy" style="font-size:12px; margin:4px 0;">바깥으로 넓을수록 점수가 높아요.'+(scdHasBase ? ' 점선은 기준선(아무 조건 없이 산 대조군)이에요.' : '')+' 함께 볼 전략은 30일 채점표 점수로 그려요.</p>' +
       '<div class="chart-wrap small" style="height:300px;"><canvas id="scdRadar"></canvas></div>';
 
     // 개선 가이드 모음
@@ -5065,7 +5121,7 @@
         '<div style="padding:10px 14px; font-size:12.5px;">' +
           '<p style="margin:0 0 6px; color:var(--muted);">'+escapeHtml(c.easy)+'</p>' +
           (v ? '<p style="margin:0 0 8px;"><b>점수 근거</b> — '+escapeHtml(v.why)+'</p>' : '<p style="margin:0 0 8px; color:var(--muted-2);">거래가 적거나 해당하지 않아서 점수를 안 매겼어요.</p>') +
-          (rows.length ? '<div style="overflow-x:auto;"><table style="min-width:420px;"><thead><tr><th>세부 지표</th><th style="text-align:right;">이 전략</th><th style="text-align:right;">기준선</th><th></th></tr></thead><tbody>'+rows.map(scdMetricRow).join('')+'</tbody></table></div>' : '') +
+          (rows.length ? '<div style="overflow-x:auto;"><table style="min-width:420px;"><thead><tr><th>세부 지표</th><th style="text-align:right;">이 전략</th>'+(scdHasBase ? '<th style="text-align:right;">기준선</th><th></th>' : '')+'</tr></thead><tbody>'+rows.map(scdMetricRow).join('')+'</tbody></table></div>' : '') +
           '<details class="more" style="margin:8px 0 0;"><summary>점수 기준</summary><div class="more-body">'+escapeHtml(c.rubric || '')+'<br>등급: A 80점 이상 · B 65 · C 50 · D 35 · F 그 아래</div></details>' +
         '</div></details>';
     }).join('');
@@ -5106,7 +5162,7 @@
     var labels = d.categories.map(function(c){ return c.label; });
     var vals = function(cats){ return d.categories.map(function(c){ return cats && cats[c.id] ? cats[c.id].score : null; }); };
     var datasets = [{ label: d.name, data: vals(d.cats), borderColor:'#378ADD', backgroundColor:'rgba(55,138,221,0.18)', pointRadius:3, spanGaps:true }];
-    if(d.id !== 'baseline') datasets.push({ label:'기준선', data: vals(d.baselineCats), borderColor:'#888780', backgroundColor:'rgba(136,135,128,0.06)', borderDash:[4,4], pointRadius:2, spanGaps:true });
+    if(d.id !== 'baseline' && d.baselineCats) datasets.push({ label:'기준선', data: vals(d.baselineCats), borderColor:'#888780', backgroundColor:'rgba(136,135,128,0.06)', borderDash:[4,4], pointRadius:2, spanGaps:true });
     if(scdDetail.compare && scdData){
       var other = scdData.strategies.filter(function(s){ return s.id === scdDetail.compare; })[0];
       if(other) datasets.push({ label: other.name+' (30일)', data: vals(other.cats), borderColor:'#D85A30', backgroundColor:'rgba(216,90,48,0.10)', pointRadius:2, spanGaps:true });
@@ -5641,8 +5697,8 @@
 
 
   /* ---------------- 전략 기간 백테스트 · 방법 찾기 (고정 50종목, backtest.js mode=strategy / method-search) ---------------- */
-  var SB_IDS = ['daytrade','scalp','vwap-pullback','opening-breakout','staged-dip','momentum','evolved','dip-rebound','dip-nextday','inverse','baseline','pullback','breakout','reversal','selective','wideswing'];
-  var SB_DEFAULT_ON = ['staged-dip','momentum','dip-nextday','inverse','baseline','daytrade'];
+  var SB_IDS = ['daytrade','scalp','vwap-pullback','opening-breakout','staged-dip','momentum','evolved','dip-rebound','dip-nextday','inverse','pullback','breakout','reversal','selective','wideswing'];
+  var SB_DEFAULT_ON = ['staged-dip','momentum','dip-nextday','inverse','daytrade'];
   var sbChart = null;
   function sbYmd(d){ return d.toISOString().slice(0,10); }
   function sbDaysAgo(n){ return sbYmd(new Date(Date.now() + 9*3600*1000 - n*86400000)); }

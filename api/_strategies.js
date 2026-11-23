@@ -23,18 +23,22 @@ export const BEAR_IDS = ['dip-rebound', 'dip-nextday', 'inverse'];
 // 전략 구성(2026-11-08, 고정 50종목 전환). 저장된 설정의 lineup이 이 번호가 아니면 아래 기본 켜짐/꺼짐을 써요.
 // 예전 켜짐 값을 그대로 쓰면 14개가 다시 다 켜지므로, 번호로 "새 구성"인지 구분해요. 카드에서 스위치를 누르면 그때부터 저장된 값을 따라요.
 // 꺼진 전략도 기록은 남아 있고, 언제든 다시 켤 수 있어요.
+// 뺀 전략: 2026-11-23 사용자가 기준선(대조군)을 아예 빼기로 했어요. 켜기 설정과 상관없이 늘 꺼진 것으로 보고,
+// 화면(카드·순위·채점표·알림)에서도 보이지 않아요. 지난 매매 기록은 그대로 남아요.
+export const RETIRED_IDS = ['baseline'];
 export const LINEUP_VERSION = 2;
 export const LINEUP_DEFAULTS = {
   daytrade: true, scalp: true, 'vwap-pullback': true, 'opening-breakout': true, 'staged-dip': true,
   momentum: true, evolved: true,
   'dip-rebound': true, 'dip-nextday': true, inverse: true,
-  baseline: true,
+  baseline: false,
   pullback: false, breakout: false, reversal: false, selective: false, wideswing: false, 'regime-adaptive': false, longterm: false
 };
 export function enabledMapOf(cfg) {
   const c = cfg || {};
-  if (c.lineup === LINEUP_VERSION && c.strategies) return Object.assign({}, LINEUP_DEFAULTS, c.strategies);
-  return Object.assign({}, LINEUP_DEFAULTS);
+  const map = c.lineup === LINEUP_VERSION && c.strategies ? Object.assign({}, LINEUP_DEFAULTS, c.strategies) : Object.assign({}, LINEUP_DEFAULTS);
+  RETIRED_IDS.forEach((id) => { map[id] = false; });
+  return map;
 }
 export function strategyEnabled(cfg, id) {
   return enabledMapOf(cfg)[id] !== false;

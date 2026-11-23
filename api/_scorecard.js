@@ -322,11 +322,12 @@ export function analyzeStrategy(input) {
 }
 
 // 수익성 점수는 기준선과 비교해야 해서, 기준선 분석 결과(확정 손익)를 받은 뒤에 매겨요.
-export function scoreProfit(analysis, baselineRealizedPct, isBaseline) {
+// refLabel: 비교 대상 이름(기준선을 뺀 뒤에는 "본전(0%)"과 비교해요)
+export function scoreProfit(analysis, baselineRealizedPct, isBaseline, refLabel) {
   if (isBaseline) return { score: 50, why: `기준선 자신이라 비교 기준점(50점)이에요. 확정 손익 ${pctStr(analysis.realizedPct)}.` };
   if (typeof baselineRealizedPct !== 'number' || analysis.sells < 1) return null;
   const diff = analysis.realizedPct - baselineRealizedPct;
-  return { score: clamp(50 + diff * 5), why: `확정 손익 ${pctStr(analysis.realizedPct)} vs 기준선 ${pctStr(baselineRealizedPct)} → ${diff >= 0 ? '+' : ''}${r2(diff)}%p` };
+  return { score: clamp(50 + diff * 5), why: `확정 손익 ${pctStr(analysis.realizedPct)} vs ${refLabel || '기준선 ' + pctStr(baselineRealizedPct)} → ${diff >= 0 ? '+' : ''}${r2(diff)}%p` };
 }
 
 // 예전 이름 그대로 쓰는 곳(채점표 목록)을 위한 간단 버전

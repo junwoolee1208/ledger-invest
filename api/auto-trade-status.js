@@ -36,8 +36,9 @@ import {
 import { DEFAULT_DAYTRADE, normalizeDaytrade, describeDaytrade } from './_daytrade.js';
 import {
   STRATEGY_IDS, STRATEGY_NAMES, WEIGHT_BASED_IDS, OWN_SETTINGS_IDS, FIXED_RULE_IDS, BASE_RISK, keysFor, horizonOf, normalizeHorizon,
-  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, enabledMapOf
+  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, enabledMapOf, RETIRED_IDS
 } from './_strategies.js';
+const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, INDEX_MIN_SYMBOL } from './_minute-data.js';
@@ -289,7 +290,7 @@ async function buildStrategyList() {
     const cfg = cfgRaw || DEFAULT_CONFIG;
     const enabledMap = enabledMapOf(cfg);
     const hidden = Array.isArray(cfg.hidden) ? cfg.hidden : [];
-    const list = STRATEGY_IDS.map((id) => {
+    const list = STRATEGY_IDS.filter((id) => !RETIRED_IDS.includes(id)).map((id) => {
       let kind = 'builtin', risk = null, daytrade = null;
       if (WEIGHT_BASED_IDS.includes(id)) kind = 'weight';
       else if (FIXED_RULE_IDS.includes(id)) kind = 'fixed';
@@ -420,6 +421,7 @@ async function handleStrategyToggle(req, res) {
       return;
     }
     if (!STRATEGY_IDS.includes(id)) { res.status(400).json({ error: '알 수 없는 전략입니다.' }); return; }
+    if (RETIRED_IDS.includes(id) && body.enabled === true) { res.status(400).json({ error: '뺀 전략이라 다시 켤 수 없어요.' }); return; }
     const cfg = (await kvGetJson(CONFIG_KEY, null)) || Object.assign({}, DEFAULT_CONFIG);
     cfg.strategies = enabledMapOf(cfg); // 새 구성 기준 지금 상태에서 시작해요
     cfg.lineup = LINEUP_VERSION;
@@ -662,7 +664,7 @@ async function buildScorecard() {
   const weights = normalizeWeights(weightsRaw);
   const names = Object.assign({}, STRATEGY_NAMES);
   customList.forEach((c) => { names[c.id] = c.name; });
-  const ids = STRATEGY_IDS.concat(customList.map((c) => c.id));
+  const ids = STRATEGY_IDS.filter((id) => !RETIRED_IDS.includes(id)).concat(customList.map((c) => c.id));
 
   // 가짜 계좌 수익률(보유 주식은 지금 팔면 남는 금액으로) — 전략 성적 순위와 같은 계산
   const accounts = {};
@@ -702,12 +704,12 @@ async function buildScorecard() {
     learnable: isLearnable(id, customList), isDaytrade: horizonOf(id, customList) === 'day'
   });
   // 수익성은 같은 기간 기준선(대조군)의 확정 손익과 비교해요
-  const baselineRes = analyze('baseline');
+  const baselineRes = BASELINE_ON ? analyze('baseline') : null;
   const strategies = ids.map((id) => {
     const mine = experiments.filter((e) => e.strategyId === id);
     const custom = customList.find((c) => c.id === id);
-    const res = id === 'baseline' ? baselineRes : analyze(id);
-    const profit = scoreProfit(res.analysis, baselineRes.realizedPct, id === 'baseline');
+    const res = id === 'baseline' && baselineRes ? baselineRes : analyze(id);
+    const profit = baselineRes ? scoreProfit(res.analysis, baselineRes.realizedPct, id === 'baseline') : scoreProfit(res.analysis, 0, false, '본전(0%)');
     if (profit) res.cats.profit = profit;
     // 장기 전략은 한 달에 한 번만 움직여서 며칠 단위 채점 항목이 맞지 않아요. 점수를 매기지 않고 수익률로만 봐요.
     const horizon = horizonOf(id, customList);
@@ -766,7 +768,7 @@ async function buildScorecardDetail(id, period) {
   const weights = normalizeWeights(weightsRaw);
 
   const accounts = {};
-  for (const sid of [id, 'baseline']) {
+  for (const sid of (BASELINE_ON ? [id, 'baseline'] : [id])) {
     const [kr, us] = await Promise.all([loadAccount(sid, 'KR'), loadAccount(sid, 'US')]);
     accounts[sid] = { kr, us };
   }
@@ -798,19 +800,21 @@ async function buildScorecardDetail(id, period) {
     startingCash: { KR: accounts[sid].kr.startingCash, US: accounts[sid].us.startingCash },
     learnable: isLearnable(sid, customList), isDaytrade: horizonOf(sid, customList) === 'day'
   });
-  const base = run('baseline', baseTrades);
-  const mine = id === 'baseline' ? base : run(id, mineTrades);
-  const profit = scoreProfit(mine.analysis, base.realizedPct, id === 'baseline');
+  const base = BASELINE_ON ? run('baseline', baseTrades) : null;
+  const mine = id === 'baseline' && base ? base : run(id, mineTrades);
+  const profit = base ? scoreProfit(mine.analysis, base.realizedPct, id === 'baseline') : scoreProfit(mine.analysis, 0, false, '본전(0%)');
   if (profit) mine.cats.profit = profit;
-  const baseProfit = scoreProfit(base.analysis, base.realizedPct, true);
-  if (baseProfit) base.cats.profit = baseProfit;
+  if (base) {
+    const baseProfit = scoreProfit(base.analysis, base.realizedPct, true);
+    if (baseProfit) base.cats.profit = baseProfit;
+  }
 
   // 세부 지표마다 기준선의 같은 지표를 붙여요(괄호 속 날짜·건수는 빼고 이름으로 짝지음)
   const keyOf = (label) => label.replace(/\(.*?\)/g, '').trim();
   const metrics = {};
   Object.keys(mine.analysis.metrics).forEach((cat) => {
     metrics[cat] = mine.analysis.metrics[cat].map((m) => {
-      const b = (base.analysis.metrics[cat] || []).find((x) => keyOf(x.label) === keyOf(m.label));
+      const b = base ? (base.analysis.metrics[cat] || []).find((x) => keyOf(x.label) === keyOf(m.label)) : null;
       return Object.assign({}, m, { baseline: b && id !== 'baseline' ? b.value : null });
     });
   });
@@ -822,7 +826,7 @@ async function buildScorecardDetail(id, period) {
 
   return {
     id, name: names[id], period, days, date: todayKST(), computedAt: Date.now(), priced: !!token,
-    total, grade: gradeOf(total), cats: mine.cats, baselineCats: base.cats, baselineTotal: totalOf(base.cats, weights),
+    total, grade: gradeOf(total), cats: mine.cats, baselineCats: base ? base.cats : null, baselineTotal: base ? totalOf(base.cats, weights) : null,
     metrics, guides: mine.analysis.guides, breakdowns: mine.analysis.breakdowns,
     sells: mine.sells, buys: mine.buys, confidence: mine.confidence, risk,
     lessons: experiments.filter((e) => e.strategyId === id && e.status === 'judged').slice(0, 8).map(lessonLine),
@@ -971,7 +975,7 @@ function chatSystemPrompt(today) {
 - 답하기 전에 도구로 실제 데이터를 확인하고, 숫자 근거를 들어 중학생도 알 수 있는 쉬운 한국어로 짧게 답해. 모르는 건 지어내지 마.
 - 데이터를 보여달라고 하거나 비교가 도움이 되면 show_chart / show_table로 그래프·표를 그리고, 글로는 핵심만 요약해.
 - 설정을 바꾸자는 요청에는 propose_change로 "제안"만 해. 너는 직접 바꿀 수 없어. 사용자가 화면의 [적용] 버튼을 눌러야 바뀐다고 말하고, 이미 바꿨다고 말하지 마.
-- 기준선(baseline)은 다른 전략과 비교하는 대조군이라 바꾸면 안 돼. 거래가 10건 미만이면 결론을 조심스럽게 말해.
+- 기준선(baseline)은 사용자가 뺀 전략이라 다루지 마. 거래가 10건 미만이면 결론을 조심스럽게 말해.
 - 새 매수 규칙(예: RSI 조건 추가), 새 지표, 새 화면 기능처럼 코드가 바뀌어야 하는 요청이면 "코드 수정이 필요해요"라고 말하고,
   개발자(Claude Code)에게 그대로 전달할 "개발 요청서"를 \`\`\` 블록 안에 정리해 줘: 무엇을 / 왜(데이터 근거) / 어떻게 확인할지.
 - 실제 돈으로 어떤 주식을 사거나 팔라는 개인 맞춤 투자 조언은 하지 마. 이 시뮬레이션 안의 전략 설계 이야기만 해.`;
@@ -1522,6 +1526,32 @@ async function handleTradesSearch(req, res) {
    - 알림(info): 다가오는 휴장일, 투자 유의 종목
    읽기는 명령 3번(MGET 2번 + 이름표)으로 끝내요. 홈을 열 때만 불려서 저장소 한도에 부담이 없어요. */
 const HOME_LEVELS = ['urgent', 'warn', 'suggest', 'info'];
+const TODO_DISMISS_KEY = 'home:todo-dismissed'; // { 알림key: { sig, at, until } }
+
+/* ==================== action=todo-dismiss (홈 알림 지우기·다시 보기, POST·로그인) ====================
+   body { key, sig } → 그 알림을 숨겨요(급한 알림은 하루, 나머지는 7일. 그 전에 상황이 바뀌면 다시 떠요).
+   body { restore: true } → 숨긴 알림을 모두 다시 보여줘요. */
+async function handleTodoDismiss(req, res) {
+  if (req.method !== 'POST') { res.status(405).json({ error: 'POST만 지원합니다.' }); return; }
+  const uid = await requireUid(req, res);
+  if (!uid) return;
+  const body = readBody(req);
+  try {
+    const map = await kvGetJson(TODO_DISMISS_KEY, {}) || {};
+    if (body.restore) { await kvSetJson(TODO_DISMISS_KEY, {}); res.status(200).json({ ok: true }); return; }
+    const key = String(body.key || '').slice(0, 80);
+    if (!key) { res.status(400).json({ error: '어떤 알림인지 알 수 없어요.' }); return; }
+    const days = body.level === 'urgent' ? 1 : 7;
+    map[key] = { sig: body.sig === undefined ? null : body.sig, at: Date.now(), until: Date.now() + days * 86400000 };
+    // 오래된 기록은 정리해요(저장소 크기)
+    Object.keys(map).forEach((k) => { if (map[k].until && map[k].until < Date.now()) delete map[k]; });
+    await kvSetJson(TODO_DISMISS_KEY, map);
+    res.status(200).json({ ok: true });
+  } catch (e) {
+    console.error('auto-trade-status.js(todo-dismiss) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
 function kstNowParts() {
   const d = new Date(Date.now() + 9 * 3600 * 1000);
   return { date: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() };
@@ -1542,7 +1572,7 @@ async function handleHome(req, res) {
     const days = [];
     for (let i = 0; i < 10; i++) days.push(isoAddDays(now.date, -i));
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY]),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY]),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1552,7 +1582,8 @@ async function handleHome(req, res) {
     const todayTrading = isTradingDay(now.date);
     const marketOpen = todayTrading && now.min >= 9 * 60 && now.min < 15 * 60 + 30;
     const todos = [];
-    const add = (level, icon, title, text, go) => todos.push({ level, icon, title, text, go: go || null });
+    // key: 알림 이름(같은 알림인지), sig: 지금 상황(바뀌면 숨긴 알림도 다시 떠요), fix: 알림 안에서 바로 처리하는 버튼
+    const add = (level, icon, title, text, go, key, sig, fix) => todos.push({ level, icon, title, text, go: go || null, key: key || title, sig: sig === undefined ? null : sig, fix: fix || null });
 
     // 1) 토스 데이터: PC가 올린 성공·실패 상태와, 분봉이 마지막 거래일까지 왔는지
     const sync = snap[TOSS_SYNC_STATUS_KEY];
@@ -1569,20 +1600,21 @@ async function handleHome(req, res) {
       const ipText = sync.error === 'IP_NOT_ALLOWED'
         ? '토스가 이 PC의 인터넷 주소' + (sync.ip ? '(' + sync.ip + ')' : '') + '를 막았어요. 토스증권 웹 → 설정 → Open API → 허용 IP 관리에 이 주소를 추가해 주세요. 집 인터넷 주소는 공유기를 다시 켜면 바뀔 수 있어요.'
         : (sync.hint || sync.error || '이유를 알 수 없어요.');
-      add('urgent', '🔌', '토스 데이터 받기가 실패했어요', ipText + ' (' + agoText(sync.at) + ')', 'data');
+      add('urgent', '🔌', '토스 데이터 받기가 실패했어요', ipText + ' (' + agoText(sync.at) + ')', 'data', 'toss-sync', String(sync.error || '') + '|' + String(sync.ip || ''),
+        sync.ip ? { type: 'copy', text: sync.ip, label: '주소 복사' } : null);
     } else if (!lastIso) {
-      add('urgent', '📥', '토스 분봉이 아직 없어요', '이 PC에서 node tools/toss-sync.mjs all 을 실행해 주세요.', 'data');
+      add('urgent', '📥', '토스 분봉이 아직 없어요', '이 PC에서 node tools/toss-sync.mjs all 을 실행해 주세요.', 'data', 'toss-none', null);
     } else if (behind >= 2) {
-      add('warn', '📥', '토스 분봉이 ' + behind + '거래일 밀렸어요', '마지막 분봉 ' + lastIso + '. PC가 꺼져 있었을 수 있어요. PC를 켜 두면 평일 오후 4시 10분에 저절로 받아요.', 'data');
+      add('warn', '📥', '토스 분봉이 ' + behind + '거래일 밀렸어요', '마지막 분봉 ' + lastIso + '. PC가 꺼져 있었을 수 있어요. PC를 켜 두면 평일 오후 4시 10분에 저절로 받아요.', 'data', 'toss-behind', lastIso);
     }
 
     // 2) 자동매매 엔진: 꺼짐 / 장중인데 멈춤(10분마다 남기는 기록이 25분 넘게 없음)
     const cfg = snap[CONFIG_KEY];
-    if (!cfg || !cfg.enabled) add('urgent', '⏸️', '자동매매가 꺼져 있어요', '자동매매 탭 맨 위의 설정에서 켤 수 있어요.', 'auto');
+    if (!cfg || !cfg.enabled) add('urgent', '⏸️', '자동매매가 꺼져 있어요', '자동매매 탭 맨 위의 설정에서 켤 수 있어요.', 'auto', 'engine-off', null);
     else if (marketOpen && now.min >= 9 * 60 + 30) {
       const hb = snap[HEARTBEAT_KEY];
       const agoMin = hb ? (Date.now() - hb.at) / 60000 : null;
-      if (hb && agoMin > 25) add('urgent', '🛑', '자동매매가 멈춘 것 같아요', '장중인데 마지막으로 돈 지 ' + Math.round(agoMin) + '분 지났어요. cron-job.org에서 1분마다 부르는 작업이 켜져 있는지 확인해 주세요.', null);
+      if (hb && agoMin > 25) add('urgent', '🛑', '자동매매가 멈춘 것 같아요', '장중인데 마지막으로 돈 지 ' + Math.round(agoMin) + '분 지났어요. cron-job.org에서 1분마다 부르는 작업이 켜져 있는지 확인해 주세요.', null, 'engine-stall', String(hb.at));
     }
 
     // 3) 전략 순위(오늘, 아직 매매가 없으면 가장 최근 매매일) + 오늘 손실 한도에 닿은 전략
@@ -1591,6 +1623,7 @@ async function handleHome(req, res) {
       const by = {};
       list.forEach((e) => {
         const id = e.strategy || 'momentum';
+        if (RETIRED_IDS.includes(id)) return;
         const s = by[id] = by[id] || { id, name: names[id] || id, pnl: 0, buys: 0, sells: 0, wins: 0 };
         if (e.side === 'BUY' && !e.add) s.buys++;
         if (SELLS.includes(e.side) && (e.market || 'KR') === 'KR') {
@@ -1608,37 +1641,51 @@ async function handleHome(req, res) {
     }
     const lossLimit = 10_000_000 * 0.015; // 모든 전략 공통 하루 손실 한도 1.5%(_strategies.js COMMON_RULES)
     if (rankDay === now.date) rankList.filter((s) => s.pnl <= -lossLimit).forEach((s) => {
-      add('warn', '🧯', s.name + ' — 오늘 하루 손실 한도에 닿았어요', '오늘 ' + wonText(s.pnl) + '(매도 ' + s.sells + '번 중 이익 ' + s.wins + '번). 오늘은 더 사지 않아요. 왜 잃었는지 매매 기록에서 볼 수 있어요.', 'trades:' + s.id);
+      add('warn', '🧯', s.name + ' — 오늘 하루 손실 한도에 닿았어요', '오늘 ' + wonText(s.pnl) + '(매도 ' + s.sells + '번 중 이익 ' + s.wins + '번). 오늘은 더 사지 않아요. 왜 잃었는지 매매 기록에서 볼 수 있어요.', 'trades:' + s.id,
+        'losslimit:' + s.id, now.date);
     });
 
     // 4) 최근 10일 동안 계속 지는 전략(매도 8번 이상, 이긴 비율 20% 미만) — 가장 많이 잃은 3개만
     const all10 = [];
     days.forEach((d) => (tradesGot[TRADES_KEY_PREFIX + d] || []).forEach((e) => all10.push(e)));
-    statsOf(all10).filter((s) => s.sells >= 8 && s.wins / s.sells < 0.2).sort((a, b) => a.pnl - b.pnl).slice(0, 3).forEach((s) => {
-      add('suggest', '🔍', s.name + ' — 최근 ' + s.sells + '번 팔아 ' + s.wins + '번만 이익', '10일 손익 ' + wonText(s.pnl) + '. 백테스트와 여러 구간 검증으로 계속 쓸지, 끌지 확인해 보세요.', 'lab:verify');
+    const onMap = enabledMapOf(cfg || {});
+    const isOnNow = (id) => (id.startsWith('custom-') ? true : onMap[id] !== false);
+    statsOf(all10).filter((s) => s.sells >= 8 && s.wins / s.sells < 0.2 && isOnNow(s.id)).sort((a, b) => a.pnl - b.pnl).slice(0, 3).forEach((s) => {
+      add('suggest', '🔍', s.name + ' — 최근 ' + s.sells + '번 팔아 ' + s.wins + '번만 이익', '10일 손익 ' + wonText(s.pnl) + '. 계속 쓸지 끌지 정해 주세요. 끄면 이 알림은 사라져요.', 'trades:' + s.id,
+        'losing:' + s.id, null, s.id.startsWith('custom-') ? null : { type: 'off', id: s.id, name: s.name, label: '이 전략 끄기' });
     });
 
     // 5) 50종목 월간 점검
     const review = snap[UNIVERSE_REVIEW_KEY];
     const reviewAge = review && review.at ? Math.floor((Date.now() - review.at) / 86400000) : null;
-    if (reviewAge === null || reviewAge >= UNIVERSE_REVIEW_DAYS) add('suggest', '🗓️', '고정 50종목을 점검할 때예요', (reviewAge === null ? '아직 한 번도 점검하지 않았어요.' : reviewAge + '일 전에 점검했어요.') + ' 거래대금·시가총액 기준에서 벗어난 종목이 있는지 확인해요.', 'universe');
+    if (reviewAge === null || reviewAge >= UNIVERSE_REVIEW_DAYS) add('suggest', '🗓️', '고정 50종목을 점검할 때예요', (reviewAge === null ? '아직 한 번도 점검하지 않았어요.' : reviewAge + '일 전에 점검했어요.') + ' 거래대금·시가총액 기준에서 벗어난 종목이 있는지 확인해요.', 'universe', 'universe', null);
 
     // 6) 7일 안의 휴장일
     const soon = holidays.filter((d) => d >= now.date && d <= isoAddDays(now.date, 7));
-    if (soon.length) add('info', '🏖️', soon.join(', ') + ' 휴장', '이날은 장이 열리지 않아 자동매매가 쉬어요.', null);
+    if (soon.length) add('info', '🏖️', soon.join(', ') + ' 휴장', '이날은 장이 열리지 않아 자동매매가 쉬어요.', null, 'holiday', soon.join(','));
 
     // 7) 투자 유의 종목
     const meta = snap[TOSS_META_KEY];
     const warns = meta && meta.warnings ? Object.keys(meta.warnings) : [];
     if (warns.length) {
       const nm = {}; FIXED_UNIVERSE.forEach((u) => { nm[u.symbol] = u.name; });
-      add('info', '🚨', '투자 유의 종목 ' + warns.length + '개', warns.map((s) => nm[s] || s).join(', ') + ' — 단기과열·투자경고 지정이라 값이 크게 흔들릴 수 있어요.', null);
+      add('info', '🚨', '투자 유의 종목 ' + warns.length + '개', warns.map((s) => nm[s] || s).join(', ') + ' — 단기과열·투자경고 지정이라 값이 크게 흔들릴 수 있어요.', null, 'warnings', warns.slice().sort().join(','));
     }
 
+    // 사용자가 지운 알림은 숨겨요. 다만 상황이 바뀌면(sig가 달라지면) 또는 숨긴 기간이 지나면 다시 떠요.
+    const dismissed = snap[TODO_DISMISS_KEY] || {};
+    const hiddenTodos = [];
+    const shown = todos.filter((t) => {
+      const d = dismissed[t.key];
+      const hide = d && d.sig === t.sig && (!d.until || d.until > Date.now());
+      if (hide) hiddenTodos.push({ key: t.key, title: t.title });
+      return !hide;
+    });
+    todos.length = 0; shown.forEach((t) => todos.push(t));
     todos.sort((a, b) => HOME_LEVELS.indexOf(a.level) - HOME_LEVELS.indexOf(b.level));
     const sorted = rankList.slice().sort((a, b) => b.pnl - a.pnl);
     res.status(200).json({
-      ok: true, now, marketOpen, todos,
+      ok: true, now, marketOpen, todos, hiddenTodos,
       ranking: rankDay ? {
         date: rankDay, isToday: rankDay === now.date, total: Math.round(rankList.reduce((s, x) => s + x.pnl, 0)), count: rankList.length,
         top: sorted.filter((s) => s.pnl > 0).slice(0, 5), bottom: sorted.filter((s) => s.pnl < 0).reverse().slice(0, 5)
@@ -1666,6 +1713,7 @@ async function handlePeriodPnl(req, res) {
     dates.forEach((d) => (got[TRADES_KEY_PREFIX + d] || []).forEach((e) => {
       if ((e.market || 'KR') !== 'KR') return;
       const id = e.strategy || 'momentum';
+      if (RETIRED_IDS.includes(id)) return;
       const s = by[id] = by[id] || { pnl: 0, sells: 0, wins: 0, buys: 0 };
       if (e.side === 'BUY' && !e.add) s.buys++;
       if (isSellSide(e.side)) { s.pnl += e.pnlAmount || 0; if (!e.partial) { s.sells++; if ((e.pnlAmount || 0) > 0) s.wins++; } }
@@ -1854,6 +1902,7 @@ export default async function handler(req, res) {
   if (action === 'log') return handleLog(req, res);
   if (action === 'trades-search') return handleTradesSearch(req, res);
   if (action === 'home') return handleHome(req, res);
+  if (action === 'todo-dismiss') return handleTodoDismiss(req, res);
   if (action === 'strategy-pnl') return handlePeriodPnl(req, res);
   if (action === 'changes') return handleChanges(req, res);
   if (action === 'custom') return handleCustom(req, res);
