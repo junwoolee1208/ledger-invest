@@ -335,6 +335,19 @@
   }
   .signal-card .signal-text{ font-size:14px; line-height:1.65; color:var(--ink); }
 
+  /* ---- 종목분석 "알면 좋은 정보" 칩 ---- */
+  .info-chips{ display:flex; flex-wrap:wrap; gap:6px; margin-top:14px; }
+  .info-chip{ display:inline-flex; align-items:center; gap:5px; font-size:12.5px; line-height:1.3; padding:5px 10px; border-radius:999px; background:var(--bg-2, #F2F4F6); color:var(--ink); border:1px solid var(--line); cursor:default; max-width:100%; }
+  .info-chip .dot{ width:7px; height:7px; border-radius:999px; flex-shrink:0; background:#B0B8C1; }
+  .info-chip.good .dot{ background:#F04452; } .info-chip.bad .dot{ background:#3182F6; } .info-chip.warn .dot{ background:#F5A623; }
+  .info-chip.warn{ background:#FFF8EC; border-color:#F5D9A8; }
+  .info-details{ margin-top:10px; font-size:13px; }
+  .info-details summary{ cursor:pointer; color:var(--muted); font-size:12.5px; }
+  .info-details .info-sec{ margin-top:12px; }
+  .info-details .info-sec h4{ margin:0 0 6px; font-size:13px; }
+  .info-details table{ border-collapse:collapse; font-size:12px; width:auto; min-width:0; }
+  .info-details td, .info-details th{ padding:4px 10px 4px 0; text-align:right; }
+  .info-details td:first-child, .info-details th:first-child{ text-align:left; }
   .chart-wrap{ position:relative; height:280px; }
   .chart-wrap.small{ height:220px; }
 
@@ -735,6 +748,10 @@
         <h3 class="rail-title" id="homeRankTitle">오늘 전략 순위</h3>
         <div id="homeRank" style="color:var(--muted);">불러오는 중…</div>
       </div>
+      <div class="panel rail-card" id="homeSigPanel" style="margin-top:16px;">
+        <h3 class="rail-title">오늘 시그널</h3>
+        <div id="homeSig" style="color:var(--muted); font-size:13px;">불러오는 중…</div>
+      </div>
     </aside>
     </div>
   </section>
@@ -990,6 +1007,26 @@
             <input type="number" id="atEvolveInterval" class="mono" style="width:100%; margin-top:4px;" min="1" max="168">
           </div>
         </div>
+      </div>
+      <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
+        <div style="font-size:13px; font-weight:600; margin-bottom:4px;">뉴스·공시 판단</div>
+        <details class="more"><summary>자세히 보기</summary><div class="more-body">
+          <p>장중 30분마다 50종목의 뉴스 제목·공시·외국인/기관 매매를 모으고, AI가 종목마다 호재/악재 점수와 이유 한 줄을 매겨요.</p>
+          <p><b>기록만</b>: 매매는 그대로 하고 판단만 남겨요. 2~4주 뒤 "악재로 봤던 종목을 산 매매"와 나머지의 성적을 비교해서 켤지 정하면 돼요.</p>
+          <p><b>켜기</b>: 강한 악재 종목은 사지 않고, 호재·외국인/기관 매수가 있는 종목을 먼저 사요.</p>
+          <p><b>끄기</b>: 모으지 않아요(AI 비용 없음). 아직 과거 데이터로 검증하지 못한 기능이라 처음엔 "기록만"을 권해요.</p>
+        </div></details>
+        <div class="stat-grid">
+          <div class="stat">
+            <div class="k">매매에 쓰기</div>
+            <select id="atNewsMode" style="width:100%; margin-top:4px;">
+              <option value="record">기록만</option>
+              <option value="on">켜기</option>
+              <option value="off">끄기</option>
+            </select>
+          </div>
+        </div>
+        <div id="atNewsCompare" style="font-size:12.5px; color:var(--muted); margin-top:8px;"></div>
       </div>
       <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
         <div style="font-size:13px; font-weight:600; margin-bottom:4px;">자동매매 종목: 고정 50종목</div>
@@ -2171,7 +2208,7 @@
           sentimentScore: a.sentimentScore
         };
       });
-      return { quote: quote, daily: daily, news: news };
+      return { quote: quote, daily: daily, news: news, insights: data.insights || null };
     });
   }
 
@@ -2549,8 +2586,40 @@
     if(!AT_STRATEGY_NAMES[id]) AT_STRATEGY_NAMES[id] = n.getAttribute('data-name');
     homeGo('trades:' + id);
   });
+  /* ---------------- 홈 "오늘 시그널": 50종목 중 뉴스·공시로 호재/악재가 뚜렷한 종목과 이유 ---------------- */
+  function loadHomeSignals(){
+    var box = document.getElementById('homeSig');
+    if(!box) return;
+    fetch('/api/auto-trade-status?action=signals').then(function(r){ return r.json(); }).then(function(d){
+      if(!d || d.error){ box.textContent = '불러오지 못했어요.'; return; }
+      if(d.mode === 'off'){ box.textContent = '뉴스 판단이 꺼져 있어요.'; return; }
+      var row = function(x, good){
+        var flow = x.flow==='buy' ? ' · 외국인·기관 매수' : x.flow==='sell' ? ' · 외국인·기관 매도' : '';
+        var why = x.reason || (x.risk && x.risk[0]) || (x.latest && x.latest.t) || '';
+        return '<div style="padding:7px 0; border-top:1px solid var(--line);">'+
+          '<div style="display:flex; justify-content:space-between; gap:8px;"><a href="#" class="sig-name" data-sym="'+escapeHtml(x.symbol)+'" style="color:var(--ink); font-weight:600; text-decoration:none;">'+escapeHtml(x.name)+'</a>'+
+          '<span class="mono '+(good?'up':'down')+'" style="font-size:12px;">'+(good?'호재':'악재')+'</span></div>'+
+          '<div style="color:var(--muted); font-size:12px; line-height:1.45;" title="'+escapeHtml(why)+'">'+escapeHtml(why.length>34 ? why.slice(0,34)+'…' : why)+escapeHtml(flow)+'</div></div>';
+      };
+      var h = '';
+      (d.good||[]).forEach(function(x){ h += row(x, true); });
+      (d.bad||[]).forEach(function(x){ h += row(x, false); });
+      if(!h) h = '<div style="color:var(--muted-2);">'+(d.count ? '지금은 눈에 띄는 호재·악재가 없어요.' : '아직 모은 소식이 없어요(장중에 30분마다 모아요).')+'</div>';
+      if(d.updatedAt) h += '<div style="color:var(--muted-2); font-size:11px; margin-top:6px;" title="자동매매 50종목의 뉴스·공시를 AI가 읽고 매긴 판단이에요. 투자 권유가 아니에요.">'+new Date(d.updatedAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit'})+' 기준</div>';
+      box.innerHTML = h;
+    }).catch(function(){ box.textContent = '불러오지 못했어요.'; });
+  }
+  document.getElementById('homeSig').addEventListener('click', function(e){
+    var a = e.target.closest('.sig-name');
+    if(!a) return;
+    e.preventDefault();
+    document.querySelector('button[data-view="analysis"]').click();
+    document.getElementById('anInput').value = a.getAttribute('data-sym');
+    document.getElementById('anGo').click();
+  });
   loadHomeTodo();
-  setInterval(function(){ if(document.getElementById('view-dashboard').classList.contains('active') && !document.hidden) loadHomeTodo(); }, 5 * 60 * 1000);
+  loadHomeSignals();
+  setInterval(function(){ if(document.getElementById('view-dashboard').classList.contains('active') && !document.hidden){ loadHomeTodo(); loadHomeSignals(); } }, 5 * 60 * 1000);
 
   /* ---------------- 매매 기록 검색(자동매매 > 매매 기록) ---------------- */
   var trRows = [], trNames = {}, trInited = false;
@@ -2611,7 +2680,7 @@
       document.getElementById('trBody').innerHTML = trRows.map(function(e, i){
         var sell = e.side !== 'BUY';
         var pnl = sell && typeof e.pnlAmount === 'number' ? '<span class="'+(e.pnlAmount>=0?'up':'down')+'">'+trPctTxt(e.pnlPct)+'<br>'+(e.pnlAmount>=0?'+':'')+fmt(e.pnlAmount,0)+'원</span>' : '<span style="color:var(--muted-2);">—</span>';
-        var reason = escapeHtml(e.aiReason || e.reason || e.note || '');
+        var reason = escapeHtml(withSig(e.aiReason || e.reason || e.note || '', e.signal));
         return '<tr><td class="nw">'+escapeHtml(e.date || '')+'<br><span style="color:var(--muted);">'+escapeHtml(atFmtDate(e.ts).split(' ').pop())+'</span></td>' +
           '<td class="nw">'+escapeHtml(trName(e.strategy || 'momentum'))+'</td><td class="nw"><b>'+escapeHtml(e.name || e.symbol)+'</b>'+(e.market === 'US' ? ' <span class="tag">해외</span>' : '')+'</td>' +
           '<td class="nw '+(TR_SIDE_LOSS.indexOf(e.side) >= 0 ? 'down' : (e.side === 'TAKE_PROFIT' || e.side === 'PARTIAL_TAKE') ? 'up' : '')+'">'+atSideLabel(e.side)+(e.add ? ' (추가)' : '')+'</td>' +
@@ -3076,14 +3145,101 @@
         anResult.innerHTML='';
         return;
       }
-      renderAnalysis(sym, daily, quote, news, isKR);
+      renderAnalysis(sym, daily, quote, news, isKR, bundle.insights);
     }).catch(function(e){
       banner(anBanner,'err', errMsg(e));
       anResult.innerHTML='';
     });
   }
 
-  function renderAnalysis(sym, daily, quote, news, isKR){
+  /* ---- 알면 좋은 정보: 칩 한 줄 + "자세히 보기" ---- */
+  function fmtFlowAmt(v, unit){
+    if(v===null || v===undefined) return '—';
+    return (v>0?'+':'')+fmt(v, (unit==='주' || Math.abs(v)>=100) ? 0 : 1)+(unit==='주'?'주':'억');
+  }
+  function insightChips(ins, quote, isKR){
+    var chips = [];
+    function chip(tone, text, tip){ chips.push('<span class="info-chip '+tone+'"'+(tip?' title="'+escapeHtml(tip)+'"':'')+'><span class="dot"></span>'+escapeHtml(text)+'</span>'); }
+    if(!ins) return '';
+    var f = ins.flow;
+    if(f){
+      var who = function(v){ return v>0 ? '샀어요' : v<0 ? '팔았어요' : '그대로'; };
+      var tone = ins.flowTone==='buy' ? 'good' : ins.flowTone==='sell' ? 'bad' : '';
+      var tip = '최근 5일 합계 · 외국인 '+fmtFlowAmt(f.f5, f.unit)+' · 기관 '+fmtFlowAmt(f.i5, f.unit);
+      if(f.f5===f.i5 || (f.f5>0)===(f.i5>0)) chip(tone, '외국인·기관 5일 '+who(f.f5+f.i5), tip);
+      else chip('', '외국인 '+who(f.f5)+' · 기관 '+who(f.i5), tip);
+    }
+    var s = ins.signal;
+    if(s && s.reason && Math.abs(s.score||0) >= 0.2){
+      chip(s.score>0 ? 'good' : 'bad', (s.score>0 ? '호재: ' : '악재: ')+s.reason, '뉴스·공시를 AI가 읽고 매긴 점수 '+(s.score>0?'+':'')+s.score);
+    }
+    if(s && s.risk && s.risk.length) chip('warn', '조심할 공시 '+s.risk.length+'건', s.risk.map(function(x){ return x.t; }).join(' / '));
+    if(s && s.goodDisclosures && s.goodDisclosures.length) chip('good', '좋은 공시 '+s.goodDisclosures.length+'건', s.goodDisclosures.map(function(x){ return x.t; }).join(' / '));
+    if(ins.warnings && ins.warnings.length) chip('warn', '투자 유의 종목', ins.warnings.map(function(w){ return w.type; }).join(', '));
+    if(typeof ins.pos52==='number'){
+      var p = ins.pos52;
+      chip(p>=90 ? 'warn' : '', p>=90 ? '52주 최고가 근처' : p<=10 ? '52주 최저가 근처' : '52주 범위의 '+p+'% 위치', '0%=52주 최저가, 100%=52주 최고가');
+    }
+    if(typeof ins.volRatio==='number' && (ins.volRatio>=2 || ins.volRatio<=0.5)){
+      chip(ins.volRatio>=2 ? 'warn' : '', '거래량 평소의 '+ins.volRatio+'배', '오늘(또는 마지막 거래일) 거래량 ÷ 최근 20일 평균');
+    }
+    if(ins.earnings && ins.earnings.date) chip('warn', '실적 발표 '+ins.earnings.date.slice(5).replace('-','/'), '다음 실적 발표 예정일(Finnhub)');
+    if(ins.sectors && ins.sectors.length) chip('', ins.sectors[0], '업종(토스): '+ins.sectors.join(', '));
+    if(isKR && ins.inUniverse) chip('', '자동매매 대상 50종목', '');
+    if(!chips.length) return '';
+    return '<div class="info-chips">'+chips.join('')+'</div>';
+  }
+  function insightDetails(sym, ins){
+    if(!ins) return '';
+    var h = '', s = ins.signal, f = ins.flow;
+    if(f && f.days && f.days.length){
+      h += '<div class="info-sec"><h4>외국인·기관 매매 (최근 '+f.days.length+'일, '+(f.unit==='주'?'주':'억원')+')</h4><div style="overflow-x:auto;"><table><tr><th>날짜</th><th>외국인</th><th>기관</th>'+(f.days[0].p!==null && f.days[0].p!==undefined?'<th>개인</th>':'')+'</tr>';
+      f.days.forEach(function(d){
+        var c = function(v){ return '<td class="mono '+(v>0?'up':v<0?'down':'')+'">'+fmtFlowAmt(v, f.unit).replace(/[억주]$/,'')+'</td>'; };
+        h += '<tr><td class="mono">'+d.d.slice(4,6)+'/'+d.d.slice(6,8)+'</td>'+c(d.f)+c(d.i)+(d.p!==null && d.p!==undefined?c(d.p):'')+'</tr>';
+      });
+      h += '</table></div></div>';
+    }
+    if(s && s.items && s.items.length){
+      h += '<div class="info-sec"><h4>AI가 읽은 소식'+(s.reason?' — '+escapeHtml(s.reason):'')+'</h4>';
+      s.items.forEach(function(x){
+        var t = escapeHtml((x.k==='dart'?'[공시] ':'')+x.t);
+        h += '<div style="padding:3px 0;">'+(x.url ? '<a href="'+escapeHtml(x.url)+'" target="_blank" rel="noopener">'+t+'</a>' : t)+' <span class="mono" style="color:var(--muted-2); font-size:11px;">'+(x.at?fmtPublished(x.at):'')+'</span></div>';
+      });
+      h += '</div>';
+    }
+    var disc = [].concat((s && s.risk) || [], (s && s.goodDisclosures) || []);
+    if(disc.length){
+      h += '<div class="info-sec"><h4>최근 30일 주요 공시</h4>';
+      disc.forEach(function(x){ h += '<div style="padding:3px 0;">'+(x.url ? '<a href="'+escapeHtml(x.url)+'" target="_blank" rel="noopener">'+escapeHtml(x.t)+'</a>' : escapeHtml(x.t))+'</div>'; });
+      h += '</div>';
+    }
+    if(ins.warnings && ins.warnings.length){
+      h += '<div class="info-sec"><h4>투자 유의</h4>'+ins.warnings.map(function(w){ return '<div>'+escapeHtml(w.type)+(w.start?' · '+escapeHtml(w.start)+(w.end?' ~ '+escapeHtml(w.end):''):'')+'</div>'; }).join('')+'</div>';
+    }
+    h += '<div class="info-sec"><h4>우리 자동매매 기록 (최근 6개월)</h4><div id="anOurTrades" style="color:var(--muted-2);">불러오는 중…</div></div>';
+    return '<details class="info-details" id="anInsightDetails"><summary>자세히 보기</summary>'+h+'</details>';
+  }
+  function loadOurTrades(sym){
+    var box = document.getElementById('anOurTrades');
+    if(!box) return;
+    var from = new Date(Date.now() - 180*86400000).toISOString().slice(0,10);
+    fetch('/api/auto-trade-status?action=trades-search&q='+encodeURIComponent(sym)+'&from='+from+'&limit=20').then(function(r){ return r.json(); }).then(function(d){
+      if(!box) return;
+      var rows = (d && d.rows) || [];
+      if(!rows.length){ box.textContent = '이 종목은 아직 사고판 적이 없어요.'; return; }
+      var sm = d.summary || {};
+      var h = '<div style="margin-bottom:6px; color:var(--ink);">'+(sm.sells||0)+'번 팔아서 '+(sm.winRate!==null && sm.winRate!==undefined ? '승률 '+sm.winRate+'% · ' : '')+'손익 <span class="mono '+((sm.pnl||0)>0?'up':(sm.pnl||0)<0?'down':'')+'">'+((sm.pnl||0)>0?'+':'')+fmt(sm.pnl||0,0)+'원</span></div>';
+      h += '<div style="overflow-x:auto;"><table><tr><th>날짜</th><th>구분</th><th>가격</th><th>손익</th></tr>';
+      rows.slice(0,10).forEach(function(e){
+        var sell = e.side !== 'BUY';
+        h += '<tr><td class="mono">'+escapeHtml(e.date||'')+'</td><td>'+(sell?'팔기':'사기')+'</td><td class="mono">'+fmt(e.price)+'</td><td class="mono '+(sell?((e.pnlAmount||0)>0?'up':'down'):'')+'">'+(sell && typeof e.pnlAmount==='number' ? (e.pnlAmount>0?'+':'')+fmt(e.pnlAmount,0) : '—')+'</td></tr>';
+      });
+      box.innerHTML = h + '</table></div>';
+    }).catch(function(){ if(box) box.textContent = '기록을 불러오지 못했어요.'; });
+  }
+
+  function renderAnalysis(sym, daily, quote, news, isKR, insights){
     var name = (quote && quote.name) ? quote.name : (isKR && KR_STOCK_BY_CODE[sym] ? KR_STOCK_BY_CODE[sym].name : sym);
     var cls = quote ? pctClass(quote.change) : 'flat';
 
@@ -3111,6 +3267,8 @@
       html += '<div class="signal-body"><span class="signal-tag">'+moveTag+'</span><div class="signal-text" id="aiSummaryBox"><span class="spinner"></span>&nbsp; 최근 뉴스를 바탕으로 변동 이유를 분석하고 있어요…</div></div>';
       html += '</div>';
     }
+    html += insightChips(insights, quote, isKR);
+    html += insightDetails(sym, insights);
     html += '</div>';
 
     // Chart
@@ -3181,7 +3339,10 @@
         var sm = sentimentMeta(a.sentimentScore);
         html += '<div style="padding:14px 0; '+(idx>0?'border-top:1px solid var(--line);':'')+'">';
         html += '<div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">';
-        html += '<a id="newsTitle'+idx+'" href="'+a.url+'" target="_blank" rel="noopener" data-original="'+escapeHtml(a.title)+'" style="color:var(--ink); font-size:14.5px; font-weight:500; line-height:1.4; text-decoration:none;">'+escapeHtml(a.title)+'</a>';
+        // 한국투자증권 뉴스 제목은 원문 링크가 없어서 글자로만 보여줘요
+        html += a.url
+          ? '<a id="newsTitle'+idx+'" href="'+escapeHtml(a.url)+'" target="_blank" rel="noopener" data-original="'+escapeHtml(a.title)+'" style="color:var(--ink); font-size:14.5px; font-weight:500; line-height:1.4; text-decoration:none;">'+escapeHtml(a.title)+'</a>'
+          : '<span id="newsTitle'+idx+'" style="color:var(--ink); font-size:14.5px; font-weight:500; line-height:1.4;">'+escapeHtml(a.title)+'</span>';
         html += '<span class="mono '+sm.cls+'" style="font-size:11px; white-space:nowrap; border:1px solid var(--line); border-radius:2px; padding:2px 7px; flex-shrink:0;">'+sm.text+'</span>';
         html += '</div>';
         html += '<div class="mono" style="color:var(--muted-2); font-size:11px; margin-top:6px;">'+escapeHtml(a.source||'')+' · '+fmtPublished(a.published)+' <span id="newsTr'+idx+'" style="color:var(--brand-dim);"></span></div>';
@@ -3194,6 +3355,8 @@
     html += '</div>';
 
     anResult.innerHTML = html;
+    var insDet = document.getElementById('anInsightDetails');
+    if(insDet) insDet.addEventListener('toggle', function once(){ if(insDet.open){ insDet.removeEventListener('toggle', once); loadOurTrades(sym); } });
 
     if(news && news.length){
       translateNewsTitles(news);
@@ -3457,6 +3620,7 @@
   var translationCache = {}; // session-only, not persisted (keeps cloud data small)
   function translateText(text){
     if(!text) return Promise.resolve('');
+    if(/[가-힣]/.test(text)) return Promise.resolve(text); // 이미 한국어면 번역 안 함
     if(translationCache[text]) return Promise.resolve(translationCache[text]);
     var url = 'https://api.mymemory.translated.net/get?q='+encodeURIComponent(text)+'&langpair=en|ko';
     return fetch(url).then(function(r){ return r.json(); }).then(function(json){
@@ -4335,12 +4499,25 @@
     }
   });
 
+  // "기록만" 비교: 산 때 악재로 봤던 매매 vs 나머지(팔린 것만)
+  function loadNewsCompare(){
+    var box = document.getElementById('atNewsCompare');
+    if(!box) return;
+    fetch('/api/auto-trade-status?action=signals').then(function(r){ return r.json(); }).then(function(d){
+      var c = d && d.compare;
+      if(!c || (!c.bad.count && !c.other.count)){ box.textContent = '아직 비교할 매매가 없어요.'; return; }
+      var line = function(label, g){ return label+' '+g.count+'건 · '+(g.winRate!==null ? '승률 '+g.winRate+'% · ' : '')+'<span class="'+(g.pnlAmount>0?'up':g.pnlAmount<0?'down':'')+'">'+(g.pnlAmount>0?'+':'')+fmt(g.pnlAmount,0)+'원</span>'; };
+      box.innerHTML = line('악재로 봤는데 산 매매', c.bad)+'<br>'+line('나머지', c.other);
+    }).catch(function(){ box.textContent = ''; });
+  }
   function loadAutoTradeConfig(){
     fetch(AT_CONFIG_URL).then(function(r){ return r.json(); }).then(function(cfg){
       document.getElementById('atEnabled').checked = !!cfg.enabled;
       document.getElementById('atUseAi').checked = cfg.useAiCandidates !== false;
       document.getElementById('atAdjustInterval').value = cfg.adjustIntervalHours || 24;
       document.getElementById('atEvolveInterval').value = cfg.evolveIntervalHours || 24;
+      document.getElementById('atNewsMode').value = ['record','on','off'].indexOf(cfg.newsMode) >= 0 ? cfg.newsMode : 'record';
+      loadNewsCompare();
       atLoaded = true;
     }).catch(function(e){ console.error('auto-trade config load failed', e); });
   }
@@ -4383,7 +4560,8 @@
       var cls = p.unrealizedPnlPct>=0 ? 'up' : 'down';
       plCell = '<span class="'+cls+'">'+(p.unrealizedPnlPct>=0?'+':'')+fmt(p.unrealizedPnlPct,2)+'% ('+(p.unrealizedPnlAmount>=0?'+':'')+atFmtPrice(marketCode, p.unrealizedPnlAmount)+')</span>';
     }
-    var reasonCell = '<span class="pos-reason" title="'+escapeHtml(p.reason || '')+'">'+escapeHtml(p.reason || '—')+'</span>';
+    var pr = withSig(p.reason || '', p.signal);
+    var reasonCell = '<span class="pos-reason" title="'+escapeHtml(pr)+'">'+escapeHtml(pr || '—')+'</span>';
     return '<tr><td>'+stratLabel+'</td><td><b title="'+escapeHtml(sym)+'">'+escapeHtml(p.name||sym)+'</b>'+(marketCode === 'US' ? ' <span class="tag">해외</span>' : '')+'</td>' +
       '<td class="num">'+fmt(p.qty,0)+'주 × '+atFmtPrice(marketCode, p.avgPrice)+'</td><td class="num">'+curCell+'</td><td class="num" title="평가금액 '+escapeHtml(hasLive ? atFmtPrice(marketCode, p.evalAmount) : '—')+'">'+plCell+'</td><td>'+reasonCell+'</td></tr>';
   }
@@ -4410,13 +4588,26 @@
 
   // 손절(STOP_LOSS)은 AI가 추정한 손실 원인(aiReason)이 있으면 그걸 우선 보여주고(길면 "더보기"로 접어둠),
   // 없으면 매수 당시 사유를 보여줘요.
+  // 산 때의 뉴스·수급 판단(signal)을 이유 뒤에 짧게 붙여요. 예: "📰 호재: 선박 수주로 · 외국인·기관 매수"
+  function sigReasonText(sig){
+    if(!sig) return '';
+    var parts = [];
+    if(sig.reason && Math.abs(sig.score||0) >= 0.2) parts.push((sig.score>0 ? '호재: ' : '악재: ')+sig.reason);
+    if(sig.flow === 'buy') parts.push('외국인·기관 매수');
+    else if(sig.flow === 'sell') parts.push('외국인·기관 매도');
+    return parts.length ? '📰 '+parts.join(' · ') : '';
+  }
+  function withSig(base, sig){
+    var s = sigReasonText(sig);
+    return s ? (base ? base+' / '+s : s) : base;
+  }
   function atLogReasonCell(e){
     if(e.aiReason){
       return '<span class="at-reason-text">🤖 ' + escapeHtml(e.aiReason) + '</span>' +
         '<button type="button" class="at-reason-toggle">더보기</button>';
     }
     // 긴 사유도 한 줄로 줄이고, 누르면 펼쳐요(표가 아래로 길게 밀리지 않게)
-    var r = escapeHtml(e.reason || '');
+    var r = escapeHtml(withSig(e.reason || '', e.signal));
     return r.length > 40 ? '<span class="at-reason-text">' + r + '</span><button type="button" class="at-reason-toggle">더보기</button>' : r;
   }
 
@@ -5806,7 +5997,8 @@
       symbols: state.watchlist || [],
       // 전략 켜기/끄기와 손절·익절 등은 "내 전략" 카드에서 바로 저장되니, 여기서는 안 보내요(서버가 기존 값을 그대로 둬요).
       adjustIntervalHours: Number(document.getElementById('atAdjustInterval').value) || 24,
-      evolveIntervalHours: Number(document.getElementById('atEvolveInterval').value) || 24
+      evolveIntervalHours: Number(document.getElementById('atEvolveInterval').value) || 24,
+      newsMode: document.getElementById('atNewsMode').value
     };
     msg.textContent = '저장 중…';
     msg.style.color = 'var(--muted)';

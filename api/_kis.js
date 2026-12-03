@@ -163,6 +163,22 @@ export function kisHeaders(token, trId, extra) {
   );
 }
 
+// 국내 종목 이름(상품 기본 조회). 현재가 조회에 이름이 없을 때만 써요. 같은 실행 안에서는 다시 묻지 않아요.
+const krNameCache = new Map();
+export async function fetchKrName(token, symbol) {
+  if (krNameCache.has(symbol)) return krNameCache.get(symbol);
+  let name = null;
+  try {
+    const data = await fetchKisJson(`${KIS_BASE}/uapi/domestic-stock/v1/quotations/search-stock-info?PRDT_TYPE_CD=300&PDNO=${symbol}`, kisHeaders(token, 'CTPF1002R'));
+    const o = data && data.output;
+    name = (o && (o.prdt_abrv_name || o.prdt_name || '').trim()) || null;
+  } catch (e) {
+    name = null;
+  }
+  krNameCache.set(symbol, name);
+  return name;
+}
+
 export function num(v) {
   if (v === undefined || v === null || v === '') return null;
   const n = parseFloat(v);

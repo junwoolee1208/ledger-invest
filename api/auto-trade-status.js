@@ -40,6 +40,7 @@ import {
   BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
 import { BEAR_TREND_KEY } from './_bear.js';
+import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
@@ -182,6 +183,8 @@ async function handleConfig(req, res) {
       },
       adjustIntervalHours: Math.max(1, Math.min(168, Number(body.adjustIntervalHours) || DEFAULT_CONFIG.adjustIntervalHours)),
       evolveIntervalHours: Math.max(1, Math.min(168, Number(body.evolveIntervalHours) || DEFAULT_CONFIG.evolveIntervalHours)),
+      // 뉴스·공시 판단을 매매에 쓰는 방식(record 기록만 / on 켜기 / off 끄기). 요청에 없으면 이어받아요.
+      newsMode: NEWS_MODES.includes(body.newsMode) ? body.newsMode : newsModeOf(prev),
       strategies: STRATEGY_IDS.reduce((acc, id) => {
         acc[id] = strategiesIn[id] !== false;
         return acc;
@@ -1965,6 +1968,49 @@ async function handleChanges(req, res) {
   }
 }
 
+/* ==================== action=signals (홈 "오늘 시그널") ====================
+   GET: 50종목 중 뉴스·공시 점수가 뚜렷한 종목(호재·악재 위 5개씩) + "기록만" 모드 비교(악재로 봤는데 산 매매의 성적).
+   자동매매가 30분마다 모아 둔 값을 읽기만 해서 AI 비용이 들지 않아요. */
+async function handleSignals(req, res) {
+  try {
+    const got = (await kvMGetJson([SIGNALS_KEY, CONFIG_KEY, LOG_KEY])) || {};
+    const st = got[SIGNALS_KEY] || {};
+    const cfg = got[CONFIG_KEY] || {};
+    const log = Array.isArray(got[LOG_KEY]) ? got[LOG_KEY] : [];
+    const nameOf = {};
+    FIXED_UNIVERSE.concat(INVERSE_ETF ? [INVERSE_ETF] : []).forEach((u) => { if (u && u.symbol) nameOf[u.symbol] = u.name; });
+    const rows = Object.entries(st.bySymbol || {}).map(([symbol, s]) => {
+      const f = s.flow || null;
+      const top = (s.items || [])[0] || null;
+      return {
+        symbol, name: nameOf[symbol] || symbol,
+        score: typeof s.score === 'number' ? s.score : 0, reason: s.reason || '',
+        flow: flowTone(f), f5: f ? f.f5 : null, i5: f ? f.i5 : null, unit: f ? f.unit : null,
+        risk: s.risk || [], latest: top ? { t: top.t, at: top.at, k: top.k } : null, scoredAt: s.scoredAt || null
+      };
+    });
+    const good = rows.filter((r) => r.score >= SIGNAL_RULE.goodScore).sort((a, b) => b.score - a.score).slice(0, 5);
+    const bad = rows.filter((r) => r.score <= SIGNAL_RULE.badScore || (r.risk && r.risk.length)).sort((a, b) => a.score - b.score).slice(0, 5);
+    // "기록만" 비교: 산 때 악재로 봤던 매매(팔린 것)와 나머지의 성적
+    const sells = log.filter((e) => isSellSide(e.side) && e.signal && typeof e.signal.score === 'number');
+    const grp = (arr) => ({
+      count: arr.length,
+      pnlAmount: Math.round(arr.reduce((s, e) => s + (Number(e.pnlAmount) || 0), 0)),
+      winRate: arr.length ? Math.round(arr.filter((e) => (Number(e.pnlAmount) || 0) > 0).length / arr.length * 100) : null
+    });
+    const badSells = sells.filter((e) => e.signal.score <= SIGNAL_RULE.badScore);
+    const otherSells = sells.filter((e) => e.signal.score > SIGNAL_RULE.badScore);
+    const wouldSkipBuys = log.filter((e) => e.newsWouldSkip).length;
+    res.status(200).json({
+      updatedAt: st.updatedAt || null, mode: newsModeOf(cfg), count: rows.length,
+      good, bad, compare: { wouldSkipBuys, bad: grp(badSells), other: grp(otherSells) }
+    });
+  } catch (e) {
+    console.error('auto-trade-status.js(signals) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+
 /* ==================== 진입점 ==================== */
 
 export default async function handler(req, res) {
@@ -2001,5 +2047,6 @@ export default async function handler(req, res) {
   if (action === 'methods') return handleMethods(req, res);
   if (action === 'universe') return handleUniverse(req, res);
   if (action === 'avoid-list') return handleAvoidList(req, res);
+  if (action === 'signals') return handleSignals(req, res);
   return handleConfig(req, res);
 }

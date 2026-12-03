@@ -29,6 +29,8 @@ export const AI_MODELS = {
 // effort: 모델이 얼마나 깊게 생각할지(low < medium < high). 짧고 자주 하는 일은 low로 아껴요.
 export const AI_FEATURES = {
   sentiment: { label: '뉴스 호재·악재 점수', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
+  // 50종목 뉴스·공시를 30분마다 묶어서 점수(새 소식이 있는 종목만) + 종목분석 검색 때 한 종목
+  'news-signal': { label: '종목 시그널(뉴스·공시 → 호재/악재 이유)', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   'stoploss-reason': { label: '손절 이유 설명', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   // 자동조정은 지난 실험 기록을 읽고 다음 실험을 설계하는 "판단" 일이라 Sonnet이 기본(하루 몇 번뿐이라 비용 부담 작음)
   adjust: { label: '전략 자동조정(실험 설계)', defaultModel: 'claude-sonnet-5-5', effort: 'medium', heavy: false },

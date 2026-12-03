@@ -8,8 +8,12 @@
 // 차트 조회에서도 그대로 재사용해서 불필요한 중복 조회도 줄입니다.
 // 뉴스(Finnhub)는 한국투자증권과 무관한 별개 서비스라 시세/차트와 병렬로 호출해도 안전합니다.
 
-import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson } from './_kis.js';
+import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson, fetchKrName } from './_kis.js';
+import { universeName } from './_universe.js';
 import { scoreNewsSentiment } from './_sentiment.js';
+import { kvReady, kvMGetJson, kvCommand } from './_kv.js';
+import { TOSS_META_KEY } from './_minute-data.js';
+import { SIGNALS_KEY, SIGNAL_ONE_PREFIX, DART_MAP_KEY, buildOneSignal, fetchInvestorFlow, flowTone } from './_signals.js';
 
 // 여러 API를 순서대로 호출하다 보니 기본 실행시간 제한(10초)을 넘을 수 있어 여유를 둡니다.
 export const config = { maxDuration: 30 };
@@ -28,7 +32,8 @@ async function fetchDomesticQuote(token, symbol) {
     symbol,
     market: 'KR',
     exchange: null,
-    name: o.hts_kor_isnm || null,
+    // 현재가 조회는 이름을 비워 주는 종목이 있어요(예: SK스퀘어) → 50종목 목록 → 상품 기본 조회 순서로 채워요.
+    name: o.hts_kor_isnm || universeName(symbol) || (await fetchKrName(token, symbol)),
     price: num(o.stck_prpr),
     change: num(o.prdy_vrss),
     changePct: num(o.prdy_ctrt),
@@ -140,6 +145,79 @@ async function fetchNewsArticles(symbol, market, apiKey) {
   }
 }
 
+/* ---------------- 알면 좋은 정보(insights) ---------------- */
+// 국내: 외국인·기관 매매, 뉴스·공시 호재/악재와 이유, 위험 공시, 투자 유의(토스), 업종, 52주 위치, 거래량.
+// 자동매매가 30분마다 모아 둔 값(50종목)이 60분 안이면 그걸 쓰고, 아니면 지금 받아 30분 보관해요(AI 비용 절약).
+function chartFacts(quote, rows) {
+  const out = {};
+  if (quote && quote.price && quote.high52 && quote.low52 && quote.high52 > quote.low52) {
+    out.pos52 = Math.round(((quote.price - quote.low52) / (quote.high52 - quote.low52)) * 100); // 0=52주 최저, 100=최고
+  }
+  const vols = (rows || []).map((r) => r.volume).filter((v) => typeof v === 'number' && v > 0);
+  if (vols.length >= 21) {
+    const last = vols[vols.length - 1];
+    const avg = vols.slice(-21, -1).reduce((s, v) => s + v, 0) / 20;
+    if (avg > 0) out.volRatio = Math.round((last / avg) * 10) / 10; // 오늘 거래량 ÷ 20일 평균
+  }
+  return out;
+}
+async function krInsights(token, symbol, quote) {
+  const out = { inUniverse: !!universeName(symbol), signal: null, flow: null, warnings: [], sectors: [] };
+  const oneKey = SIGNAL_ONE_PREFIX + symbol;
+  let got = {};
+  if (kvReady()) got = (await kvMGetJson([SIGNALS_KEY, oneKey, DART_MAP_KEY, TOSS_META_KEY])) || {};
+  const meta = got[TOSS_META_KEY] || null;
+  if (meta) {
+    out.warnings = (meta.warnings && meta.warnings[symbol]) || [];
+    out.sectors = (meta.sectorOf && meta.sectorOf[symbol]) || [];
+  }
+  const now = Date.now();
+  const st = got[SIGNALS_KEY];
+  const shared = st && st.bySymbol && st.bySymbol[symbol];
+  const cached = got[oneKey];
+  if (shared && shared.scoredAt && now - (st.updatedAt || 0) <= 60 * 60000) {
+    out.signal = {
+      at: shared.scoredAt, score: shared.score || 0, reason: shared.reason || '', items: shared.items || [],
+      risk: (shared.items || []).filter((x) => x.tag === 'risk').map((x) => ({ t: x.t, at: x.at, url: x.url })),
+      goodDisclosures: (shared.items || []).filter((x) => x.tag === 'good').map((x) => ({ t: x.t, at: x.at, url: x.url })),
+      news: (shared.items || []).filter((x) => x.k === 'news')
+    };
+    out.flow = shared.flow || null;
+  } else if (cached && now - (cached.at || 0) <= 30 * 60000) {
+    out.signal = cached;
+    out.flow = cached.flow || null;
+  } else {
+    const flow = await fetchInvestorFlow(token, symbol);
+    const corpCode = got[DART_MAP_KEY] ? got[DART_MAP_KEY][symbol] : null;
+    const one = await buildOneSignal(token, symbol, quote && quote.name, {
+      flow, dartKey: process.env.DART_API_KEY, corpCode, changePct: quote ? quote.changePct : undefined
+    });
+    out.signal = one;
+    out.flow = flow;
+    if (kvReady()) await kvCommand(['SET', oneKey, JSON.stringify(one), 'EX', '1800']); // 30분 뒤 저절로 지워져요
+  }
+  if (!out.flow) out.flow = await fetchInvestorFlow(token, symbol);
+  out.flowTone = flowTone(out.flow);
+  if (out.signal) delete out.signal.flow; // flow는 위에 한 번만
+  return out;
+}
+// 해외: 다음 실적 발표일(Finnhub)
+async function usEarningsDate(symbol, apiKey) {
+  if (!apiKey) return null;
+  try {
+    const from = new Date();
+    const to = new Date(Date.now() + 100 * 86400000);
+    const url = `https://finnhub.io/api/v1/calendar/earnings?symbol=${encodeURIComponent(symbol)}&from=${fmtDate(from)}&to=${fmtDate(to)}&token=${apiKey}`;
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const data = await r.json();
+    const list = (data && Array.isArray(data.earningsCalendar) ? data.earningsCalendar : []).filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date));
+    return list.length ? { date: list[0].date, hour: list[0].hour || null, epsEstimate: list[0].epsEstimate ?? null } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 /* ---------------- Handler ---------------- */
 
 export default async function handler(req, res) {
@@ -207,11 +285,24 @@ export default async function handler(req, res) {
       }
     }
 
-    const articles = await newsPromise;
+    let articles = await newsPromise;
 
     if (!quote) {
       res.status(404).json({ error: '해당 종목의 데이터를 찾을 수 없습니다.' });
       return;
+    }
+
+    // 알면 좋은 정보 — 실패해도 시세·차트는 그대로 보여요
+    let insights = chartFacts(quote, chartRows);
+    try {
+      if (isKR) Object.assign(insights, await krInsights(token, symbol, quote));
+      else insights.earnings = await usEarningsDate(symbol, process.env.FINNHUB_API_KEY);
+    } catch (e) {
+      console.error('analysis.js insights error:', e);
+    }
+    // 국내 종목은 Finnhub 기사가 거의 없어서, 한국투자증권 뉴스 제목으로 채워요(원문 링크는 없어요)
+    if (isKR && !articles.length && insights.signal && insights.signal.news && insights.signal.news.length) {
+      articles = insights.signal.news.slice(0, 10).map((x) => ({ headline: x.t, summary: '', url: x.url || null, source: x.src || '', datetime: x.at || null }));
     }
 
     // 이슈 탭에서 쓰는 것과 같은 방식(기사 목록을 한 번에 Claude로 채점)으로 긍정/부정을 매깁니다.
@@ -226,7 +317,8 @@ export default async function handler(req, res) {
       market: isKR ? 'KR' : 'US',
       quote,
       chart: { symbol, market: isKR ? 'KR' : 'US', exchange, rows: chartRows },
-      news: { symbol, market: isKR ? 'KR' : 'US', articles: scoredArticles }
+      news: { symbol, market: isKR ? 'KR' : 'US', articles: scoredArticles },
+      insights
     });
   } catch (e) {
     console.error('analysis.js error:', e);

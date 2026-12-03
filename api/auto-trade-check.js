@@ -40,6 +40,7 @@ import {
 import { isSellSide, recordEntries, ensureBackfilled } from './_ledger.js';
 import { askClaude, extractJson } from './_ai.js'; // AI 호출 공용 창구(사용량·예산·실패 이유 기록)
 import { RESET_INFO_KEY, cancelExperimentsFor } from './_reset.js';
+import { SIGNALS_KEY, DART_MAP_KEY, SIGNAL_RULE, refreshSignalBatch, signalBrief, signalPriority, newsModeOf } from './_signals.js';
 import {
   EXPERIMENTS_KEY, BEST_RISK_KEY, FLAGS_KEY, MAX_EXPERIMENTS, LEARN, RISK_FIELDS, RISK_LABELS,
   summarize, clampProposal, liftToFloors, judge, readyToJudge, forbiddenDirections, applyForbidden, lessonLine
@@ -738,6 +739,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
       entryDate: pos.entryDate || null, entryRegime: pos.entryRegime || null, regime: cfg._regime || null,
       // 원인 분석·학습용: 산 순간의 상황, 보유 시간(분), 들고 있는 동안 최고(mfe)·최저(mae) 수익률
       entryCtx: pos.entryCtx || null,
+      signal: pos.signal || null, // 산 때의 뉴스·수급 판단 — 이유별 성적 비교용
       holdMin: pos.entryTs ? Math.round((nowMs - pos.entryTs) / 60000) : null,
       mfePct: pos.avgPrice ? r2c(((Math.max(pos.peak || 0, q.price) / pos.avgPrice) - 1) * 100) : null,
       maePct: pos.avgPrice ? r2c(((Math.min(pos.trough || pos.avgPrice, q.price) / pos.avgPrice) - 1) * 100) : null,
@@ -854,7 +856,13 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
     return log.find((e) => mine(e) && e.date === today && e.symbol === symbol && isSellSide(e.side) && !e.partial) || null; // 기록은 최신순
   };
   const minGapMin = dt && dt.cooldownMin ? dt.cooldownMin : REENTRY.minGapMin;
-  const cands = strategyDef.candidates ? strategyDef.candidates() : candidates;
+  let cands = strategyDef.candidates ? strategyDef.candidates() : candidates;
+  const useSignals = marketKey === 'KR' && !strategyDef.etf && cfg._signals;
+  if (useSignals && cfg._newsMode === 'on') {
+    // 같은 조건이면 호재 뉴스·외국인/기관 순매수가 있는 종목을 먼저 사요(원래 순서는 유지하며 점수로만 앞당김).
+    cands = cands.map((c, i) => ({ c, i, p: signalPriority(signalBrief(cfg._signals, c.symbol)) }))
+      .sort((a, b) => b.p - a.p || a.i - b.i).map((x) => x.c);
+  }
   if (buyAllowed) {
     for (const cand of cands) {
       if (positions[cand.symbol]) continue; // 이미 보유 중이면 스킵
@@ -868,6 +876,10 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
       // 오늘 판 종목을 다시 살 때는 "다른 근거"가 있어야 해요(_bear.js reentryAllowed).
       const re = reentryAllowed(lastSellToday(cand.symbol), q, nowMs, minGapMin);
       if (!re.ok) continue;
+      // 뉴스·공시 판단: 강한 악재면 켜짐 모드에선 안 사고, 기록만 모드에선 "걸렀을 것"이라고 표시만 해요.
+      const sig = useSignals ? signalBrief(cfg._signals, cand.symbol) : null;
+      const badNews = !!(sig && sig.score <= SIGNAL_RULE.badScore);
+      if (badNews && cfg._newsMode === 'on') continue;
 
       const accountValue = accountValueNow();
       const sized = strategyDef.sizeFor ? strategyDef.sizeFor(q, accountValue, cash) : null;
@@ -889,13 +901,15 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
         entryTs: nowMs, entryCtx: marketKey === 'KR' ? entryContextOf(q, cfg) : null, // 원인 분석용(팔 때 기록에 옮겨요)
         ...(sized ? { stopPct: sized.stopPct, takePct: sized.takePct } : {}),
         ...newPositionFields(method, q.price, budget),
-        method
+        method,
+        signal: sig
       };
       actions.push({
         ts: nowMs, date: today, market: marketKey, strategy: strategyDef.id,
         symbol: cand.symbol, name: displayName, side: 'BUY',
         qty, price: q.price, amount: Math.round(buy.total * digits) / digits,
-        fee: Math.round(buy.fee * digits) / digits, reason, mode: 'dryrun', entryChangePct: q.changePct, regime: cfg._regime || null
+        fee: Math.round(buy.fee * digits) / digits, reason, mode: 'dryrun', entryChangePct: q.changePct, regime: cfg._regime || null,
+        signal: sig, ...(badNews && cfg._newsMode === 'record' ? { newsWouldSkip: true } : {})
       });
     }
   }
@@ -1112,6 +1126,7 @@ async function runLongTermRebalance(token, today, savedState, fetchQuote, costs,
 }
 
 export default async function handler(req, res) {
+  const t0 = Date.now(); // 실행 시간 제한(30초) 안에서 뉴스 모으기를 할지 판단해요
   if (!kvReady()) {
     res.status(500).json({ error: 'KV(Upstash Redis)가 설정되지 않았습니다.' });
     return;
@@ -1143,7 +1158,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY] : [])
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, SIGNALS_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1186,6 +1201,9 @@ export default async function handler(req, res) {
     cfg._minutes = marketClock('KR').minutes;
     // 코스피200(시장 필터·인버스·위험 줄이기에 써요). 실행마다 한 번만 받아요.
     cfg._index = krOpen ? await fetchIndexQuote(token) : null;
+    // 종목 시그널(뉴스·공시 점수 + 외국인·기관 매매). 설정 newsMode: record(기록만, 기본) | on(악재 거르기·근거 우선) | off
+    cfg._newsMode = newsModeOf(cfg);
+    cfg._signals = krOpen && cfg._newsMode !== 'off' ? snap[SIGNALS_KEY] || null : null;
     // 인버스용 느린 하락장 판단(하루 한 번 계산, 실패하면 어제 판단). 이번 실행 동안만 쓰는 값이에요.
     cfg._bearTrend = krOpen ? await bearTrendToday(token, today, snap[BEAR_TREND_KEY]) : null;
     // 전략 구성이 바뀐 뒤 첫 실행이면 예전 자동조정 값·실험을 정리해요(한 번만).
@@ -1381,6 +1399,24 @@ export default async function handler(req, res) {
         allActions.push(...await closeDisabledStrategies(cfg, closePending, fetchKrQuote, today, log, costs, apiKey));
       } catch (e) {
         console.error('auto-trade-check.js(close disabled) error:', e);
+      }
+    }
+
+    // 종목 시그널 모으기: 30분마다 한 바퀴, 한 번에 10종목(뉴스 제목·외국인/기관 매매·새 소식만 AI 점수).
+    // 30초 실행 제한에 걸리지 않게 앞 작업이 오래 걸린 실행에선 건너뛰고 다음 실행에서 해요.
+    if (krOpen && cfg._newsMode !== 'off' && Date.now() - t0 < 15000) {
+      try {
+        const quoteMap = Object.fromEntries(krQuotesNow.map((q) => [q.symbol, q]));
+        const r = await refreshSignalBatch(token, snap[SIGNALS_KEY], krCandidates, { dartKey: process.env.DART_API_KEY, quotes: quoteMap });
+        if (r.changed) await kvSetJson(SIGNALS_KEY, r.state);
+        if (r.corpAdds && Object.keys(r.corpAdds).length) { // 공시에서 본 회사코드 지도(종목분석에서 공시를 찾을 때 써요)
+          const map = await kvGetJson(DART_MAP_KEY, {});
+          let changed = false;
+          for (const [code, corp] of Object.entries(r.corpAdds)) if (map[code] !== corp) { map[code] = corp; changed = true; }
+          if (changed) await kvSetJson(DART_MAP_KEY, map);
+        }
+      } catch (e) {
+        console.error('auto-trade-check.js(signals) error:', e);
       }
     }
 

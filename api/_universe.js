@@ -44,6 +44,13 @@ export function universeCandidates() {
   return FIXED_UNIVERSE.map((u) => ({ symbol: u.symbol, name: u.name, sector: u.sector, reason: `거래대금 고정 50(${u.rank}위)` }));
 }
 
+// 시세 응답에 종목 이름이 비어 올 때(KIS 현재가 조회는 이름을 안 주는 경우가 있어요) 쓰는 이름
+export function universeName(symbol) {
+  if (symbol === INVERSE_ETF.symbol) return INVERSE_ETF.name;
+  const u = FIXED_UNIVERSE.find((x) => x.symbol === symbol);
+  return u ? u.name : null;
+}
+
 export function isUniverseSymbol(symbol) {
   return FIXED_UNIVERSE.some((u) => u.symbol === symbol);
 }

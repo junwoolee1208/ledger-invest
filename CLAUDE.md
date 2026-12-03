@@ -11,7 +11,7 @@
 
 - `index.html` — 화면 전체(HTML/CSS/JS 한 파일). Chart.js, Firebase Auth(로그인)를 CDN으로 불러온다.
 - `api/` — 서버 함수. `_`로 시작하지 않는 파일 하나 = Vercel 함수 하나.
-  - `analysis.js` 종목분석(시세+차트+뉴스 한 번에)
+  - `analysis.js` 종목분석(시세+차트+뉴스 한 번에 + `insights`: 외국인·기관 매매, 뉴스·공시 호재/악재와 이유, 위험 공시, 투자 유의·업종(토스), 52주 위치, 거래량, 해외는 실적 발표일)
   - `chart-data.js` 차트 기간 전환
   - `market-data.js` 시세/순위/실적/시장뉴스 (`source=kis|finnhub`, `type=...`)
   - `investment-opinion.js` AI 투자의견
@@ -19,7 +19,7 @@
   - `screen-candidates.js` 종목 고르기(거래대금 상위 + 안전 기준, AI 안 씀)
   - `sync.js` 관심종목/포트폴리오 저장 (Firebase ID 토큰 검증 → Vercel KV)
   - `auto-trade-check.js` 자동매매 실행 (외부 크론이 호출, `key`=`AUTO_TRADE_SECRET` 필요)
-  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제)
+  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list|signals` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제. signals는 홈 "오늘 시그널"과 "기록만" 비교 숫자)
   - `backtest.js` 전략연구실 (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status`)
 - `api/_*.js` — 공용 코드 (Vercel 함수 개수에 안 잡힘)
   - `_kis.js` KIS 토큰 발급·KV 공유 캐시, `_kv.js` Vercel KV 헬퍼, `_costs.js` 수수료·세금,
@@ -32,6 +32,7 @@
   - `_universe.js` 자동매매 고정 50종목(+하락장 전략용 인버스 ETF), `_methods.js` 사는/파는 방법(나눠 사기·나눠 팔기·따라가는 손절)
   - `_bear.js` 시장 필터·하락장 전략·재매수 규칙, `_strategy-sim.js` 기간 백테스트·방법 찾기(실제 매매와 같은 방법 계산)
   - `_minute-data.js` 토스 분봉(5분 묶음) 압축·저장 키·휴장일 키·데이터 점검용 하루 요약
+  - `_signals.js` 종목 시그널: 한투 뉴스 제목·DART 공시·외국인/기관 매매를 모으고 AI(`news-signal`)가 호재/악재 점수와 이유 한 줄을 매김. 자동매매·종목분석·홈이 같이 씀
   - `_rules.js` 코드 없이 조립한 전략(조건 블록)의 검사·판단(`ruleSignal`)·설명 — 커스텀 전략 목록에 `type:'rule'`로 저장
 - `tools/install-daily-task.ps1` — 평일 16:10에 `toss-sync all`을 돌리는 윈도우 예약 작업 등록(작업 이름 `LEDGER Toss data`)
 - `tools/toss-sync.mjs` — **사용자 PC에서 실행**하는 토스증권 데이터 받기·올리기 프로그램(Vercel 함수 아님). 설정은 `tools/toss.env`(GitHub에 안 올라감)
@@ -56,7 +57,7 @@
   기능별 모델은 설정 탭에서 고른다(기본 `claude-haiku-5-5`). 새 AI 기능은 `AI_FEATURES`에 등록한다.
 - **API 키는 전부 Vercel 환경변수에만 둔다.** 코드나 `index.html`에 키를 직접 쓰지 말 것.
   사용하는 환경변수: `KIS_APP_KEY`, `KIS_APP_SECRET`, `FINNHUB_API_KEY`, `ANTHROPIC_API_KEY`,
-  `AUTO_TRADE_SECRET`, `KV_REST_API_URL`/`KV_REST_API_TOKEN`(또는 `UPSTASH_REDIS_REST_*`)
+  `AUTO_TRADE_SECRET`, `KV_REST_API_URL`/`KV_REST_API_TOKEN`(또는 `UPSTASH_REDIS_REST_*`), `DART_API_KEY`(공시, 없으면 공시만 빠짐)
 
 ### 저장소 호출 횟수
 - Upstash 무료 한도는 **월 50만 명령**이고, `auto-trade-check.js`는 장중 1분마다 돌 수 있다.
@@ -81,6 +82,8 @@
 - "어떻게 사고팔지"는 `_methods.js`에 있고 자동매매와 백테스트가 같이 쓴다. 매매 방식 계산을 한쪽에만 따로 만들지 말 것.
 - 단타의 "살까?" 판단·시간 규칙은 `_intraday.js`의 `intradayBuySignal`/`dayRulesFor`(데이트레이딩은 `_daytrade.js`의 `daytradeSignal`)에 있고, 분봉 백테스트도 같은 함수를 쓴다.
 - 국내 휴장일은 `market:kr-holidays`(토스 장 운영 달력)로 걸러서 자동매매가 쉰다.
+- 뉴스·공시 판단(`_signals.js`)은 엔진이 장중 30분마다 50종목을 10개씩 나눠 모아 `signals:v1`에 둔다(맨 앞 `kvMGetJson`에 포함, 앞 작업이 15초 넘으면 다음 실행으로 미룸).
+  설정 `newsMode`: `record`(기본, 매매는 그대로·판단만 기록, 악재인데 산 매수에 `newsWouldSkip`) / `on`(점수 -0.5 이하는 안 사고 근거 있는 종목 먼저) / `off`. 과거 검증 전이라 기본은 기록만.
 - 조립한 전략(`_rules.js`)은 자동매매(`ruleDefOf` → `processStrategyMarket`)와 백테스트가 같은 `ruleSignal`을 쓴다. 조건 종류를 늘릴 땐 `RULE_CONDITIONS`와 화면 `RB_CONDS`를 같이 고칠 것.
 - 백테스트는 분봉이 있으면 단타·스윙 모두 분봉으로 계산한다(체결: 5분 거래량의 10%까지, 상한가 근처 매수 불가, `fill=tick`이면 호가 1칸). 결과에 `breakdown`(상황별)·`stats`(우연 판단)가 붙는다.
 

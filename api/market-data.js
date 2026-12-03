@@ -10,7 +10,8 @@
 //   source=finnhub, type=earnings     : symbol=AAPL (미국 종목만)
 //   source=finnhub, type=market-news  : (파라미터 없음)
 
-import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson } from './_kis.js';
+import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson, fetchKrName } from './_kis.js';
+import { universeName } from './_universe.js';
 import { scoreNewsSentiment } from './_sentiment.js';
 
 export const config = { maxDuration: 30 };
@@ -29,7 +30,8 @@ async function fetchDomesticQuote(token, symbol) {
     symbol,
     market: 'KR',
     exchange: null,
-    name: o.hts_kor_isnm || null,
+    // 현재가 조회는 이름을 비워 주는 종목이 있어요(예: SK스퀘어) → 50종목 목록 → 상품 기본 조회 순서로 채워요.
+    name: o.hts_kor_isnm || universeName(symbol) || (await fetchKrName(token, symbol)),
     price: num(o.stck_prpr),
     change: num(o.prdy_vrss),
     changePct: num(o.prdy_ctrt),
