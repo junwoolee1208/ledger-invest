@@ -1089,8 +1089,9 @@ async function handleChat(req, res) {
     if (name === 'get_overview') {
       const list = await buildStrategyList();
       const out = [];
+      const all = (await loadAccounts(list.map((s) => s.id))) || { accounts: {} };
       for (const s of list) {
-        const [kr, us] = await Promise.all([loadAccount(s.id, 'KR'), loadAccount(s.id, 'US')]);
+        const { kr, us } = all.accounts[s.id] || { kr: { positions: {}, cash: 0, startingCash: 1 }, us: { positions: {}, cash: 0, startingCash: 1 } };
         out.push({ id: s.id, name: s.name, kind: s.kind, enabled: s.enabled, hidden: s.hidden, risk: s.risk,
           krReturnPct: Math.round(accountPct(kr) * 100) / 100, usReturnPct: Math.round(accountPct(us) * 100) / 100,
           holdings: Object.keys(kr.positions || {}).length + Object.keys(us.positions || {}).length,
@@ -1442,6 +1443,26 @@ async function handleManualEdit(req, res) {
 
 /* ==================== action=log ==================== */
 
+// 여러 전략의 계좌(국내·해외)를 저장소 명령 1번으로 함께 읽어요. 예전엔 전략마다 따로 읽어서(약 40번 차례로) 화면이 6~7초 걸렸어요.
+// extraKeys를 주면 같은 명령에 같이 읽어서 got에 담아 돌려줘요. 읽기 실패면 null.
+async function loadAccounts(ids, extraKeys) {
+  const keyOf = {};
+  const keys = (extraKeys || []).slice();
+  ids.forEach((id) => {
+    keyOf[id] = { KR: keysFor(id, 'KR'), US: keysFor(id, 'US') };
+    keys.push(keyOf[id].KR.positionsKey, keyOf[id].KR.cashKey, keyOf[id].US.positionsKey, keyOf[id].US.cashKey);
+  });
+  const got = await kvMGetJson(keys);
+  if (!got) return null;
+  const acc = (k) => {
+    const cash = got[k.cashKey];
+    return { positions: got[k.positionsKey] || {}, cash: typeof cash === 'number' ? cash : k.startingCash, startingCash: k.startingCash };
+  };
+  const accounts = {};
+  ids.forEach((id) => { accounts[id] = { kr: acc(keyOf[id].KR), us: acc(keyOf[id].US) }; });
+  return { accounts, got };
+}
+
 async function loadAccount(strategyId, marketKey) {
   const keys = keysFor(strategyId, marketKey);
   const saved = (await kvMGetJson([keys.positionsKey, keys.cashKey])) || {}; // 화면을 열 때마다 계좌 수만큼 호출돼서 명령 1번으로 함께 읽어요
@@ -1508,17 +1529,25 @@ async function attachLivePrices(strategies, token, costs) {
     return usCache.get(symbol);
   }
 
+  // 먼저 서로 다른 종목만 모아 10개씩 동시에 받아요(자동매매 엔진과 같은 속도 — 한투 초당 제한 안). 예전엔 하나씩 차례로 받았어요.
+  const krSyms = new Set(), usSyms = new Map();
+  Object.values(strategies).forEach((s) => {
+    Object.keys(s.kr.positions || {}).forEach((sym) => krSyms.add(sym));
+    Object.entries(s.us.positions || {}).forEach(([sym, p]) => { if (!usSyms.has(sym)) usSyms.set(sym, p && p.excd); });
+  });
+  const krList = Array.from(krSyms);
+  for (let i = 0; i < krList.length; i += 10) await Promise.all(krList.slice(i, i + 10).map((sym) => getKr(sym)));
+  const usList = Array.from(usSyms.entries());
+  for (let i = 0; i < usList.length; i += 5) await Promise.all(usList.slice(i, i + 5).map(([sym, excd]) => getUs(sym, excd)));
   for (const id of Object.keys(strategies)) {
     const s = strategies[id];
     for (const symbol of Object.keys(s.kr.positions || {})) {
-      const pos = s.kr.positions[symbol];
-      const q = await getKr(symbol);
-      if (q && q.price !== null) fillNetPnl(pos, costs, 'KR', q.price, 1);
+      const q = krCache.get(symbol);
+      if (q && q.price !== null) fillNetPnl(s.kr.positions[symbol], costs, 'KR', q.price, 1);
     }
     for (const symbol of Object.keys(s.us.positions || {})) {
-      const pos = s.us.positions[symbol];
-      const q = await getUs(symbol, pos.excd);
-      if (q && q.price !== null) fillNetPnl(pos, costs, 'US', q.price, 100);
+      const q = usCache.get(symbol);
+      if (q && q.price !== null) fillNetPnl(s.us.positions[symbol], costs, 'US', q.price, 100);
     }
   }
 }
@@ -1805,19 +1834,23 @@ async function handlePeriodPnl(req, res) {
 
 async function handleLog(req, res) {
   try {
-    const customList = await kvGetJson(CUSTOM_KEY, []);
+    // 기본 전략 계좌 + 설정·기록을 한 번에, 커스텀 전략 계좌는 목록을 안 뒤에 한 번 더(저장소 명령 2번).
+    const year = todayKST().slice(0, 4);
+    const first = await loadAccounts(STRATEGY_IDS, [CUSTOM_KEY, COST_CONFIG_KEY, LOG_KEY, REALIZED_KEY_PREFIX + year]);
+    if (!first) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    const customList = Array.isArray(first.got[CUSTOM_KEY]) ? first.got[CUSTOM_KEY] : [];
     const strategies = {};
-    for (const id of STRATEGY_IDS) {
-      const [kr, us] = await Promise.all([loadAccount(id, 'KR'), loadAccount(id, 'US')]);
-      strategies[id] = { name: STRATEGY_NAMES[id], kr, us };
-    }
+    for (const id of STRATEGY_IDS) strategies[id] = Object.assign({ name: STRATEGY_NAMES[id] }, first.accounts[id]);
     // 커스텀 전략(사용자가 진화형 탐색 결과를 저장한 것)도 같은 방식으로 계좌 현황을 합쳐서 보여줍니다.
-    for (const c of customList) {
-      const [kr, us] = await Promise.all([loadAccount(c.id, 'KR'), loadAccount(c.id, 'US')]);
-      strategies[c.id] = { name: c.name, kr, us, custom: true, enabled: c.enabled !== false };
+    if (customList.length) {
+      const second = (await loadAccounts(customList.map((c) => c.id))) || { accounts: {} };
+      for (const c of customList) {
+        const a = second.accounts[c.id] || { kr: { positions: {}, cash: keysFor(c.id, 'KR').startingCash, startingCash: keysFor(c.id, 'KR').startingCash }, us: { positions: {}, cash: keysFor(c.id, 'US').startingCash, startingCash: keysFor(c.id, 'US').startingCash } };
+        strategies[c.id] = Object.assign({ name: c.name, custom: true, enabled: c.enabled !== false }, a);
+      }
     }
 
-    const costs = await loadCosts();
+    const costs = normalizeCosts(first.got[COST_CONFIG_KEY] || null);
     const hasAnyPosition = Object.values(strategies).some((s) => Object.keys(s.kr.positions || {}).length || Object.keys(s.us.positions || {}).length);
     if (hasAnyPosition && process.env.KIS_APP_KEY && process.env.KIS_APP_SECRET) {
       try {
@@ -1828,8 +1861,7 @@ async function handleLog(req, res) {
       }
     }
 
-    const year = todayKST().slice(0, 4);
-    const logAndRealized = (await kvMGetJson([LOG_KEY, REALIZED_KEY_PREFIX + year])) || {};
+    const logAndRealized = first.got;
     const log = logAndRealized[LOG_KEY] || [];
 
     // 올해 실현손익(전략별 가상계좌 기준)과 해외주식 양도세 추정치.

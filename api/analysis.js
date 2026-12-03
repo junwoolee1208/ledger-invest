@@ -13,7 +13,7 @@ import { universeName } from './_universe.js';
 import { scoreNewsSentiment } from './_sentiment.js';
 import { kvReady, kvMGetJson, kvCommand } from './_kv.js';
 import { TOSS_META_KEY } from './_minute-data.js';
-import { SIGNALS_KEY, SIGNAL_ONE_PREFIX, DART_MAP_KEY, buildOneSignal, fetchInvestorFlow, flowTone } from './_signals.js';
+import { SIGNALS_KEY, SIGNAL_ONE_PREFIX, DART_MAP_KEY, buildOneSignal, fetchInvestorFlow, fetchKisNews, flowTone } from './_signals.js';
 
 // 여러 API를 순서대로 호출하다 보니 기본 실행시간 제한(10초)을 넘을 수 있어 여유를 둡니다.
 export const config = { maxDuration: 30 };
@@ -161,7 +161,7 @@ function chartFacts(quote, rows) {
   }
   return out;
 }
-async function krInsights(token, symbol, quote) {
+async function krInsights(token, symbol, quote, newsP) {
   const out = { inUniverse: !!universeName(symbol), signal: null, flow: null, warnings: [], sectors: [] };
   const oneKey = SIGNAL_ONE_PREFIX + symbol;
   let got = {};
@@ -187,13 +187,13 @@ async function krInsights(token, symbol, quote) {
     out.signal = cached;
     out.flow = cached.flow || null;
   } else {
-    const flow = await fetchInvestorFlow(token, symbol);
+    // 뉴스·수급·공시를 동시에 받고(buildOneSignal 안에서), 뉴스는 위에서 이미 받기 시작한 것을 같이 써요.
     const corpCode = got[DART_MAP_KEY] ? got[DART_MAP_KEY][symbol] : null;
     const one = await buildOneSignal(token, symbol, quote && quote.name, {
-      flow, dartKey: process.env.DART_API_KEY, corpCode, changePct: quote ? quote.changePct : undefined
+      news: newsP || undefined, dartKey: process.env.DART_API_KEY, corpCode, changePct: quote ? quote.changePct : undefined
     });
     out.signal = one;
-    out.flow = flow;
+    out.flow = one.flow || null;
     if (kvReady()) await kvCommand(['SET', oneKey, JSON.stringify(one), 'EX', '1800']); // 30분 뒤 저절로 지워져요
   }
   if (!out.flow) out.flow = await fetchInvestorFlow(token, symbol);
@@ -237,6 +237,22 @@ export default async function handler(req, res) {
   try {
     const token = await getKisToken();
     const newsPromise = fetchNewsArticles(symbol, isKR ? 'KR' : 'US', process.env.FINNHUB_API_KEY);
+    // 속도: 서로 기다릴 필요 없는 일은 처음부터 같이 시작해요.
+    //   국내: 한투 뉴스 제목 → (기사 채점 AI)  ‖  시세 → (알면 좋은 정보 + 시그널 AI)  ‖  차트
+    //   예전엔 시세·차트 → 시그널 AI → 기사 채점 AI 순서로 차례차례라 3~7초 걸렸어요.
+    const kisNewsP = isKR ? fetchKisNews(token, symbol) : null;
+    const articlesP = Promise.all([newsPromise, kisNewsP]).then(([fh, kn]) => {
+      // 국내 종목은 Finnhub 기사가 거의 없어서, 한국투자증권 뉴스 제목으로 채워요(원문 링크는 없어요)
+      if ((fh && fh.length) || !kn || !kn.length) return fh || [];
+      return kn.slice(0, 10).map((x) => ({ headline: x.t, summary: '', url: x.url || null, source: x.src || '', datetime: x.at || null }));
+    });
+    // 이슈 탭에서 쓰는 것과 같은 방식(기사 목록을 한 번에 Claude로 채점)으로 긍정/부정을 매깁니다.
+    // 종목이 이미 정해져 있으니 티커 추출은 생략해서(tickers:false) 프롬프트를 짧게 유지합니다.
+    const scoredP = articlesP.then(async (articles) => {
+      const scores = articles.length ? await scoreNewsSentiment(articles, { tickers: false, context: `${symbol} 종목 관련` }) : [];
+      return articles.map((a, i) => ({ ...a, sentimentScore: scores[i] ? scores[i].score : 0 }));
+    }).catch((e) => { console.error("analysis.js sentiment error:", e); return []; });
+    let insightsP = null;
 
     let quote = null;
     let chartRows = [];
@@ -244,10 +260,15 @@ export default async function handler(req, res) {
 
     if (isKR) {
       // 토큰은 이미 발급받았으므로(같은 실행 안에서 캐시됨) 시세/차트를 동시에 조회해도 안전합니다.
-      const [q, c] = await Promise.all([fetchDomesticQuote(token, symbol), fetchDomesticChart(token, symbol)]);
+      const quoteP = fetchDomesticQuote(token, symbol);
+      // 알면 좋은 정보는 시세(이름·등락률)만 있으면 바로 시작해요 — 차트를 기다리지 않아요. 실패해도 시세·차트는 그대로 보여요.
+      insightsP = quoteP.then((q) => (q ? krInsights(token, symbol, q, kisNewsP) : {}))
+        .catch((e) => { console.error('analysis.js insights error:', e); return {}; });
+      const [q, c] = await Promise.all([quoteP, fetchDomesticChart(token, symbol)]);
       quote = q;
       chartRows = c;
     } else {
+      insightsP = usEarningsDate(symbol, process.env.FINNHUB_API_KEY).then((earnings) => ({ earnings })).catch(() => ({}));
       const found = await fetchOverseasQuote(token, symbol);
       if (found) {
         exchange = found.excd;
@@ -285,32 +306,14 @@ export default async function handler(req, res) {
       }
     }
 
-    let articles = await newsPromise;
-
     if (!quote) {
       res.status(404).json({ error: '해당 종목의 데이터를 찾을 수 없습니다.' });
       return;
     }
 
-    // 알면 좋은 정보 — 실패해도 시세·차트는 그대로 보여요
-    let insights = chartFacts(quote, chartRows);
-    try {
-      if (isKR) Object.assign(insights, await krInsights(token, symbol, quote));
-      else insights.earnings = await usEarningsDate(symbol, process.env.FINNHUB_API_KEY);
-    } catch (e) {
-      console.error('analysis.js insights error:', e);
-    }
-    // 국내 종목은 Finnhub 기사가 거의 없어서, 한국투자증권 뉴스 제목으로 채워요(원문 링크는 없어요)
-    if (isKR && !articles.length && insights.signal && insights.signal.news && insights.signal.news.length) {
-      articles = insights.signal.news.slice(0, 10).map((x) => ({ headline: x.t, summary: '', url: x.url || null, source: x.src || '', datetime: x.at || null }));
-    }
-
-    // 이슈 탭에서 쓰는 것과 같은 방식(기사 목록을 한 번에 Claude로 채점)으로 긍정/부정을 매깁니다.
-    // 종목이 이미 정해져 있으니 티커 추출은 생략해서(tickers:false) 프롬프트를 짧게 유지합니다.
-    const scores = articles.length
-      ? await scoreNewsSentiment(articles, { tickers: false, context: `${symbol} 종목 관련` })
-      : [];
-    const scoredArticles = articles.map((a, i) => ({ ...a, sentimentScore: scores[i] ? scores[i].score : 0 }));
+    // 두 AI(시그널·기사 채점)가 동시에 돌고 있어요 — 둘 다 끝나기를 기다려요.
+    const [scoredArticles, extra] = await Promise.all([scoredP, insightsP || Promise.resolve({})]);
+    const insights = Object.assign(chartFacts(quote, chartRows), extra || {});
 
     res.status(200).json({
       symbol,

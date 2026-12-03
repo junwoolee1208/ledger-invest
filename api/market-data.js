@@ -101,7 +101,9 @@ async function handleQuoteBatch(req, res) {
     const quotes = {};
     const errors = {};
 
-    for (const symbol of symbols) {
+    // 국내는 10개씩, 해외(거래소를 여러 번 물어볼 수 있음)는 5개씩 동시에 받아요. 예전엔 한 종목씩 차례로 받아서
+    // 관심종목이 많을수록 느렸어요. 토큰은 위에서 한 번만 받았으니 동시에 불러도 토큰 경쟁은 없어요.
+    const one = async (symbol) => {
       try {
         const isKR = /^\d{6}$/.test(symbol);
         const q = isKR
@@ -113,7 +115,11 @@ async function handleQuoteBatch(req, res) {
         console.error('market-data.js(quote-batch) item error:', symbol, e);
         errors[symbol] = 'ERROR';
       }
-    }
+    };
+    const krSyms = symbols.filter((s) => /^\d{6}$/.test(s));
+    const usSyms = symbols.filter((s) => !/^\d{6}$/.test(s));
+    for (let i = 0; i < krSyms.length; i += 10) await Promise.all(krSyms.slice(i, i + 10).map(one));
+    for (let i = 0; i < usSyms.length; i += 5) await Promise.all(usSyms.slice(i, i + 5).map(one));
 
     res.status(200).json({ quotes, errors });
   } catch (e) {

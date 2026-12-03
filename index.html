@@ -2914,7 +2914,7 @@
 
   function loadTodaySummary(){
     var el = document.getElementById('dashTodaySummary');
-    fetch(AT_LOG_URL).then(function(r){ return r.json(); }).then(function(data){
+    fetchAtLog().then(function(data){
       var log = data.log || [];
       var today = todayKST();
       var todays = log.filter(function(e){ return e.date === today; });
@@ -3809,6 +3809,15 @@
   var atLoaded = false;
   var AT_CONFIG_URL = '/api/auto-trade-status?action=config';
   var AT_LOG_URL = '/api/auto-trade-status?action=log';
+  // 홈 요약과 자동매매 화면이 거의 같은 때 같은 기록을 부르면 한 번만 받아서 나눠 써요(5초 안).
+  var atLogShared = null;
+  function fetchAtLog(){
+    if(atLogShared && Date.now() - atLogShared.at < 5000) return atLogShared.p;
+    var p = fetch(AT_LOG_URL).then(function(r){ return r.json(); });
+    atLogShared = { at: Date.now(), p: p };
+    p.catch(function(){ atLogShared = null; });
+    return p;
+  }
 
   function atFmtDate(ts){
     var d = new Date(ts);
@@ -4723,7 +4732,7 @@
   });
 
   function loadAutoTradeStatus(){
-    fetch(AT_LOG_URL).then(function(r){ return r.json(); }).then(function(data){
+    fetchAtLog().then(function(data){
       var strategies = data.strategies || {};
       var log = data.log || [];
 

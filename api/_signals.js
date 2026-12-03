@@ -282,7 +282,7 @@ export async function buildOneSignal(token, symbol, name, opts) {
   const o = opts || {};
   const now = Date.now();
   const [news, flow, dart] = await Promise.all([
-    fetchKisNews(token, symbol),
+    o.news ? Promise.resolve(o.news) : fetchKisNews(token, symbol), // 부르는 쪽이 이미 받기 시작했으면 그걸 써요(종목분석 속도)
     o.flow === undefined ? fetchInvestorFlow(token, symbol) : Promise.resolve(o.flow),
     o.dartKey && o.corpCode ? fetchDartCorp(o.dartKey, o.corpCode, 30) : Promise.resolve([])
   ]);
