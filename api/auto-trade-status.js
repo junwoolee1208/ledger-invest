@@ -26,6 +26,7 @@
 //   action=reset-all-risk,  POST : 모든 전략의 숫자를 처음 값으로 되돌리고 실험을 새로 시작(선택: 가상계좌도 초기화)
 //   action=methods,         GET  : 전략별 사는/파는 방법 / POST(로그인): 방법 저장·되돌리기
 //   action=universe,        GET  : 고정 50종목 목록 + 마지막 점검 / POST(로그인): 지금 점검
+//   action=avoid-list,      GET  : "피해야 할 전략" 목록 / POST(로그인): { items } 저장 또는 { reset:true } 처음 목록으로
 
 import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
 import { kvGetJson, kvSetJson, kvCommand, kvMGetJson, kvReady } from './_kv.js';
@@ -36,8 +37,9 @@ import {
 import { DEFAULT_DAYTRADE, normalizeDaytrade, describeDaytrade } from './_daytrade.js';
 import {
   STRATEGY_IDS, STRATEGY_NAMES, WEIGHT_BASED_IDS, OWN_SETTINGS_IDS, FIXED_RULE_IDS, BASE_RISK, keysFor, horizonOf, normalizeHorizon,
-  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, enabledMapOf, RETIRED_IDS
+  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
+import { BEAR_TREND_KEY } from './_bear.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
@@ -268,10 +270,13 @@ async function handleStrategies(req, res) {
 // 카드 목록과 AI 상담(get_overview)이 같이 쓰는 "전략 목록 만들기"
 async function buildStrategyList() {
   {
-    const [cfgRaw, overrides, customList, experiments, flags, longterm, methods] = await Promise.all([
+    const [cfgRaw, overrides, customList, experiments, flags, longterm, methods, bearTrendRaw] = await Promise.all([
       kvGetJson(CONFIG_KEY, null), kvGetJson(OVERRIDES_KEY, {}), kvGetJson(CUSTOM_KEY, []),
-      kvGetJson(EXPERIMENTS_KEY, []), kvGetJson(FLAGS_KEY, {}), kvGetJson(LONGTERM_STATE_KEY, null), kvGetJson(METHODS_KEY, {})
+      kvGetJson(EXPERIMENTS_KEY, []), kvGetJson(FLAGS_KEY, {}), kvGetJson(LONGTERM_STATE_KEY, null), kvGetJson(METHODS_KEY, {}),
+      kvGetJson(BEAR_TREND_KEY, null)
     ]);
+    // 인버스 카드에 보여줄 "지금 하락장 판단"(엔진이 하루 한 번 계산해 둔 값, 실패했으면 어제 값)
+    const bearTrend = bearTrendRaw ? (bearTrendRaw.failed ? bearTrendRaw.prev || null : bearTrendRaw) : null;
     // 카드에 보여줄 학습 상태: 지금 실험/관찰 중인지, 몇 건 쌓였는지, 최근 채점 결과
     function learningOf(id) {
       const mine = experiments.filter((e) => e.strategyId === id);
@@ -303,11 +308,14 @@ async function buildStrategyList() {
         risk = clipRisk(Object.assign({}, base, overrides[id] || {}), base);
       }
       const method = WEIGHT_BASED_IDS.includes(id) && id !== 'evolved' || id === 'longterm' ? null : methodOf(id, methods);
-      // 꺼진 이유: 직접 끈 기록이 있으면 그것, 없으면 11/8 새 구성에서 기본으로 꺼 둔 전략인지
+      // 꺼진 이유: 새 구성(LINEUP_DATE) 뒤에 직접 끈 기록이 있으면 그것, 아니면 새 구성에서 기본으로 꺼 둔 전략인지
+      const own = cfg.offInfo && cfg.offInfo[id];
+      const byLineup = LINEUP_DEFAULTS[id] === false && (!own || !own.date || own.date < LINEUP_DATE);
       const off = enabledMap[id] === false
-        ? ((cfg.offInfo && cfg.offInfo[id]) || (LINEUP_DEFAULTS[id] === false ? { by: 'lineup', date: '2026-11-08' } : { by: 'manual', date: null }))
+        ? (byLineup ? { by: 'lineup', date: LINEUP_DATE } : own || { by: 'manual', date: null })
         : null;
       return { id, name: STRATEGY_NAMES[id], kind, horizon: horizonOf(id), bear: BEAR_IDS.includes(id), enabled: enabledMap[id] !== false, hidden: hidden.includes(id), risk, daytrade, learning: learningOf(id), off,
+        locked: NO_AUTO_ADJUST_IDS.includes(id), ...(id === 'inverse' ? { bearTrend } : {}),
         method, methodText: method ? describeMethod(method) : null,
         ...(id === 'longterm' ? { longterm } : {}) };
     });
@@ -438,6 +446,14 @@ async function handleStrategyToggle(req, res) {
     else delete cfg.offInfo[id];
     cfg.updatedAt = Date.now();
     await kvSetJson(CONFIG_KEY, cfg);
+    // 끈 전략이 들고 있는 주식은 자동매매가 다음 실행(장중)에 정리해요. 다시 켜면 정리 목록에서 빼요.
+    // (목록이 아직 없으면 lineup을 비워 둬요 — 엔진이 "새 구성 첫 실행" 정리를 건너뛰지 않게)
+    if (typeof body.enabled === 'boolean' || body.hidden === true) {
+      const pend = (await kvGetJson(CLOSE_PENDING_KEY, null)) || { lineup: null, ids: [] };
+      const ids = (Array.isArray(pend.ids) ? pend.ids : []).filter((x) => x !== id);
+      if (cfg.strategies[id] === false) ids.push(id);
+      await kvSetJson(CLOSE_PENDING_KEY, Object.assign({}, pend, { ids }));
+    }
     if (typeof body.enabled === 'boolean') {
       const changes = await kvGetJson(CHANGES_KEY, []);
       changes.unshift({ id: Date.now() + '-toggle-' + id, ts: Date.now(), date: todayKST(), strategyId: id, strategyName: STRATEGY_NAMES[id] || id, source: 'manual',
@@ -449,6 +465,64 @@ async function handleStrategyToggle(req, res) {
     res.status(200).json({ ok: true, enabled: cfg.strategies[id] !== false, hidden: hidden.includes(id) });
   } catch (e) {
     console.error('auto-trade-status.js(strategy-toggle) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+
+/* ==================== action=avoid-list ("피해야 할 전략" 목록) ====================
+   지금까지의 실제 기록·백테스트에서 손해였던 방식을 적어 두는 메모장이에요. 사용자가 추가·수정·삭제할 수 있어요.
+   strategyIds에 전략을 연결해 두면, 그 전략을 켤 때 화면이 "피해야 할 전략에 있어요" 확인을 한 번 더 물어요.
+   매매 엔진은 이 목록을 읽지 않아요(켜고 끄기는 사용자가 정해요). */
+const AVOID_KEY = 'autotrade:avoid-list';
+const DAY_IDS = ['daytrade', 'scalp', 'opening-breakout', 'vwap-pullback', 'staged-dip', 'dip-rebound'];
+const DEFAULT_AVOID = [
+  { id: 'a1', title: '단타 전략 전부(당일에 사고팔기)', result: '과거 시험 모두 손해', strategyIds: DAY_IDS,
+    reason: '한 번 사고팔 때 수수료·세금이 약 0.33%라, 조금 번 것을 비용으로 다 까먹어요. 1분봉으로 다시 계산해도 결론이 같았어요.' },
+  { id: 'a2', title: '하루에 여러 번 나눠 사기', result: '거래 횟수만큼 비용이 쌓여 손해', strategyIds: ['staged-dip'],
+    reason: '나눠 살수록 수수료·세금이 여러 번 나가요. 꼭 한다면 하루 1번으로 제한해야 해요.' },
+  { id: 'a3', title: '크게 빠진 날 바로 인버스 사기', result: '-6.7% ~ -45%', strategyIds: [],
+    reason: '하루 -2%·-3%, 이틀 -4% 빠진 뒤 사는 방식을 시험했어요. 크게 빠진 다음 날 반등이 많아서 바로 손절당해요.' },
+  { id: 'a4', title: '오후에 인버스 사기', result: '-17% ~ -21%', strategyIds: [],
+    reason: '오후까지 기다렸다 사면 이미 빠질 만큼 빠진 뒤라 늦어요.' },
+  { id: 'a5', title: '너무 예민한 하락장 판단', result: '-21% ~ -48%', strategyIds: [],
+    reason: '20일 평균 아래, 5일 -3% 같은 기준은 작은 흔들림에도 하락장이라고 착각해요.' },
+  { id: 'a6', title: '너무 둔한 하락장 판단', result: '-12%', strategyIds: [],
+    reason: '120일 평균 아래 같은 기준은 하락장을 너무 늦게 알아채요.' },
+  { id: 'a7', title: '인버스를 따라가는 손절 3%로 팔기', result: '-0.1% (한 번에 팔기는 +10.4%)', strategyIds: [],
+    reason: '하락장 안의 작은 반등에 자주 팔리고 다음 날 다시 사서 비용만 늘었어요.' }
+];
+function cleanAvoidItems(list) {
+  const out = [];
+  (Array.isArray(list) ? list : []).slice(0, 40).forEach((x, i) => {
+    const title = String((x && x.title) || '').trim().slice(0, 60);
+    if (!title) return;
+    out.push({
+      id: String((x && x.id) || '').replace(/[^\w-]/g, '').slice(0, 30) || 'a' + Date.now().toString(36) + i,
+      title,
+      result: String((x && x.result) || '').trim().slice(0, 80),
+      reason: String((x && x.reason) || '').trim().slice(0, 500),
+      strategyIds: (Array.isArray(x && x.strategyIds) ? x.strategyIds : []).filter((s) => STRATEGY_IDS.includes(s) && !RETIRED_IDS.includes(s))
+    });
+  });
+  return out;
+}
+async function handleAvoidList(req, res) {
+  try {
+    if (req.method === 'GET') {
+      const saved = await kvGetJson(AVOID_KEY, null);
+      res.status(200).json({ items: saved && Array.isArray(saved.items) ? saved.items : DEFAULT_AVOID, updatedAt: saved ? saved.updatedAt || null : null });
+      return;
+    }
+    if (req.method !== 'POST') { res.status(405).json({ error: 'GET 또는 POST만 지원합니다.' }); return; }
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const body = readBody(req);
+    const items = body.reset ? DEFAULT_AVOID : cleanAvoidItems(body.items);
+    const saved = { items, updatedAt: Date.now() };
+    if (!(await kvSetJson(AVOID_KEY, saved))) { res.status(500).json({ error: '저장하지 못했어요.' }); return; }
+    res.status(200).json(saved);
+  } catch (e) {
+    console.error('auto-trade-status.js(avoid-list) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
@@ -1926,5 +2000,6 @@ export default async function handler(req, res) {
   if (action === 'pick-config') return handlePickConfig(req, res);
   if (action === 'methods') return handleMethods(req, res);
   if (action === 'universe') return handleUniverse(req, res);
+  if (action === 'avoid-list') return handleAvoidList(req, res);
   return handleConfig(req, res);
 }

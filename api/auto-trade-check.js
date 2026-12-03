@@ -21,12 +21,15 @@ import { kvGetJson, kvSetJson, kvMGetJson, kvMSetJson, kvReady } from './_kv.js'
 import { fetchSymbolHistory, annotateWithFactors, scoreForStrategy, classifyRegimeByDate } from './_backtest-core.js';
 import { normalizeCosts, COST_CONFIG_KEY, planBuy, planSell, positionCostBasis, fetchUsdKrw, REALIZED_KEY_PREFIX } from './_costs.js';
 import { normalizeDaytrade, hhmmToMin, daytradeSignal } from './_daytrade.js';
-import { BASE_RISK, keysFor, STARTING_CASH_US, SWING_MAX_HOLD_DAYS, weekdaysBetween, normalizeHorizon, COMMON_RULES, strategyEnabled } from './_strategies.js';
+import {
+  BASE_RISK, keysFor, STARTING_CASH_US, SWING_MAX_HOLD_DAYS, weekdaysBetween, normalizeHorizon, COMMON_RULES, strategyEnabled,
+  enabledMapOf, STRATEGY_IDS, STRATEGY_NAMES, LINEUP_VERSION, LINEUP_DATE, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
+} from './_strategies.js';
 import { universeCandidates, INVERSE_ETF } from './_universe.js';
 import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields } from './_methods.js';
 import {
   fetchIndexQuote, marketGate, stagedDipSignal, dipReboundSignal, dipNextDaySignal, inverseSignal, inverseShouldExit,
-  reentryAllowed, REENTRY, DIP_NEXTDAY, INVERSE_RULE
+  reentryAllowed, REENTRY, DIP_NEXTDAY, INVERSE_RULE, BEAR_TREND_KEY, bearTrendOf, fetchIndexDaily
 } from './_bear.js';
 import {
   INTRADAY_STATE_KEY, INTRADAY_RULES, DAY_CLOSE_RULES, sizeByVolatility, updateIntradayState, breakoutSignal, pullbackSignal, dayRulesFor
@@ -36,7 +39,7 @@ import {
 } from './_longterm.js';
 import { isSellSide, recordEntries, ensureBackfilled } from './_ledger.js';
 import { askClaude, extractJson } from './_ai.js'; // AI 호출 공용 창구(사용량·예산·실패 이유 기록)
-import { RESET_INFO_KEY } from './_reset.js';
+import { RESET_INFO_KEY, cancelExperimentsFor } from './_reset.js';
 import {
   EXPERIMENTS_KEY, BEST_RISK_KEY, FLAGS_KEY, MAX_EXPERIMENTS, LEARN, RISK_FIELDS, RISK_LABELS,
   summarize, clampProposal, liftToFloors, judge, readyToJudge, forbiddenDirections, applyForbidden, lessonLine
@@ -265,8 +268,9 @@ const STRATEGY_DEFS = [
     maxHoldDays: INVERSE_RULE.maxHoldDays,
     candidates: () => [Object.assign({ reason: '하락장 대비(인버스)' }, INVERSE_ETF)],
     getRisk: () => BASE_RISK.inverse,
-    shouldBuy: (cand, q, cfg) => inverseSignal(cfg._index, cfg._regime),
-    exitSignal: (cfg) => inverseShouldExit(cfg._regime)
+    // 느린 하락장 판단(코스피200 60일 평균 아래 + 20일 -5% 이하, 어제 종가 기준)으로 사고 팔아요(_bear.js bearTrendOf).
+    shouldBuy: (cand, q, cfg) => inverseSignal(cfg._bearTrend),
+    exitSignal: (cfg) => inverseShouldExit(cfg._bearTrend)
   }
 ];
 
@@ -412,7 +416,8 @@ function clipRisk(r, fallback) {
 //         나빠졌으면 지금까지 가장 좋았던 설정으로 되돌려요. 결과는 교훈으로 남아 다음 실험 때 AI에게 전달돼요.
 // 기준선(대조군)은 비교 기준이라 절대 바꾸지 않고, 규칙이 따로 정해진 전략(ownRules)도 대상이 아니에요.
 function isAdjustable(def) {
-  return !def.ownRules && def.id !== 'baseline';
+  // 시험한 숫자 그대로 지켜보는 전략(NO_AUTO_ADJUST_IDS)은 AI가 손절·익절을 바꾸지 않아요.
+  return !def.ownRules && def.id !== 'baseline' && !NO_AUTO_ADJUST_IDS.includes(def.id);
 }
 
 function sellSamplesFromLog(log, strategyId, sinceTs, limit) {
@@ -752,7 +757,8 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
 
     let decision = null;
     // 단타: 청산 시각이 넘었거나, (스케줄러가 멈췄던 등의 이유로) 어제 산 게 남아 있으면 손익과 상관없이 정리합니다.
-    if (intraday && (clock.minutes >= hhmmToMin(dt.closeAt) || pos.entryDate !== today)) decision = { side: 'DAY_CLOSE' };
+    if (strategyDef.closeOnly) decision = { side: 'SIGNAL_EXIT', offClose: true }; // 꺼진 전략: 손익과 상관없이 정리
+    else if (intraday && (clock.minutes >= hhmmToMin(dt.closeAt) || pos.entryDate !== today)) decision = { side: 'DAY_CLOSE' };
     else if (strategyDef.exitSignal && strategyDef.exitSignal(cfg)) decision = { side: 'SIGNAL_EXIT' };
     else {
       decision = exitDecision(pos, q.price, m, stopPct, takePct);
@@ -772,6 +778,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
         if (decision.side === 'RISK_CUT') positions[symbol] = Object.assign({}, positions[symbol], { cutDate: today });
       }
       if (decision.breakeven) entry.note = '본전 손절(이익 일부를 확정한 뒤 본전으로 올린 손절선)';
+      if (decision.offClose) entry.note = '전략을 꺼서 정리';
       // 단타는 손절이 자주 나서, 매번 AI에게 원인을 묻지 않습니다(API 비용 절약).
       if (decision.side === 'STOP_LOSS' && !intraday && !decision.breakeven) {
         const holdingDays = Math.max(0, Math.round((Date.parse(today) - Date.parse(pos.entryDate)) / 86400000));
@@ -802,7 +809,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   const underLossLimit = realizedToday > -keys.startingCash * (lossLimitPct / 100);
   const inWindow = !intraday || (clock.minutes >= hhmmToMin(dt.buyStart) && clock.minutes < hhmmToMin(dt.buyEnd));
   const gate = marketKey === 'KR' ? marketGate(strategyDef.gate || 'up', cfg._index, cfg._regime) : { ok: true };
-  const buyAllowed = underLossLimit && inWindow && gate.ok;
+  const buyAllowed = !strategyDef.closeOnly && underLossLimit && inWindow && gate.ok;
 
   const exposureNow = () => Object.values(positions).reduce((sum, p) => sum + positionCostBasis(costs, marketKey, p), 0);
   const accountValueNow = () => cash + exposureNow();
@@ -904,6 +911,87 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   }
 
   return { actions, cash, positions, gate: gate.ok ? null : gate.why };
+}
+
+// ---- 인버스의 느린 하락장 판단: 하루 한 번(그날 첫 실행) 코스피200 일봉으로 계산해 저장하고, 그날은 저장된 값을 써요 ----
+// 실패하면 어제 판단을 그대로 쓰고 30분 뒤 다시 시도해요(1분마다 KIS를 부르지 않게).
+async function bearTrendToday(token, today, cached) {
+  const prevOf = (c) => (c ? (c.failed ? c.prev || null : c) : null);
+  if (cached && cached.date === today && !(cached.failed && Date.now() >= (cached.retryAt || 0))) return prevOf(cached);
+  const todayYmd = today.replace(/-/g, '');
+  const startYmd = new Date(Date.parse(today) - 150 * 86400000).toISOString().slice(0, 10).replace(/-/g, '');
+  let trend = null;
+  try {
+    const done = (await fetchIndexDaily(token, startYmd, todayYmd)).filter((r) => r.date < todayYmd); // 오늘(장중) 값은 빼요
+    const t = bearTrendOf(done.map((r) => r.close));
+    if (t) trend = Object.assign({ date: today, asOf: done[done.length - 1].date, at: Date.now() }, t);
+  } catch (e) {
+    console.error('auto-trade-check.js(bear trend) error:', e);
+  }
+  if (trend) { await kvSetJson(BEAR_TREND_KEY, trend); return trend; }
+  const prev = prevOf(cached);
+  await kvSetJson(BEAR_TREND_KEY, { date: today, failed: true, retryAt: Date.now() + 30 * 60000, prev });
+  return prev;
+}
+
+// ---- 전략 구성이 바뀐 첫 실행: 시험한 숫자로 지켜볼 전략의 예전 자동조정 값·진행 중 실험을 지워요(한 번만) ----
+// snap 안의 값도 같이 고쳐서, 이번 실행부터 바로 새 숫자로 매매해요.
+async function migrateLineupOnce(snap, today) {
+  const overrides = snap[OVERRIDES_KEY] || {};
+  const methods = snap[METHODS_KEY] || {};
+  const writes = [];
+  if (NO_AUTO_ADJUST_IDS.some((id) => overrides[id])) {
+    NO_AUTO_ADJUST_IDS.forEach((id) => { delete overrides[id]; });
+    snap[OVERRIDES_KEY] = overrides;
+    writes.push(kvSetJson(OVERRIDES_KEY, overrides));
+  }
+  // 인버스는 "한 번에 팔기"로 시험했어요. 예전에 저장한 방식(따라가는 손절 3%)이 있으면 지워서 기본값을 따르게 해요.
+  if (methods.inverse) {
+    delete methods.inverse;
+    snap[METHODS_KEY] = methods;
+    writes.push(kvSetJson(METHODS_KEY, methods));
+  }
+  const experiments = await kvGetJson(EXPERIMENTS_KEY, []);
+  NO_AUTO_ADJUST_IDS.forEach((id) => cancelExperimentsFor(experiments, id, '전략 구성 변경(시험한 숫자로 고정)'));
+  writes.push(kvSetJson(EXPERIMENTS_KEY, experiments));
+  const changes = await kvGetJson(CHANGES_KEY, []);
+  changes.unshift({
+    id: Date.now() + '-lineup-' + LINEUP_VERSION, ts: Date.now(), date: today, strategyId: 'selective', strategyName: '전략 구성 ' + LINEUP_VERSION, source: 'manual',
+    diagnosis: `${LINEUP_DATE} 결과가 좋았던 3개(신중한 선별·강한 돌파·인버스)만 켜고 나머지는 껐어요. 신중한 선별은 손절 -4%·익절 15%, 강한 돌파는 손절 -3%·익절 15%로 고정(AI 자동조정 안 함), 인버스는 느린 하락장 판단(60일 평균 아래 + 20일 -5%)으로 바꿨어요. 꺼진 전략이 들고 있던 주식은 정리해요.`,
+    statsAtChange: null, beforeDescription: '구성 ' + (LINEUP_VERSION - 1), afterDescription: '구성 ' + LINEUP_VERSION
+  });
+  if (changes.length > MAX_CHANGES) changes.length = MAX_CHANGES;
+  writes.push(kvSetJson(CHANGES_KEY, changes));
+  await Promise.all(writes);
+}
+
+// ---- 꺼진 전략이 들고 있던 주식 정리 ----
+// 끈 전략은 새로 사지 않지만, 예전엔 들고 있던 주식이 그대로 묶여 있었어요. 정리할 목록이 있을 때만 그 계좌를 읽어요
+// (평소엔 첫 읽기에 들어 있는 목록 1개만 보니 저장소 호출이 늘지 않아요). 시세를 못 받은 종목은 다음 실행에서 다시 해요.
+async function closeDisabledStrategies(cfg, saved, fetchQuote, today, log, costs, apiKey) {
+  const enabled = enabledMapOf(cfg);
+  const migrate = !saved || saved.lineup !== LINEUP_VERSION;
+  let ids = saved && Array.isArray(saved.ids) ? saved.ids.slice() : [];
+  if (migrate) STRATEGY_IDS.forEach((id) => { if (enabled[id] === false) ids.push(id); });
+  ids = Array.from(new Set(ids)).filter((id) => STRATEGY_IDS.includes(id) && enabled[id] === false); // 다시 켠 전략은 정리하지 않아요
+  const before = saved && Array.isArray(saved.ids) ? saved.ids.length : 0;
+  if (!ids.length) {
+    if (migrate || before) await kvSetJson(CLOSE_PENDING_KEY, { lineup: LINEUP_VERSION, ids: [], at: Date.now() });
+    return [];
+  }
+  const keyList = [];
+  ids.forEach((id) => { const k = keysFor(id, 'KR'); keyList.push(k.positionsKey, k.cashKey); });
+  const accounts = await kvMGetJson(keyList);
+  if (!accounts) return []; // 읽기 실패: 다음 실행에서 다시
+  const actions = [], left = [];
+  for (const id of ids) {
+    const def = { id, name: STRATEGY_NAMES[id] || id, closeOnly: true, horizon: 'swing', krOnly: true, etf: id === 'inverse', getRisk: () => ({}), shouldBuy: () => false };
+    const r = await processStrategyMarket(def, 'KR', fetchQuote, cfg, [], today, {}, apiKey, log, costs, accounts);
+    actions.push(...r.actions);
+    if (!r.positions || Object.keys(r.positions).length) left.push(id);
+  }
+  await kvSetJson(CLOSE_PENDING_KEY, { lineup: LINEUP_VERSION, ids: left, at: Date.now() });
+  return actions;
 }
 
 // backtest.js의 진화형 탐색이 찾아낸 가중치 점수(weights/buyThreshold)와 청산/비중(exit/sizing)을 그대로
@@ -1055,7 +1143,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY] : [])
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1098,6 +1186,13 @@ export default async function handler(req, res) {
     cfg._minutes = marketClock('KR').minutes;
     // 코스피200(시장 필터·인버스·위험 줄이기에 써요). 실행마다 한 번만 받아요.
     cfg._index = krOpen ? await fetchIndexQuote(token) : null;
+    // 인버스용 느린 하락장 판단(하루 한 번 계산, 실패하면 어제 판단). 이번 실행 동안만 쓰는 값이에요.
+    cfg._bearTrend = krOpen ? await bearTrendToday(token, today, snap[BEAR_TREND_KEY]) : null;
+    // 전략 구성이 바뀐 뒤 첫 실행이면 예전 자동조정 값·실험을 정리해요(한 번만).
+    const closePending = krOpen ? snap[CLOSE_PENDING_KEY] || null : null;
+    if (krOpen && (!closePending || closePending.lineup !== LINEUP_VERSION)) {
+      try { await migrateLineupOnce(snap, today); } catch (e) { console.error('auto-trade-check.js(lineup migrate) error:', e); }
+    }
 
     // 오늘의 시장 상황(상승장·하락장·횡보장 × 평온·고변동)을 매매 기록마다 남겨서, 채점표의 "시장 적응력"을 계산해요.
     // 하루 한 번만 계산해 저장하니(classifyTodayRegime 캐시) 자주 불려도 부담이 없어요. 실패해도 매매는 계속돼요.
@@ -1277,6 +1372,15 @@ export default async function handler(req, res) {
         }
       } catch (e) {
         console.error('auto-trade-check.js(longterm) error:', e);
+      }
+    }
+
+    // 꺼진 전략이 들고 있던 주식 정리(정리할 게 있을 때만 계좌를 읽어요). 실패해도 다른 매매에는 영향이 없어요.
+    if (krOpen) {
+      try {
+        allActions.push(...await closeDisabledStrategies(cfg, closePending, fetchKrQuote, today, log, costs, apiKey));
+      } catch (e) {
+        console.error('auto-trade-check.js(close disabled) error:', e);
       }
     }
 

@@ -26,7 +26,9 @@ export const DEFAULT_METHODS = {
   evolved: { buy: { type: 'single' }, sell: SPLIT('take') },
   'dip-rebound': { buy: { type: 'single' }, sell: SPLIT('take') },
   'dip-nextday': { buy: { type: 'single' }, sell: SPLIT('trail') },
-  inverse: { buy: { type: 'single' }, sell: { type: 'trail', trailPct: 3, activatePct: 1 } }
+  // 인버스: 2026-12-03 백테스트에서 "따라가는 손절 3%"는 하락장 안의 작은 반등에 자주 팔려서(-0.1%), 손절 -3%·익절 15%로
+  // 한 번에 파는 쪽(+10.4%)이 나았어요. 하락장 판단이 풀리면(흐름 전환) 팔아요.
+  inverse: SINGLE
 };
 
 const clip = (v, lo, hi, fb) => {

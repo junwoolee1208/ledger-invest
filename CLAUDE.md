@@ -19,7 +19,7 @@
   - `screen-candidates.js` 종목 고르기(거래대금 상위 + 안전 기준, AI 안 씀)
   - `sync.js` 관심종목/포트폴리오 저장 (Firebase ID 토큰 검증 → Vercel KV)
   - `auto-trade-check.js` 자동매매 실행 (외부 크론이 호출, `key`=`AUTO_TRADE_SECRET` 필요)
-  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log`)
+  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제)
   - `backtest.js` 전략연구실 (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status`)
 - `api/_*.js` — 공용 코드 (Vercel 함수 개수에 안 잡힘)
   - `_kis.js` KIS 토큰 발급·KV 공유 캐시, `_kv.js` Vercel KV 헬퍼, `_costs.js` 수수료·세금,
@@ -73,6 +73,10 @@
   장기는 월 1회 조정이다. 채점표는 같은 갈래끼리 묶고, 규칙이 고정된 전략(`FIXED_RULE_IDS`)은 자동조정 대상이 아니다.
 - 자동매매 종목은 **고정 50종목**(`_universe.js`)이다. 관심종목은 자동매매에 쓰지 않는다. 목록은 자동으로 바꾸지 않고 월 1회 점검만 한다.
 - 켜진 전략 구성은 `LINEUP_VERSION`/`LINEUP_DEFAULTS`(`_strategies.js`)를 따른다. 켜짐 확인은 `strategyEnabled`/`enabledMapOf`로 한다(`cfg.strategies` 직접 읽지 말 것).
+  구성 3(2026-12-03): 신중한 선별(손절 4·익절 15)·강한 돌파(손절 3·익절 15)·인버스만 켬. 두 스윙은 `NO_AUTO_ADJUST_IDS`라 AI 자동조정이 숫자를 안 바꾼다.
+  구성 번호를 올리면 엔진 첫 실행이 예전 자동조정 값·실험을 정리(`migrateLineupOnce`)하고, 꺼진 전략의 보유 주식을 정리한다(`CLOSE_PENDING_KEY`, 끄기 버튼도 이 목록에 더함).
+- 인버스는 느린 하락장 판단(`_bear.js` `bearTrendOf`: 코스피200 어제 종가가 60일 평균 아래 + 20일 -5% 이하)으로 사고, 풀리면 판다. 엔진은 하루 한 번 계산해 `BEAR_TREND_KEY`에 두고, 백테스트도 같은 함수(`bearTrendSeries`)를 쓴다.
+  장중에 빠질 때 바로 사는 빠른 판단은 과거 시험에서 손해였다("피해야 할 전략" 목록 참고).
 - 모든 전략 공통 안전장치는 `COMMON_RULES`(하루 손실 1.5%, 스윙 보유 30%, 장 마감 전 위험 줄이기)이고, 시장 필터는 `_bear.js`의 `marketGate`다.
 - "어떻게 사고팔지"는 `_methods.js`에 있고 자동매매와 백테스트가 같이 쓴다. 매매 방식 계산을 한쪽에만 따로 만들지 말 것.
 - 단타의 "살까?" 판단·시간 규칙은 `_intraday.js`의 `intradayBuySignal`/`dayRulesFor`(데이트레이딩은 `_daytrade.js`의 `daytradeSignal`)에 있고, 분봉 백테스트도 같은 함수를 쓴다.

@@ -30,6 +30,7 @@ import { METHODS_KEY } from './_methods.js';
 import { prepareData, simulateStrategy, searchMethods, walkForward, benchmarks, SIM_STRATEGY_IDS, SIM_NOTES } from './_strategy-sim.js';
 import { normalizeRule, describeRule } from './_rules.js';
 import { strategyEnabled } from './_strategies.js';
+import { fetchIndexDaily } from './_bear.js';
 import {
   MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, TOSS_SYNC_STATUS_KEY,
   validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX, daySummary
@@ -759,30 +760,7 @@ function unpackRows(s) {
   });
 }
 
-// 코스피200 일봉. 실패하면 빈 배열(그때는 50종목 평균을 시장 대신 써요).
-async function fetchIndexHistoryRange(token, startYmd, endYmd) {
-  const rows = [];
-  let curEnd = endYmd;
-  let lastEarliest = null;
-  for (let page = 0; page < 15; page++) {
-    const url = `${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice` +
-      `?FID_COND_MRKT_DIV_CODE=U&FID_INPUT_ISCD=2001&FID_INPUT_DATE_1=${startYmd}&FID_INPUT_DATE_2=${curEnd}&FID_PERIOD_DIV_CODE=D`;
-    const data = await fetchKisJson(url, kisHeaders(token, 'FHKUP03500100'));
-    const out = data && Array.isArray(data.output2) ? data.output2.filter((r) => r.stck_bsop_date) : [];
-    if (!out.length) break;
-    out.forEach((r) => rows.push({
-      date: r.stck_bsop_date, open: num(r.bstp_nmix_oprc), high: num(r.bstp_nmix_hgpr), low: num(r.bstp_nmix_lwpr),
-      close: num(r.bstp_nmix_prpr), volume: num(r.acml_vol) || 0
-    }));
-    const earliest = out[out.length - 1].stck_bsop_date;
-    if (earliest <= startYmd || earliest === lastEarliest) break;
-    lastEarliest = earliest;
-    curEnd = String(Number(earliest) - 1);
-  }
-  const uniq = new Map();
-  rows.forEach((r) => { if (r.date >= startYmd && r.date <= endYmd && r.open && r.close) uniq.set(r.date, r); });
-  return Array.from(uniq.values()).sort((a, b) => a.date.localeCompare(b.date));
-}
+// 코스피200 일봉은 _bear.js의 fetchIndexDaily(자동매매의 하락장 판단과 같은 함수)로 받아요.
 
 async function handleStrategyPrep(req, res) {
   const all = barsSymbols();
@@ -801,7 +779,7 @@ async function handleStrategyPrep(req, res) {
       for (let i = 0; i < need.length; i += 3) {
         await Promise.all(need.slice(i, i + 3).map(async (sym) => {
           try {
-            const rows = sym === INDEX_BARS_SYMBOL ? await fetchIndexHistoryRange(token, start, end) : await fetchSymbolHistoryRange(token, sym, start, end);
+            const rows = sym === INDEX_BARS_SYMBOL ? await fetchIndexDaily(token, start, end) : await fetchSymbolHistoryRange(token, sym, start, end);
             if (rows.length >= 20) fresh[BARS_PREFIX + sym] = { at: today, rows: packRows(rows) };
             else failed.push(sym);
           } catch (e) {

@@ -26,14 +26,20 @@ export const BEAR_IDS = ['dip-rebound', 'dip-nextday', 'inverse'];
 // 뺀 전략: 2026-11-23 사용자가 기준선(대조군)을 아예 빼기로 했어요. 켜기 설정과 상관없이 늘 꺼진 것으로 보고,
 // 화면(카드·순위·채점표·알림)에서도 보이지 않아요. 지난 매매 기록은 그대로 남아요.
 export const RETIRED_IDS = ['baseline'];
-export const LINEUP_VERSION = 2;
+// 구성 3(2026-12-03): 지금까지의 실제 기록·백테스트에서 결과가 좋았던 3개만 켜요.
+//   신중한 선별(스윙, 손절 -4%·익절 15%), 강한 돌파(스윙, 손절 -3%·익절 15%), 인버스(느린 하락장 판단).
+//   단타는 과거 시험에서 모두 비용(왕복 약 0.33%)에 져서 꺼요. 꺼진 전략이 들고 있던 주식은 엔진이 한 번 정리해요.
+export const LINEUP_VERSION = 3;
+export const LINEUP_DATE = '2026-12-03';
 export const LINEUP_DEFAULTS = {
-  daytrade: true, scalp: true, 'vwap-pullback': true, 'opening-breakout': true, 'staged-dip': true,
-  momentum: true, evolved: true,
-  'dip-rebound': true, 'dip-nextday': true, inverse: true,
+  selective: true, breakout: true, inverse: true,
+  daytrade: false, scalp: false, 'vwap-pullback': false, 'opening-breakout': false, 'staged-dip': false,
+  momentum: false, evolved: false, 'dip-rebound': false, 'dip-nextday': false,
   baseline: false,
-  pullback: false, breakout: false, reversal: false, selective: false, wideswing: false, 'regime-adaptive': false, longterm: false
+  pullback: false, reversal: false, wideswing: false, 'regime-adaptive': false, longterm: false
 };
+// 꺼진 전략이 들고 있던 주식을 정리해야 하는 목록 { lineup, ids } — 엔진(auto-trade-check.js)이 정리하고, 끄기 버튼이 더해요.
+export const CLOSE_PENDING_KEY = 'autotrade:close-pending';
 export function enabledMapOf(cfg) {
   const c = cfg || {};
   const map = c.lineup === LINEUP_VERSION && c.strategies ? Object.assign({}, LINEUP_DEFAULTS, c.strategies) : Object.assign({}, LINEUP_DEFAULTS);
@@ -79,6 +85,8 @@ export function weekdaysBetween(fromIso, toIso) {
 export const WEIGHT_BASED_IDS = ['evolved', 'regime-adaptive'];
 // 자기 전용 설정 화면이 있는 전략 — 일반 손절/익절 수정 대신 그 화면에서만 바꿈
 // 규칙이 코드에 고정된 전략 — 표본이 쌓이기 전에 숫자가 바뀌면 효과를 판단할 수 없어서, 수동 수정·AI 자동조정 대상에서 빼요
+// 시험한 숫자(손절·익절) 그대로 지켜봐야 하는 전략 — AI 자동조정(학습 순환)이 숫자를 바꾸지 않아요. 직접 수정은 돼요.
+export const NO_AUTO_ADJUST_IDS = ['selective', 'breakout'];
 export const FIXED_RULE_IDS = ['opening-breakout', 'vwap-pullback', 'longterm', 'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse'];
 export const OWN_SETTINGS_IDS = ['daytrade', ...FIXED_RULE_IDS];
 
@@ -87,10 +95,10 @@ export const OWN_SETTINGS_IDS = ['daytrade', ...FIXED_RULE_IDS];
 export const BASE_RISK = {
   momentum: { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 },
   pullback: { positionPct: 5, stopLossPct: 4, takeProfitPct: 8, maxTradesPerDay: 3 },
-  breakout: { positionPct: 5, stopLossPct: 7, takeProfitPct: 15, maxTradesPerDay: 2 },
+  breakout: { positionPct: 5, stopLossPct: 3, takeProfitPct: 15, maxTradesPerDay: 2 }, // 2026-12-03 백테스트: 손절 -3%가 가장 안정적
   reversal: { positionPct: 4, stopLossPct: 3, takeProfitPct: 6, maxTradesPerDay: 3 },
   scalp: { positionPct: 3, stopLossPct: 2, takeProfitPct: 3, maxTradesPerDay: 8 },
-  selective: { positionPct: 8, stopLossPct: 5, takeProfitPct: 12, maxTradesPerDay: 2 },
+  selective: { positionPct: 8, stopLossPct: 4, takeProfitPct: 15, maxTradesPerDay: 2 }, // 2026-12-03 백테스트: 손절 -4%·익절 15%가 가장 좋음
   wideswing: { positionPct: 5, stopLossPct: 10, takeProfitPct: 25, maxTradesPerDay: 2 },
   baseline: { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 },
   // 새 전략(규칙 고정). 단계별 저점 매수의 비중은 세 번 나눠 사는 "전체" 금액이에요.

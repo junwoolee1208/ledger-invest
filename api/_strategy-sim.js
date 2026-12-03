@@ -26,7 +26,7 @@ import { BASE_RISK, COMMON_RULES, SWING_MAX_HOLD_DAYS, STRATEGY_NAMES } from './
 import { normalizeDaytrade } from './_daytrade.js';
 import { methodOf, levelsOf, firstBuyShare, newPositionFields, applyAdd, describeMethod, methodGrid } from './_methods.js';
 import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
-import { isBearRegime, DIP_NEXTDAY, INVERSE_RULE, marketGate, reentryAllowed, REENTRY } from './_bear.js';
+import { isBearRegime, DIP_NEXTDAY, INVERSE_RULE, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
 import { dayRulesFor, intradayBuySignal, sizeByVolatility, updateIntradayState } from './_intraday.js';
 import { hhmmToMin } from './_daytrade.js';
 import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL } from './_minute-data.js';
@@ -86,7 +86,9 @@ export function prepareData(bars, indexRows) {
       if (n) index.set(d, { chg: sc / n, gap: sg / n, proxy: true });
     }
   }
-  return { maps, allDates, regimeByDate, index, indexIsProxy: !(idxRows.length >= 2) };
+  // 인버스의 느린 하락장 판단(_bear.js bearTrendOf) — 날짜별 "그날 종가까지 본" 값. 자동매매와 같은 함수예요.
+  const bearTrendByDate = bearTrendSeries(idxRows);
+  return { maps, allDates, regimeByDate, index, indexIsProxy: !(idxRows.length >= 2), bearTrendByDate };
 }
 
 // ---- 전략별 "언제 살지"(하루 가격으로 흉내 낸 버전) ----
@@ -144,8 +146,9 @@ function entrySpec(id, b, ctx) {
       return scoreForStrategy(b.factorsPrev, s.weights) >= s.buyThreshold ? { atOpen: true } : null;
     }
     case 'inverse': {
-      const idxPrev = ctx.indexPrev;
-      return isBearRegime(ctx.regimePrev) && idxPrev && idxPrev.chg <= INVERSE_RULE.maxIndexChangePct ? { atOpen: true } : null;
+      // 어제 종가 기준 느린 하락장 판단이 켜져 있으면 시가에 사요(코스피200 일봉이 없으면 예전 시장 상황 분류로 대신).
+      const tr = ctx.trendPrev;
+      return (tr ? tr.on : isBearRegime(ctx.regimePrev)) ? { atOpen: true } : null;
     }
     default: return null;
   }
@@ -471,7 +474,8 @@ export function simulateStrategy(id, data, dates, opts) {
     const prevDate = di > 0 ? data.allDates[di - 1] : null;
     const regimePrev = prevDate ? data.regimeByDate.get(prevDate) : null;
     const idx = data.index.get(date) || null;
-    const ctx = Object.assign({}, ctxBase, { regimePrev, indexPrev: prevDate ? data.index.get(prevDate) : null });
+    const trendPrev = prevDate && data.bearTrendByDate ? data.bearTrendByDate.get(prevDate) || null : null;
+    const ctx = Object.assign({}, ctxBase, { regimePrev, trendPrev, indexPrev: prevDate ? data.index.get(prevDate) : null });
     let realized = 0;
     curMinute = null;
 
@@ -537,7 +541,7 @@ export function simulateStrategy(id, data, dates, opts) {
       if (!b) continue;
       pos.heldDays = (pos.heldDays || 0) + 1;
       curMinute = DAY_START_MIN;
-      if (!rule && id === 'inverse' && regimePrev && !isBearRegime(regimePrev)) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+      if (!rule && id === 'inverse' && (trendPrev ? !trendPrev.on : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
       if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
       const st = makeState(sym, pos);
       const bars = minuteBarsOf(data, sym, date, b);

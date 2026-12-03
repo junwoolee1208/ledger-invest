@@ -80,14 +80,68 @@ export function dipNextDaySignal(q, daily, minutes) {
   return q.price >= q.open && q.price >= q.low * DIP_NEXTDAY.bounce && q.changePct >= DIP_NEXTDAY.minChangePct;
 }
 
-// 하락장 스윙: 인버스 ETF — 하락장이고 오늘도 시장이 약하면(시가 아래, -0.3% 이하) 사요. 하락장이 끝나면 팔아요.
-export const INVERSE_RULE = { maxIndexChangePct: -0.3, maxHoldDays: 20 };
-export function inverseSignal(idx, regime) {
-  if (!isBearRegime(regime) || !idx || typeof idx.changePct !== 'number') return false;
-  return idx.changePct <= INVERSE_RULE.maxIndexChangePct && (!idx.open || idx.price < idx.open);
+// ---- 느린 하락장 판단(인버스용, 2026-12-03) ----
+// 코스피200 "어제 종가"가 60일 평균보다 낮고, 최근 20거래일 동안 -5% 이상 빠졌으면 하락장으로 봐요.
+// 과거 시험(2025-10~2026-11): 이 판단으로 인버스를 들고 있으면 +11.7%, 예전 방식(종목 흐름)은 -2.2%였어요.
+// 빠르게 판단하는 방법(하루 -2%·-3% 빠진 날 사기, 20일 평균 아래 등)은 반등에 자주 속아 -7% ~ -48%였어요.
+// 오늘 장중 값은 쓰지 않아요(하루에 한 번, 끝난 날 기준으로만 판단해서 자동매매와 백테스트가 같게).
+export const BEAR_TREND = { maDays: 60, retDays: 20, retPct: -5 };
+export const BEAR_TREND_KEY = 'autotrade:bear-trend'; // { date(오늘), asOf(판단에 쓴 마지막 날), on, close, ma60, ret20 }
+const r2 = (v) => Math.round(v * 100) / 100;
+// closes: 오래된 날 → 최근 날 순서의 종가(마지막 값 = 판단 기준일)
+export function bearTrendOf(closes) {
+  const c = (closes || []).filter((v) => typeof v === 'number' && v > 0);
+  const n = c.length;
+  if (n < Math.max(BEAR_TREND.maDays, BEAR_TREND.retDays + 1)) return null;
+  const last = c[n - 1];
+  const ma = c.slice(n - BEAR_TREND.maDays).reduce((s, v) => s + v, 0) / BEAR_TREND.maDays;
+  const ret = (last / c[n - 1 - BEAR_TREND.retDays] - 1) * 100;
+  return { on: last < ma && ret <= BEAR_TREND.retPct, close: r2(last), ma60: r2(ma), ret20: r2(ret), vsMa: r2((last / ma - 1) * 100) };
 }
-export function inverseShouldExit(regime) {
-  return regime ? !isBearRegime(regime) : false; // 시장 상황을 모르면 팔지 않아요(손절·따라가는 손절은 그대로 작동)
+// 일봉 목록({date, close}) → 날짜별 "그날 종가까지 본" 판단(백테스트는 어제 날짜의 값을 오늘 써요)
+export function bearTrendSeries(rows) {
+  const out = new Map();
+  const closes = [];
+  for (const r of rows || []) {
+    closes.push(r.close);
+    const t = bearTrendOf(closes);
+    if (t) out.set(r.date, t);
+  }
+  return out;
+}
+// 코스피200 일봉(KIS). 실패하면 빈 배열. backtest.js(데이터 준비)와 auto-trade-check.js(하루 한 번 판단)가 같이 써요.
+export async function fetchIndexDaily(token, startYmd, endYmd) {
+  const rows = [];
+  let curEnd = endYmd;
+  let lastEarliest = null;
+  for (let page = 0; page < 15; page++) {
+    const url = `${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice` +
+      `?FID_COND_MRKT_DIV_CODE=U&FID_INPUT_ISCD=2001&FID_INPUT_DATE_1=${startYmd}&FID_INPUT_DATE_2=${curEnd}&FID_PERIOD_DIV_CODE=D`;
+    const data = await fetchKisJson(url, kisHeaders(token, 'FHKUP03500100'));
+    const out = data && Array.isArray(data.output2) ? data.output2.filter((r) => r.stck_bsop_date) : [];
+    if (!out.length) break;
+    out.forEach((r) => rows.push({
+      date: r.stck_bsop_date, open: num(r.bstp_nmix_oprc), high: num(r.bstp_nmix_hgpr), low: num(r.bstp_nmix_lwpr),
+      close: num(r.bstp_nmix_prpr), volume: num(r.acml_vol) || 0
+    }));
+    const earliest = out[out.length - 1].stck_bsop_date;
+    if (earliest <= startYmd || earliest === lastEarliest) break;
+    lastEarliest = earliest;
+    curEnd = String(Number(earliest) - 1);
+  }
+  const uniq = new Map();
+  rows.forEach((r) => { if (r.date >= startYmd && r.date <= endYmd && r.open && r.close) uniq.set(r.date, r); });
+  return Array.from(uniq.values()).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// 하락장 스윙: 인버스 ETF — 느린 하락장 판단(bearTrendOf)이 "하락장"인 동안 들고 있고, 풀리면 팔아요.
+// 장중에 시장이 빠질 때 바로 사는 방식은 과거 시험에서 손해였어요(반등에 손절당함).
+export const INVERSE_RULE = { maxHoldDays: 60 };
+export function inverseSignal(trend) {
+  return !!(trend && trend.on);
+}
+export function inverseShouldExit(trend) {
+  return trend ? !trend.on : false; // 판단을 모르면 팔지 않아요(손절·따라가는 손절은 그대로 작동)
 }
 
 // 같은 날 판 종목을 다시 살 때의 "다른 근거"(재진입 규칙).

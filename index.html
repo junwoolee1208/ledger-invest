@@ -523,6 +523,22 @@
   .st-actions button.danger{ color:var(--up); }
   .st-actions button.on{ background:var(--brand-dim); border-color:var(--brand-dim); color:var(--brand); }
   .st-panel{ border-top:1px dashed var(--line); padding-top:10px; font-size:12.5px; line-height:1.7; color:var(--muted); }
+  /* 피해야 할 전략: 한 줄에 이름·결과만, 누르면 이유와 버튼이 펼쳐져요 */
+  .av-row{ border-top:1px solid var(--line); }
+  .av-row:first-child{ border-top:0; }
+  .av-head{ display:flex; width:100%; justify-content:space-between; align-items:baseline; gap:12px; padding:9px 2px; background:none; border:0; cursor:pointer; text-align:left; font:inherit; font-size:13.5px; color:var(--ink); }
+  .av-head:hover{ background:var(--panel-2); }
+  .av-head .av-t{ min-width:0; }
+  .av-head .av-t::before{ content:'⛔ '; font-size:11px; }
+  .av-head .av-r{ flex-shrink:0; max-width:45%; text-align:right; font-size:12.5px; color:var(--muted); }
+  .av-body{ padding:0 2px 12px; font-size:12.5px; line-height:1.7; color:var(--muted); }
+  .av-body p{ margin:0 0 6px; }
+  .av-form textarea{ width:100%; box-sizing:border-box; min-height:64px; font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  .av-ids{ display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12.5px; margin:4px 0 8px; }
+  .av-ids label{ display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
+  .av-foot{ display:flex; justify-content:flex-end; margin-top:8px; }
+  .av-foot button{ background:none; border:0; color:var(--muted-2); font-size:11.5px; cursor:pointer; text-decoration:underline; font-family:inherit; }
+  .st-trend{ font-size:12px; line-height:1.5; }
   .st-panel:empty{ display:none; }
   .st-panel .row{ display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; align-items:end; }
   .st-msg{ font-size:12px; margin-left:8px; }
@@ -870,7 +886,7 @@
       </div>
       <p class="easy" style="margin-top:6px;">전략마다 가짜 돈을 따로 갖고 겨뤄요. 스위치로 켜고 끄고, 버튼으로 바로 고칠 수 있어요.</p>
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
-        <p><b>스위치</b>: 누르는 순간 바로 저장돼요. 끄면 그 전략은 새로 사지 않아요(이미 산 주식은 계좌에 그대로 남아요).</p>
+        <p><b>스위치</b>: 누르는 순간 바로 저장돼요. 끄면 그 전략은 새로 사지 않고, 들고 있던 주식은 다음 장중 실행 때 정리(가상 매도)해요.</p>
         <p><b>수정</b>: 언제 팔지(<span class="term" data-term="손절">손절</span>·<span class="term" data-term="익절">익절</span>), 한 번에 얼마나 살지(<span class="term" data-term="비중">비중</span>), 하루에 몇 번까지 살지 정해요. 바꾼 내용은 "전략 변경 이력"에 남아요.</p>
         <p><b>기록 초기화</b>: 설정은 그대로 두고, 가짜 계좌만 처음 돈으로 되돌려요. 설정을 크게 바꾼 뒤 처음부터 다시 비교하고 싶을 때 써요. 지난 매매 기록과 달력은 지워지지 않아요.</p>
         <p><b>숨기기</b>: 처음부터 들어 있는 전략은 지울 수 없어서, 대신 끄고 목록에서 숨겨요. "숨긴 전략 보기"로 언제든 다시 꺼낼 수 있어요.</p>
@@ -878,6 +894,14 @@
       </div></details>
       <div id="atCards"><div style="color:var(--muted-2); font-size:12.5px;">불러오는 중…</div></div>
       <p style="color:var(--muted-2); font-size:11.5px; margin:12px 0 0;">새 전략을 만들거나 과거 데이터로 실험해보고 싶으면 <b style="color:var(--ink);">전략연구실</b> 탭을 이용하세요.</p>
+    </div>
+
+    <div class="panel pad" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <h3 style="margin:0; font-size:15px;">피해야 할 전략</h3>
+        <button class="btn ghost" id="avAdd" type="button" style="font-size:12px; padding:6px 12px;">+ 추가</button>
+      </div>
+      <div id="avList" style="margin-top:8px; color:var(--muted-2); font-size:12.5px;">불러오는 중…</div>
     </div>
 
     <div class="panel pad" style="margin-bottom:20px;">
@@ -2278,6 +2302,7 @@
       loadAutoTradeConfig();
       loadAutoTradeStatus();
       loadStrategyCards();
+      loadAvoidList();
       loadCostConfig();
       loadDaytradeConfig();
     }
@@ -3650,8 +3675,8 @@
       easy:'조금만(0~2%) 오른 주식을 사요. 너무 많이 오른 건 피해요.',
       detail:'이미 크게 오른 주식은 다시 떨어질 위험이 커요. 그래서 이제 막 천천히 오르기 시작한(어제보다 0~2%) 주식을 골라요.' },
     { id:'breakout', horizon:'swing', name:'강한 돌파', tag:'스윙',
-      easy:'아주 힘있게(6% 이상) 오르는 주식만 사서 오래 태워요.',
-      detail:'관심종목은 어제보다 6% 이상, 거래대금 상위 종목은 4% 이상 오를 때만 사요. 큰 흐름을 타려고 손절·익절 폭을 넓게 잡아요.' },
+      easy:'아주 힘있게(4% 이상) 오르는 주식만 사서, 틀리면 빨리 팔고 맞으면 오래 태워요.',
+      detail:'고정 50종목이 어제보다 4% 이상 오를 때만 사요. -3%에서 빨리 손절하고, +15%까지 기다려요. 백테스트(2025-10~2026-11)에서 +22%, 가장 크게 빠졌을 때 -2.6%로 가장 안정적이었어요.' },
     { id:'reversal', horizon:'swing', name:'역추세(저가 반등)', tag:'스윙',
       easy:'조금 떨어진(-2~-6%) 주식이 다시 오를 걸 노려요.',
       detail:'"떨어진 주식은 다시 조금 오르곤 한다"는 생각이에요. 어제보다 2~6% 떨어진 주식을 사요. 예상이 틀리면 빨리 빠지려고 손절 폭을 좁게 잡아요.' },
@@ -3660,7 +3685,7 @@
       detail:'관심종목은 1.5%, 거래대금 상위 종목은 0.5%만 올라도 사요. 손절·익절 폭을 아주 좁게 잡아 빠르게 치고 빠져요. 15:00 뒤에는 새로 사지 않고, 15:10이 되면 남은 주식을 모두 팔아요. 국내 주식만 해요.' },
     { id:'selective', horizon:'swing', name:'신중한 선별(엄격)', tag:'스윙',
       easy:'아주 확실해 보일 때만, 대신 한 번에 크게 사요.',
-      detail:'관심종목은 4%, 거래대금 상위 종목은 2.5% 이상 오를 때만 사요. 자주 안 사는 대신 한 번에 큰 비중으로 사요.' },
+      detail:'고정 50종목이 어제보다 2.5% 이상 오를 때만 사요. 자주 안 사는 대신 한 번에 큰 비중(8%)으로 사고, -4%에서 손절·+15%에서 익절해요. 백테스트(2025-10~2026-11)에서 +52%(같은 기간 코스피200 +48%), 가장 크게 빠졌을 때 -6%였어요.' },
     { id:'wideswing', horizon:'swing', name:'광폭 스윙(길게 보유)', tag:'스윙',
       easy:'모멘텀처럼 사지만, 오르내림을 크게 참고 오래 갖고 있어요.',
       detail:'사는 조건은 모멘텀과 비슷해요. 대신 손절·익절 폭을 아주 넓게 잡아서, 작은 흔들림에 팔지 않고 큰 흐름을 노려요.' },
@@ -3701,9 +3726,9 @@
       rules:'어제 -5% 넘게 하락한 종목 · 손절 4% · 최대 5거래일',
       detail:'하루 단위로만 보지 않는 전략이에요. 어제 -5% 넘게 빠진 종목이 오늘 09:30 뒤에 시가 위에 있고, 오늘 가장 낮았던 가격보다 1% 위에서 버티면 사요. 떨어진 다음에 사니까, 사기 전 밤사이 급락은 피해요. 반등하면 반을 팔고 나머지는 가장 높았던 가격에서 3% 밀리면 팔아요. 최대 5거래일 갖고 있어요.' },
     { id:'inverse', horizon:'swing', bear:true, name:'인버스 ETF(하락장)', tag:'하락장',
-      easy:'시장이 떨어질수록 오르는 상품을 사요. 하락장이 끝나면 팔아요.',
-      rules:'KODEX 인버스(50종목 밖 예외) · 하락장일 때만 · 따라가는 손절 3%',
-      detail:'하락장이고 오늘 코스피200이 시가보다 낮고 -0.3% 이하로 약하면 KODEX 인버스를 사요. 코스피200이 떨어지는 만큼 오르는 상품이에요. 여러 날 들고 갈 수 있고, 하락장이 끝나거나 가장 높았던 가격에서 3% 밀리면 팔아요. ETF는 팔 때 거래세가 없어서 비용 계산도 그렇게 해요.' }
+      easy:'하락장이 확인되면 시장이 떨어질수록 오르는 상품을 사요. 하락장이 풀리면 팔아요.',
+      rules:'KODEX 인버스 · 하락장 확인될 때만 · 손절 3% · 익절 15%',
+      detail:'코스피200의 어제 종가가 60일 평균보다 낮고, 최근 20거래일 동안 -5% 이상 빠졌으면 "하락장"으로 보고 KODEX 인버스(코스피200이 떨어지는 만큼 오르는 상품)를 사요. 하락장 판단이 풀리면 팔고, 그 전에 -3%면 손절·+15%면 익절해요. 장중에 빠질 때 바로 사는 방식은 과거 시험에서 반등에 자주 속아 손해였어요. ETF는 팔 때 거래세가 없어서 비용 계산도 그렇게 해요.' }
   ];
   var AT_STRATEGY_NAMES = {};
   var AT_STRATEGY_DESC = {};
@@ -3772,6 +3797,97 @@
     window.addEventListener('scroll', closePopup, true);
   })();
 
+  /* ---------------- 피해야 할 전략 (추가·수정·삭제, 서버 action=avoid-list) ----------------
+     한 줄에 이름·결과만 보이고, 누르면 이유·연결된 전략·버튼이 펼쳐져요. 저장은 목록 전체를 한 번에 보내요. */
+  var avItems = null, avOpenId = null, avEditId = null; // avEditId: 수정 중인 항목('new'면 새 항목)
+  function loadAvoidList(){
+    fetch('/api/auto-trade-status?action=avoid-list').then(function(r){ return r.json(); }).then(function(d){
+      avItems = d.items || [];
+      renderAvoidList();
+    }).catch(function(e){ document.getElementById('avList').innerHTML = errMsg(e); });
+  }
+  function avItemsFor(strategyId){
+    return (avItems || []).filter(function(x){ return (x.strategyIds || []).indexOf(strategyId) >= 0; });
+  }
+  function avBuiltinIds(){
+    return (atCards || []).filter(function(s){ return s.kind !== 'custom'; }).map(function(s){ return s.id; });
+  }
+  function avFormHtml(x){
+    x = x || { title:'', result:'', reason:'', strategyIds:[] };
+    var ids = avBuiltinIds();
+    return '<div class="av-form">' +
+      '<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px;">' +
+        '<div><label>이름</label><input type="text" data-av="title" maxlength="60" style="width:100%;" value="'+escapeHtml(x.title)+'"></div>' +
+        '<div><label>결과</label><input type="text" data-av="result" maxlength="80" style="width:100%;" placeholder="예: -12%" value="'+escapeHtml(x.result)+'"></div>' +
+      '</div>' +
+      '<div style="margin-top:8px;"><label style="display:block; font-size:12.5px; margin-bottom:4px;">이유</label><textarea data-av="reason" maxlength="500">'+escapeHtml(x.reason)+'</textarea></div>' +
+      (ids.length ? '<div style="margin-top:6px; font-size:12.5px;">연결할 전략 <span class="field-hint" style="display:inline;">켤 때 한 번 더 물어봐요</span></div>' +
+        '<div class="av-ids">'+ids.map(function(id){
+          return '<label><input type="checkbox" data-av-id="'+escapeHtml(id)+'"'+((x.strategyIds||[]).indexOf(id)>=0?' checked':'')+'> '+escapeHtml(AT_STRATEGY_NAMES[id] || id)+'</label>';
+        }).join('')+'</div>' : '') +
+      '<div class="st-actions"><button type="button" data-av-act="save">저장</button><button type="button" data-av-act="cancel">취소</button><span class="st-msg"></span></div>' +
+    '</div>';
+  }
+  function renderAvoidList(){
+    var box = document.getElementById('avList');
+    if(avItems === null){ box.innerHTML = '불러오는 중…'; return; }
+    var rows = avItems.map(function(x){
+      var open = avOpenId === x.id, editing = avEditId === x.id;
+      var linked = (x.strategyIds || []).map(function(id){ return AT_STRATEGY_NAMES[id] || id; });
+      return '<div class="av-row" data-av-row="'+escapeHtml(x.id)+'">' +
+        '<button type="button" class="av-head" data-av-act="toggle" aria-expanded="'+(open?'true':'false')+'"><span class="av-t">'+escapeHtml(x.title)+'</span><span class="av-r">'+escapeHtml(x.result || '')+'</span></button>' +
+        (open ? '<div class="av-body">' + (editing ? avFormHtml(x) :
+          (x.reason ? '<p>'+escapeHtml(x.reason)+'</p>' : '') +
+          (linked.length ? '<p>연결된 전략: '+linked.map(escapeHtml).join(', ')+'</p>' : '') +
+          '<div class="st-actions"><button type="button" data-av-act="edit">수정</button><button type="button" data-av-act="delete" class="danger">삭제</button></div>') +
+        '</div>' : '') +
+      '</div>';
+    }).join('');
+    if(avEditId === 'new') rows = '<div class="av-row" data-av-row="new"><div class="av-body" style="padding-top:8px;">'+avFormHtml(null)+'</div></div>' + rows;
+    box.innerHTML = (rows || '<div style="padding:8px 2px;">적어 둔 전략이 없어요.</div>') +
+      '<div class="av-foot"><button type="button" data-av-act="reset">처음 목록으로 되돌리기</button></div>';
+    box.style.color = '';
+  }
+  function avSave(list, msgEl){
+    return atPost('avoid-list', { items: list }).then(function(d){
+      avItems = d.items || []; avEditId = null; renderAvoidList(); renderStrategyCards();
+    }).catch(function(err){ if(msgEl) msgEl.textContent = err.message; else alert(err.message); });
+  }
+  document.getElementById('avAdd').addEventListener('click', function(){
+    if(avItems === null) return;
+    avEditId = 'new'; avOpenId = null; renderAvoidList();
+    var t = document.querySelector('#avList [data-av-row="new"] [data-av="title"]'); if(t) t.focus();
+  });
+  document.getElementById('avList').addEventListener('click', function(e){
+    var b = e.target.closest('[data-av-act]');
+    if(!b) return;
+    var act = b.dataset.avAct, row = b.closest('[data-av-row]'), id = row ? row.dataset.avRow : null;
+    if(act === 'reset'){
+      if(!confirm('피해야 할 전략 목록을 처음 목록(지금까지의 시험 결과)으로 되돌릴까요? 직접 추가·수정한 내용은 사라져요.')) return;
+      atPost('avoid-list', { reset: true }).then(function(d){ avItems = d.items || []; avEditId = null; avOpenId = null; renderAvoidList(); }).catch(function(err){ alert(err.message); });
+      return;
+    }
+    if(act === 'toggle'){ avOpenId = avOpenId === id ? null : id; if(avEditId !== 'new') avEditId = null; renderAvoidList(); return; }
+    if(act === 'edit'){ avEditId = id; renderAvoidList(); return; }
+    if(act === 'cancel'){ avEditId = null; renderAvoidList(); return; }
+    if(act === 'delete'){
+      var item = avItems.filter(function(x){ return x.id === id; })[0];
+      if(!item || !confirm('"'+item.title+'"을(를) 목록에서 지울까요?')) return;
+      avSave(avItems.filter(function(x){ return x.id !== id; }));
+      return;
+    }
+    if(act === 'save'){
+      var val = function(k){ var el = row.querySelector('[data-av="'+k+'"]'); return el ? el.value.trim() : ''; };
+      var msg = row.querySelector('.st-msg');
+      var next = { id: id === 'new' ? 'a' + Date.now().toString(36) : id, title: val('title'), result: val('result'), reason: val('reason'),
+        strategyIds: Array.prototype.map.call(row.querySelectorAll('[data-av-id]:checked'), function(c){ return c.dataset.avId; }) };
+      if(!next.title){ msg.textContent = '이름을 적어 주세요.'; return; }
+      var list = id === 'new' ? [next].concat(avItems) : avItems.map(function(x){ return x.id === id ? next : x; });
+      avOpenId = next.id;
+      avSave(list, msg);
+    }
+  });
+
   /* ---------------- 내 전략 카드 (켜기/끄기·수정·자세히 보기·기록 초기화·숨기기·삭제) ---------------- */
   var atCards = null; // 서버(action=strategies)가 준 전략 목록 — null이면 아직 불러오는 중
   var atPerf = {}; // 전략별 성적(아래 "전략 성적 순위" 계산 결과를 재사용)
@@ -3829,7 +3945,9 @@
       var idxPct = (lt.lastIndex / lt.startIndex - 1) * 100;
       rules += '<br>코스피200 같은 기간('+escapeHtml(lt.startDate || '')+'부터) '+(idxPct>=0?'+':'')+fmt(idxPct,2)+'%';
     }
-    var learnLine = (!s.enabled && !s.hidden) ? atOffLine(s) : atLearningLine(s);
+    var learnLine = (!s.enabled && !s.hidden) ? atOffLine(s)
+      : s.locked ? '<span style="color:var(--muted);">🔒 시험한 숫자로 고정 · AI 자동조정 안 함</span>' : atLearningLine(s);
+    if(s.id === 'inverse') rules += atTrendLine(s.bearTrend);
     function btn(act, label, extra){
       var on = atOpen.id === s.id && atOpen.panel === act;
       return '<button type="button" data-act="'+act+'" class="'+(extra||'')+(on?' on':'')+'">'+label+'</button>';
@@ -3920,11 +4038,20 @@
     if(ez) ez.classList.toggle('open');
   });
 
+  // ---- 인버스: 지금 하락장 판단(엔진이 하루 한 번 계산) ----
+  function atTrendLine(t){
+    if(!t || typeof t.vsMa !== 'number') return '<div class="st-trend">하락장 판단: 아직 계산 전(장중 첫 실행 때 계산해요)</div>';
+    var asOf = t.asOf ? ' ('+escapeHtml(String(t.asOf).slice(4,6)+'/'+String(t.asOf).slice(6,8))+' 종가 기준)' : '';
+    var sign = function(v){ return (v>=0?'+':'')+fmt(v,1)+'%'; };
+    return '<div class="st-trend" title="60일 평균 아래 + 20일 -5% 이하면 하락장">하락장 판단: '+(t.on ? '<b style="color:var(--down);">하락장 · 사요</b>' : '<b>아님 · 쉬어요</b>')+
+      ' · 60일 평균 대비 '+sign(t.vsMa)+' · 20일 '+sign(t.ret20)+asOf+'</div>';
+  }
+
   // ---- 꺼진 전략: 왜·언제 꺼졌는지 ----
   function atOffLine(s){
     var o = s.off || {};
     var why = o.by === 'lineup'
-      ? '11/8 새 전략 구성(고정 50종목)으로 바꿀 때 기본으로 꺼 둔 전략이에요.'
+      ? (o.date ? escapeHtml(o.date.slice(5).replace('-', '/')) + ' ' : '') + '전략 구성을 바꿀 때 꺼 둔 전략이에요(과거 성적이 나빴어요).'
       : (o.date ? escapeHtml(o.date.slice(5).replace('-', '/'))+'에 직접 껐어요' : '직접 껐어요') + (o.note ? ' — "'+escapeHtml(o.note)+'"' : ' (이유는 안 적었어요)');
     return '<div class="st-off">⏸ <b>꺼짐</b> · '+why+' 켜면 다음 매매부터 다시 사요.</div>';
   }
@@ -4126,6 +4253,10 @@
     var id = input.closest('.st-card').dataset.id, s = atFindCard(id);
     var want = input.checked;
     var note = '';
+    if(want){
+      var hit = avItemsFor(id);
+      if(hit.length && !confirm('"'+s.name+'"은(는) 피해야 할 전략에 있어요.\n\n· '+hit.map(function(x){ return x.title+(x.result?' — '+x.result:''); }).join('\n· ')+'\n\n그래도 켤까요?')){ input.checked = false; return; }
+    }
     if(!want){
       var ans = window.prompt('"'+s.name+'"을(를) 끌게요. 끄는 이유를 적어 두면 카드에 남아요(비워도 돼요).', '');
       if(ans === null){ input.checked = true; return; } // 취소하면 끄지 않아요
@@ -4692,6 +4823,7 @@
     loadAutoTradeConfig();
     loadAutoTradeStatus();
     loadStrategyCards();
+    loadAvoidList();
     loadCostConfig();
     loadDaytradeConfig();
   });
@@ -5698,7 +5830,7 @@
 
   /* ---------------- 전략 기간 백테스트 · 방법 찾기 (고정 50종목, backtest.js mode=strategy / method-search) ---------------- */
   var SB_IDS = ['daytrade','scalp','vwap-pullback','opening-breakout','staged-dip','momentum','evolved','dip-rebound','dip-nextday','inverse','pullback','breakout','reversal','selective','wideswing'];
-  var SB_DEFAULT_ON = ['staged-dip','momentum','dip-nextday','inverse','daytrade'];
+  var SB_DEFAULT_ON = ['selective','breakout','inverse']; // 지금 켜진 전략 구성(_strategies.js LINEUP_DEFAULTS)과 같게
   var sbChart = null;
   function sbYmd(d){ return d.toISOString().slice(0,10); }
   function sbDaysAgo(n){ return sbYmd(new Date(Date.now() + 9*3600*1000 - n*86400000)); }
