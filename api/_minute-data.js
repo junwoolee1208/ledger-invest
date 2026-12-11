@@ -7,12 +7,16 @@
 //
 // 왜 토스에서 받나: 토스 API는 허용 IP(이 PC)에서만 부를 수 있어서, 사이트 서버(Vercel)는 직접 못 불러요.
 // 그래서 이 PC가 받아서 사이트의 backtest.js(mode=toss-upload)로 올리고, 백테스트는 저장소에서 읽기만 해요.
+// 토스가 멈추면 서버가 한국투자증권에서 빈 날짜를 대신 채워요(_minute-fill.js).
 
 export const MIN5_PREFIX = 'bt:min5:v1:'; // + 종목 + ':' + YYYY-MM → { v:1, sym, month, days: { YYYYMMDD: '압축 문자열' } }
 export const MIN5_INDEX_KEY = 'bt:min5:v1:index'; // { updatedAt, months: { 종목: ['2026-10', ...] } }
 export const TOSS_META_KEY = 'toss:meta:v1'; // { updatedAt, ranking1mo, warnings, sectorOf }
 export const KR_HOLIDAYS_KEY = 'market:kr-holidays'; // { updatedAt, from, to, dates: ['2026-12-25', ...] } — 자동매매가 휴장일에 쉬게
 export const INDEX_MIN_SYMBOL = 'KOSPI';
+// 지수 분봉의 대역: 코스피200을 따라가는 ETF(KODEX 200). 한국투자증권은 지수의 지난 분봉을 날짜로 안 줘서,
+// 토스 지수 분봉이 없는 날은 이 ETF의 등락으로 시장 필터를 계산해요.
+export const INDEX_PROXY_SYMBOL = '069500';
 export const TOSS_SYNC_STATUS_KEY = 'toss:sync-status'; // { ok, at, cmd, error, ip, hint } — PC의 toss-sync가 성공·실패를 올려요(홈 "지금 할 일"용)
 export const HEARTBEAT_KEY = 'autotrade:heartbeat'; // { at } — 자동매매 엔진이 장중 10분마다 "살아 있음"을 남겨요 // 시장 필터용 지수(토스는 코스피200 대신 코스피를 줘요)
 

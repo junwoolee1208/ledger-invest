@@ -29,7 +29,7 @@ import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
 import { isBearRegime, DIP_NEXTDAY, INVERSE_RULE, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
 import { dayRulesFor, intradayBuySignal, sizeByVolatility, updateIntradayState } from './_intraday.js';
 import { hhmmToMin } from './_daytrade.js';
-import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL } from './_minute-data.js';
+import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL } from './_minute-data.js';
 import { ruleSignal, ruleDayRules } from './_rules.js';
 
 export const SIM_STRATEGY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'momentum', 'evolved',
@@ -321,12 +321,14 @@ function flatOf(bars, mode) {
   return { pts, mins, vols, ts };
 }
 
-// 코스피 분봉 → 그 시각의 지수 {price, open, changePct}. 전날 분봉이 없으면 null(일봉 기준 필터로 대신해요).
+// 코스피 분봉 → 그 시각의 지수 {price, open, changePct}. 코스피가 없는 날은 코스피200 ETF로 대신하고,
+// 둘 다 (전날까지) 없으면 null(일봉 기준 필터로 대신해요). 전날과 오늘은 꼭 같은 종목끼리 비교해요.
 function indexQuoteAt(data, date, prevDate) {
-  if (!data.minute) return null;
-  const bars = data.minute.get(INDEX_MIN_SYMBOL, date);
-  const prev = prevDate ? data.minute.get(INDEX_MIN_SYMBOL, prevDate) : null;
-  if (!bars || !bars.length || !prev || !prev.length) return null;
+  if (!data.minute || !prevDate) return null;
+  const usable = (s) => { const a = data.minute.get(s, date), p = data.minute.get(s, prevDate); return a && a.length && p && p.length ? { bars: a, prev: p } : null; };
+  const pick = usable(INDEX_MIN_SYMBOL) || usable(INDEX_PROXY_SYMBOL);
+  if (!pick) return null;
+  const { bars, prev } = pick;
   const prevClose = prev[prev.length - 1].c, open = bars[0].o;
   const byT = new Map(bars.map((b) => [b.t, b]));
   let last = bars[0];

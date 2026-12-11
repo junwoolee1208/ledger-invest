@@ -32,9 +32,10 @@ import { normalizeRule, describeRule } from './_rules.js';
 import { strategyEnabled } from './_strategies.js';
 import { fetchIndexDaily } from './_bear.js';
 import {
-  MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, TOSS_SYNC_STATUS_KEY,
-  validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX, daySummary
+  MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY,
+  validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX
 } from './_minute-data.js';
+import { saveMinuteDocs, runMinuteFill, FILL_STATE_KEY } from './_minute-fill.js'; // 토스가 멈췄을 때 한국투자증권으로 분봉 채우기
 const CUSTOM_KEY = 'autotrade:custom-strategies'; // auto-trade-status.js와 같은 키 — 조립한 전략(type:'rule')도 여기 있어요
 import { loadCosts, buyCostPct, sellCostPct } from './_costs.js';
 import { askClaude } from './_ai.js'; // AI 호출 공용 창구(사용량·예산·실패 이유 기록)
@@ -855,48 +856,21 @@ async function handleTossUpload(req, res) {
     if (body.kind === 'min5') {
       const allowed = new Set(minuteSymbols());
       const items = Array.isArray(body.items) ? body.items.slice(0, 120) : [];
-      const write = {};
-      const index = (await kvGetJson(MIN5_INDEX_KEY, null)) || { months: {}, ranges: {} };
-      index.months = index.months || {}; index.ranges = index.ranges || {};
+      const docs = [];
       let bad = 0;
       for (const it of items) {
         if (!it || !allowed.has(it.sym) || !validMonth(it.month) || !it.days || typeof it.days !== 'object') { bad++; continue; }
         const days = {};
         const prefix = it.month.replace('-', '');
         Object.keys(it.days).slice(0, 31).forEach((d) => { if (validYmd(d) && d.startsWith(prefix) && validPacked(it.days[d])) days[d] = it.days[d]; });
-        const keys = Object.keys(days).sort();
-        if (!keys.length) { bad++; continue; }
-        write[MIN5_PREFIX + it.sym + ':' + it.month] = { v: 1, sym: it.sym, month: it.month, days, at: Date.now() };
-        index.months[it.sym] = Array.from(new Set((index.months[it.sym] || []).concat([it.month]))).sort();
-        const r = index.ranges[it.sym] || {};
-        index.ranges[it.sym] = { first: !r.first || keys[0] < r.first ? keys[0] : r.first, last: !r.last || keys[keys.length - 1] > r.last ? keys[keys.length - 1] : r.last };
+        if (!Object.keys(days).length) { bad++; continue; }
+        docs.push({ sym: it.sym, month: it.month, days });
       }
-      if (!Object.keys(write).length) { res.status(400).json({ error: '올릴 수 있는 값이 없어요.', bad }); return; }
-      // 데이터 점검표용 하루 요약(시가·고가·저가·종가·묶음 수)을 종목별로 합쳐 둬요.
-      const touched = Array.from(new Set(Object.values(write).map((d) => d.sym)));
-      const oldSums = (await kvMGetJson(touched.map((s) => MIN5_SUM_PREFIX + s))) || {};
-      touched.forEach((s) => {
-        const sum = Object.assign({}, oldSums[MIN5_SUM_PREFIX + s] || {});
-        Object.values(write).filter((d) => d.sym === s).forEach((d) => Object.keys(d.days).forEach((ymd) => { const x = daySummary(d.days[ymd]); if (x) sum[ymd] = x; }));
-        write[MIN5_SUM_PREFIX + s] = sum;
-      });
-      index.updatedAt = Date.now();
-      write[MIN5_INDEX_KEY] = index;
-      // 저장소 한 번 쓰기 크기를 넘지 않게 약 700KB씩 나눠 써요.
-      let chunk = {}, size = 0;
-      const flush = async () => {
-        if (!Object.keys(chunk).length) return true;
-        const ok = await kvMSetJson(chunk);
-        chunk = {}; size = 0;
-        return !!ok;
-      };
-      for (const k of Object.keys(write)) {
-        const s = JSON.stringify(write[k]).length;
-        if (size + s > 700_000 && !(await flush())) { res.status(503).json({ error: '저장소에 쓰지 못했어요.' }); return; }
-        chunk[k] = write[k]; size += s;
-      }
-      if (!(await flush())) { res.status(503).json({ error: '저장소에 쓰지 못했어요.' }); return; }
-      res.status(200).json({ ok: true, saved: Object.keys(write).filter((k) => k.startsWith(MIN5_PREFIX) && !k.startsWith(MIN5_SUM_PREFIX) && k !== MIN5_INDEX_KEY).length, bad });
+      if (!docs.length) { res.status(400).json({ error: '올릴 수 있는 값이 없어요.', bad }); return; }
+      // 같은 달의 다른 날짜(한국투자증권 백업으로 채운 날)는 남기고 합쳐요. 같은 날짜는 토스 값이 우선이에요.
+      const saved = await saveMinuteDocs(docs);
+      if (saved === null) { res.status(503).json({ error: '저장소에 쓰지 못했어요.' }); return; }
+      res.status(200).json({ ok: true, saved, bad });
       return;
     }
     if (body.kind === 'meta') {
@@ -927,15 +901,23 @@ async function handleTossUpload(req, res) {
   }
 }
 
+// mode=minute-fill: 한국투자증권으로 빠진 분봉 채우기. Vercel 크론(vercel.json)이 평일 저녁에 두 번 부르고, 홈 알림 버튼도 불러요.
+// 빠진 날짜만 채우고 한 번에 하나만 돌아서(잠금) 로그인 없이 불려도 괜찮아요(strategy-prep과 같은 방식).
+async function handleMinuteFill(req, res) {
+  const out = await runMinuteFill();
+  res.status(200).json(out);
+}
+
 async function handleTossStatus(req, res) {
   try {
-    const got = (await kvMGetJson([MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY])) || {};
+    const got = (await kvMGetJson([MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY])) || {};
     const index = got[MIN5_INDEX_KEY] || null;
     const meta = got[TOSS_META_KEY] || null;
     let first = null, last = null, symbols = 0;
     if (index && index.ranges) {
+      const ours = new Set(minuteSymbols()); // 예전 목록에서 빠진 종목은 세지 않아요
       Object.keys(index.ranges).forEach((s) => {
-        if (s === INDEX_MIN_SYMBOL) return;
+        if (s === INDEX_MIN_SYMBOL || !ours.has(s)) return;
         const r = index.ranges[s];
         symbols++;
         if (r.first && (!first || r.first < first)) first = r.first;
@@ -947,7 +929,8 @@ async function handleTossStatus(req, res) {
       minutes: index ? { updatedAt: index.updatedAt, symbols, first, last, hasIndex: !!(index.ranges && index.ranges[INDEX_MIN_SYMBOL]) } : null,
       meta: meta ? { updatedAt: meta.updatedAt, ranking1mo: meta.ranking1mo || null, warnings: meta.warnings || {}, sectorOf: meta.sectorOf || {} } : null,
       holidays: got[KR_HOLIDAYS_KEY] || null,
-      sync: got[TOSS_SYNC_STATUS_KEY] || null
+      sync: got[TOSS_SYNC_STATUS_KEY] || null,
+      fill: got[FILL_STATE_KEY] ? { at: got[FILL_STATE_KEY].at, ok: got[FILL_STATE_KEY].ok, remaining: got[FILL_STATE_KEY].remaining, error: got[FILL_STATE_KEY].error } : null
     });
   } catch (e) {
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
@@ -959,12 +942,13 @@ async function loadMinuteData(startYmd, endYmd) {
   const index = await kvGetJson(MIN5_INDEX_KEY, null);
   if (!index || !index.months) return null;
   const months = new Set(monthsBetween(startYmd, endYmd));
-  const syms = FIXED_UNIVERSE.map((u) => u.symbol).concat([INVERSE_ETF.symbol, INDEX_MIN_SYMBOL]);
+  const syms = FIXED_UNIVERSE.map((u) => u.symbol).concat([INVERSE_ETF.symbol, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL]);
+  const isIndex = (s) => s === INDEX_MIN_SYMBOL || s === INDEX_PROXY_SYMBOL;
   // 지수는 기간 시작 전날 값이 필요해서 한 달 앞도 읽어요.
   const before = monthsBetween(startYmd, startYmd)[0];
   const keys = [];
   syms.forEach((s) => (index.months[s] || []).forEach((m) => {
-    if (months.has(m) || (s === INDEX_MIN_SYMBOL && m < before && monthsBetween(m, before).length === 2)) keys.push(MIN5_PREFIX + s + ':' + m);
+    if (months.has(m) || (isIndex(s) && m < before && monthsBetween(m, before).length === 2)) keys.push(MIN5_PREFIX + s + ':' + m);
   }));
   if (!keys.length) return null;
   // 15개씩 묶어 4묶음을 동시에 읽어요(긴 기간도 몇 초 안에 끝나게).
@@ -1232,12 +1216,13 @@ export default async function handler(req, res) {
 
   if (mode === 'detail') return handleDetail(req, res);
 
-  if (['toss-upload', 'toss-status', 'walk-forward', 'minute-day', 'data-check', 'reconcile'].includes(mode)) {
+  if (['toss-upload', 'toss-status', 'minute-fill', 'walk-forward', 'minute-day', 'data-check', 'reconcile'].includes(mode)) {
     if (!kvReady()) {
       res.status(500).json({ error: 'KV(Upstash Redis)가 설정되지 않았습니다.' });
       return;
     }
     if (mode === 'toss-upload') return handleTossUpload(req, res);
+    if (mode === 'minute-fill') return handleMinuteFill(req, res);
     if (mode === 'toss-status') return handleTossStatus(req, res);
     if (mode === 'walk-forward') return handleWalkForward(req, res);
     if (mode === 'minute-day') return handleMinuteDay(req, res);

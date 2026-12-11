@@ -1,0 +1,6 @@
+{
+  "crons": [
+    { "path": "/api/backtest?mode=minute-fill", "schedule": "0 9 * * 1-5" },
+    { "path": "/api/backtest?mode=minute-fill", "schedule": "0 12 * * 1-5" }
+  ]
+}

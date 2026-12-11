@@ -1338,13 +1338,13 @@
     </div>
 
     <div class="panel pad" style="margin-bottom:20px;">
-      <h3 style="margin:0 0 4px; font-size:15px;">데이터 점검 (토스 분봉)</h3>
+      <h3 style="margin:0 0 4px; font-size:15px;">데이터 점검 (분봉)</h3>
       <p class="easy" style="font-size:12.5px;">백테스트 재료인 분봉에 빠진 날·덜 찬 날·하루 가격과 안 맞는 날이 있는지 확인해요. 재료가 틀리면 시험 결과도 틀려요.</p>
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
-        <p><b>빠짐</b>: 하루 가격(일봉)은 있는데 그날 분봉이 없어요. 이 PC에서 <code>node tools/toss-sync.mjs all</code>을 다시 실행하면 채워져요.</p>
+        <p><b>빠짐</b>: 하루 가격(일봉)은 있는데 그날 분봉이 없어요. 최근 날짜는 평일 저녁에 저절로 채워져요.</p>
         <p><b>덜 참</b>: 그날 5분 묶음이 70개보다 적어요(보통 78개). 거래정지·늦은 개장 같은 날일 수 있어요.</p>
         <p><b>값 다름</b>: 분봉의 시가가 1% 넘게, 고가·저가가 2% 넘게 일봉과 달라요. 액면분할 같은 수정주가 차이일 수 있어요. 시가가 3% 넘게 다른 날은 백테스트가 알아서 분봉 대신 하루 가격을 써요.</p>
-        <p><b>자동 업데이트</b>: 이 PC의 예약 작업이 평일 오후 4시 10분에 새 분봉·순위·휴장일을 받아 올려요(PC가 꺼져 있으면 다음에 켰을 때).</p>
+        <p><b>자동 업데이트</b>: 이 PC의 예약 작업이 평일 오후 4시 10분에 새 분봉·순위·휴장일을 받아 올려요(PC가 꺼져 있으면 다음에 켰을 때). 토스가 안 되면 사이트 서버가 평일 저녁에 한국투자증권에서 빠진 분봉을 대신 채워요(한국투자증권은 최근 1년치만 줘요).</p>
       </div></details>
       <button class="btn ghost" type="button" id="dcRun" style="margin-top:8px; font-size:12.5px;">점검하기</button> <span id="dcMsg" class="st-msg"></span>
       <div id="dcResult" style="margin-top:10px; font-size:12.5px;"></div>
@@ -1355,7 +1355,7 @@
       <p class="easy" style="font-size:12.5px;">자동매매 전략을 골라서, 정한 기간에 그 전략을 썼다면 얼마나 벌었을지 과거 가격으로 계산해요. 실제 매매는 일어나지 않아요.</p>
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
         <p><b>무엇으로 계산하나요</b>: 자동매매와 같은 50종목(하락장 전략은 인버스 ETF), 같은 사는/파는 방법, 같은 비용(수수료·세금)으로 계산해요. 과거 가격은 약 14개월치까지 볼 수 있어요.</p>
-        <p><b>단타는 분봉으로</b>: 토스증권에서 받아 둔 과거 분봉(5분 단위 가격)이 있는 날은, 단타 전략을 실제 자동매매와 같은 판단 규칙으로 5분마다 따라가며 계산해요. 분봉은 이 PC에서 <code>node tools/toss-sync.mjs all</code>을 실행하면 받아서 올려요.</p>
+        <p><b>단타는 분봉으로</b>: 받아 둔 과거 분봉(5분 단위 가격)이 있는 날은, 단타 전략을 실제 자동매매와 같은 판단 규칙으로 5분마다 따라가며 계산해요. 분봉은 토스증권에서 받고, 안 되면 한국투자증권에서 대신 받아요.</p>
         <p><b>숫자가 두 개인 이유</b>: 분봉이 없는 날·스윙은 하루 가격 4개(시가·고가·저가·종가)로 장중 흐름을 흉내 내요. 그 안에서 무엇이 먼저였는지 모를 때를 대비해 두 가지 순서로 계산하고, <b>나쁜 쪽을 큰 숫자</b>로, 범위를 옆에 보여줘요. 분봉으로 계산하면 두 숫자가 거의 같아져요.</p>
         <p><b>신뢰도</b>: 높음 = 단타를 분봉으로 계산(80% 이상의 날). 보통 = 스윙, 또는 단타 일부만 분봉. 낮음 = 단타를 하루 가격으로만 흉내 낸 것(범위가 아주 넓을 수 있어요).</p>
         <p><b>비교 기준</b>: 같은 기간 코스피200(받지 못하면 50종목 평균으로 대신), 그리고 50종목을 똑같이 나눠 사서 그냥 들고 있었을 때의 수익률이에요.</p>
@@ -2487,6 +2487,7 @@
       var detail = d.todos.map(function(t, i){
         var fix = '';
         if(t.fix && t.fix.type === 'copy') fix = '<button type="button" class="btn" data-todo-fix="'+i+'">'+escapeHtml(t.fix.label || '복사')+'</button>';
+        if(t.fix && t.fix.type === 'fill') fix = '<button type="button" class="btn" data-todo-fix="'+i+'">'+escapeHtml(t.fix.label || '지금 받기')+'</button>';
         if(t.fix && t.fix.type === 'off') fix = '<button type="button" class="btn" data-todo-fix="'+i+'">'+escapeHtml(t.fix.label || '끄기')+'</button>';
         return '<div class="ts-row lv-'+t.level+'"><span>'+t.icon+'</span><div><b>'+escapeHtml(t.title)+'</b><div class="t-text">'+escapeHtml(t.text)+'</div></div>' +
           '<div class="ts-acts">' + fix +
@@ -2570,8 +2571,22 @@
         else window.prompt('이 주소를 복사해 주세요', tf.fix.text);
         return;
       }
+      if(tf.fix.type === 'fill'){
+        f.disabled = true;
+        // 한 번에 50초 안팎씩, 남은 날이 없어질 때까지 이어서 받아요(오류·장중이면 멈춰요).
+        var fillOnce = function(prev){
+          f.textContent = '받는 중…' + (prev ? ' ' + prev + '개 남음' : '');
+          fetch('/api/backtest?mode=minute-fill').then(function(r){ return r.json(); }).then(function(d){
+            if(d.skipped || d.error) throw new Error(d.message || d.error);
+            if(d.remaining > 0 && d.saved > 0) return fillOnce(d.remaining);
+            loadHomeTodo();
+          }).catch(function(err){ f.disabled = false; f.textContent = tf.fix.label; alert(err.message); });
+        };
+        fillOnce(0);
+        return;
+      }
       if(tf.fix.type === 'off'){
-        var note = window.prompt('"'+tf.fix.name+'"을(를) 끌게요. 끄는 이유를 적어 두면 카드에 남아요(비워도 돼요).', '최근 10일 계속 손해');
+        var note = window.prompt('"'+tf.fix.name+'"을(를) 끌게요. 끄는 이유를 적어 두면 카드에 남아요(비워도 돼요).', '계속 손해');
         if(note === null) return;
         f.disabled = true;
         atPost('strategy-toggle', { strategyId: tf.fix.id, enabled: false, note: note }).then(loadHomeTodo).catch(function(err){ f.disabled = false; alert(err.message); });
@@ -6554,6 +6569,7 @@
       }
       var m = d.minutes;
       html += '<div style="margin-top:4px;">분봉: '+(m ? m.symbols+'종목 · '+sbYmdText(m.first)+' ~ '+sbYmdText(m.last)+(m.hasIndex?' · 코스피 포함':'')+' <span style="color:var(--muted-2);">('+when(m.updatedAt)+' 올림)</span>' : '<span style="color:var(--muted-2);">없음</span>')+'</div>';
+      if(d.fill && (d.fill.error || d.fill.remaining)) html += '<div style="margin-top:2px; color:var(--muted-2);">한국투자증권 백업: '+(d.fill.error ? escapeHtml(d.fill.error) : fmt(d.fill.remaining, 0)+'개(종목×날짜) 더 받는 중')+'</div>';
       var meta = d.meta;
       if(meta && meta.ranking1mo && meta.ranking1mo.list && meta.ranking1mo.list.length){
         var top = meta.ranking1mo.list, ours = {}, rankOf = {};

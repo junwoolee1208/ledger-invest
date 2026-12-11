@@ -20,7 +20,7 @@
   - `sync.js` 관심종목/포트폴리오 저장 (Firebase ID 토큰 검증 → Vercel KV)
   - `auto-trade-check.js` 자동매매 실행 (외부 크론이 호출, `key`=`AUTO_TRADE_SECRET` 필요)
   - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list|signals` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제. signals는 홈 "오늘 시그널"과 "기록만" 비교 숫자)
-  - `backtest.js` 전략연구실 (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status`)
+  - `backtest.js` 전략연구실 (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status|minute-fill`)
 - `api/_*.js` — 공용 코드 (Vercel 함수 개수에 안 잡힘)
   - `_kis.js` KIS 토큰 발급·KV 공유 캐시, `_kv.js` Vercel KV 헬퍼, `_costs.js` 수수료·세금,
     `_sentiment.js` 뉴스 긍정/부정 점수, `_backtest-core.js` / `_evolve-core.js` 백테스트·진화 탐색 로직
@@ -32,6 +32,7 @@
   - `_universe.js` 자동매매 고정 50종목(+하락장 전략용 인버스 ETF), `_methods.js` 사는/파는 방법(나눠 사기·나눠 팔기·따라가는 손절)
   - `_bear.js` 시장 필터·하락장 전략·재매수 규칙, `_strategy-sim.js` 기간 백테스트·방법 찾기(실제 매매와 같은 방법 계산)
   - `_minute-data.js` 토스 분봉(5분 묶음) 압축·저장 키·휴장일 키·데이터 점검용 하루 요약
+  - `_minute-fill.js` 분봉 백업: 토스가 멈추면 한국투자증권에서 빠진 날짜만 채움(`vercel.json` 크론이 평일 18시·21시대에 호출, 장중엔 쉼). 분봉 저장은 토스 올리기도 여기 `saveMinuteDocs`를 씀(같은 달의 다른 날짜를 지우지 않고 합침). 지수 분봉은 KODEX 200(`INDEX_PROXY_SYMBOL`)으로 대신
   - `_signals.js` 종목 시그널: 한투 뉴스 제목·DART 공시·외국인/기관 매매를 모으고 AI(`news-signal`)가 호재/악재 점수와 이유 한 줄을 매김. 자동매매·종목분석·홈이 같이 씀
   - `_rules.js` 코드 없이 조립한 전략(조건 블록)의 검사·판단(`ruleSignal`)·설명 — 커스텀 전략 목록에 `type:'rule'`로 저장
 - `tools/install-daily-task.ps1` — 평일 16:10에 `toss-sync all`을 돌리는 윈도우 예약 작업 등록(작업 이름 `LEDGER Toss data`)

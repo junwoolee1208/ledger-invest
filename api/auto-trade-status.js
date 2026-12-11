@@ -44,7 +44,7 @@ import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_s
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
-import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, INDEX_MIN_SYMBOL } from './_minute-data.js';
+import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
 import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
 } from './_universe.js';
@@ -1716,15 +1716,23 @@ async function handleHome(req, res) {
     // 1) 토스 데이터: PC가 올린 성공·실패 상태와, 분봉이 마지막 거래일까지 왔는지
     const sync = snap[TOSS_SYNC_STATUS_KEY];
     const idx = snap[MIN5_INDEX_KEY];
-    let lastMin = null;
-    if (idx && idx.ranges) Object.keys(idx.ranges).forEach((s) => { if (s !== INDEX_MIN_SYMBOL) { const l = idx.ranges[s].last; if (l && (!lastMin || l > lastMin)) lastMin = l; } });
+    // 50종목의 80%(백테스트가 분봉으로 계산하는 기준) 이상이 받아진 마지막 날
+    const lasts = idx && idx.ranges ? FIXED_UNIVERSE.map((u) => (idx.ranges[u.symbol] || {}).last || '').sort().reverse() : [];
+    const lastMin = lasts[Math.ceil(FIXED_UNIVERSE.length * 0.8) - 1] || null;
     // 분봉이 있어야 하는 마지막 날: 오늘이 거래일이고 오후 4시 30분이 지났으면 오늘, 아니면 그 전 거래일
     let expect = now.date;
     if (!(todayTrading && now.min >= 16 * 60 + 30)) { expect = isoAddDays(expect, -1); while (!isTradingDay(expect)) expect = isoAddDays(expect, -1); }
     const lastIso = ymdToIso(lastMin);
     let behind = 0;
     if (lastIso) for (let d = isoAddDays(lastIso, 1); d <= expect && behind < 60; d = isoAddDays(d, 1)) if (isTradingDay(d)) behind++;
-    if (sync && !sync.ok) {
+    const syncBad = !!(sync && !sync.ok);
+    const fillFix = { type: 'fill', label: '지금 받기' };
+    if (syncBad && lastIso && behind < 2) {
+      // 분봉은 한국투자증권이 대신 채우고 있어서 급하지 않아요. 토스에서만 받는 정보만 멈춰 있어요.
+      add('info', '🔌', '토스 연결이 끊겨 있어요', '분봉은 한국투자증권에서 대신 받고 있어서 백테스트는 괜찮아요. 투자 유의 종목·거래대금 순위만 예전 값이에요.' +
+        (sync.ip ? ' 다시 연결하려면 토스증권 웹 → 설정 → Open API → 허용 IP 관리에 ' + sync.ip + '를 추가해 주세요.' : ''), 'data', 'toss-backup', String(sync.error || '') + '|' + String(sync.ip || ''),
+        sync.ip ? { type: 'copy', text: sync.ip, label: '주소 복사' } : null);
+    } else if (syncBad) {
       const ipText = sync.error === 'IP_NOT_ALLOWED'
         ? '토스가 이 PC의 인터넷 주소' + (sync.ip ? '(' + sync.ip + ')' : '') + '를 막았어요. 토스증권 웹 → 설정 → Open API → 허용 IP 관리에 이 주소를 추가해 주세요. 집 인터넷 주소는 공유기를 다시 켜면 바뀔 수 있어요.'
         : (sync.hint || sync.error || '이유를 알 수 없어요.');
@@ -1733,7 +1741,7 @@ async function handleHome(req, res) {
     } else if (!lastIso) {
       add('urgent', '📥', '토스 분봉이 아직 없어요', '이 PC에서 node tools/toss-sync.mjs all 을 실행해 주세요.', 'data', 'toss-none', null);
     } else if (behind >= 2) {
-      add('warn', '📥', '토스 분봉이 ' + behind + '거래일 밀렸어요', '마지막 분봉 ' + lastIso + '. PC가 꺼져 있었을 수 있어요. PC를 켜 두면 평일 오후 4시 10분에 저절로 받아요.', 'data', 'toss-behind', lastIso);
+      add('warn', '📥', '토스 분봉이 ' + behind + '거래일 밀렸어요', '마지막 분봉 ' + lastIso + '. PC가 꺼져 있었을 수 있어요. 평일 저녁에 한국투자증권에서도 저절로 채워요.', 'data', 'toss-behind', lastIso, fillFix);
     }
 
     // 2) 자동매매 엔진: 꺼짐 / 장중인데 멈춤(10분마다 남기는 기록이 25분 넘게 없음)
