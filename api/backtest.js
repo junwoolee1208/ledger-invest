@@ -741,7 +741,7 @@ const INDEX_BARS_SYMBOL = 'KOSPI200';
 const PREP_BATCH = 9;
 
 function barsSymbols() {
-  return FIXED_UNIVERSE.map((u) => u.symbol).concat([INVERSE_ETF.symbol, INDEX_BARS_SYMBOL]);
+  return FIXED_UNIVERSE.map((u) => u.symbol).concat([INVERSE_ETF.symbol, INDEX_PROXY_SYMBOL, INDEX_BARS_SYMBOL]);
 }
 function kstToday() {
   return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -771,7 +771,10 @@ async function handleStrategyPrep(req, res) {
   try {
     const today = kstToday();
     const cached = (await kvMGetJson(list.map((s) => BARS_PREFIX + s))) || {};
-    const need = list.filter((s) => !(cached[BARS_PREFIX + s] && cached[BARS_PREFIX + s].at === today));
+    // 장 마감 전에 받아 둔 건 오늘 종가가 아니라서, 마감 뒤(15:40~)엔 한 번 더 받아요.
+    const closedAt = Date.parse(today + 'T15:40:00+09:00');
+    const fresh0 = (v) => !!v && v.at === today && (Date.now() < closedAt || (v.ts || 0) >= closedAt);
+    const need = list.filter((s) => !fresh0(cached[BARS_PREFIX + s]));
     const failed = [];
     if (need.length) {
       const token = await getKisToken();
@@ -781,7 +784,7 @@ async function handleStrategyPrep(req, res) {
         await Promise.all(need.slice(i, i + 3).map(async (sym) => {
           try {
             const rows = sym === INDEX_BARS_SYMBOL ? await fetchIndexDaily(token, start, end) : await fetchSymbolHistoryRange(token, sym, start, end);
-            if (rows.length >= 20) fresh[BARS_PREFIX + sym] = { at: today, rows: packRows(rows) };
+            if (rows.length >= 20) fresh[BARS_PREFIX + sym] = { at: today, ts: Date.now(), rows: packRows(rows) };
             else failed.push(sym);
           } catch (e) {
             failed.push(sym);

@@ -330,10 +330,19 @@ function flatOf(bars, mode) {
 function indexQuoteAt(data, date, prevDate) {
   if (!data.minute || !prevDate) return null;
   const usable = (s) => { const a = data.minute.get(s, date), p = data.minute.get(s, prevDate); return a && a.length && p && p.length ? { bars: a, prev: p } : null; };
-  const pick = usable(INDEX_MIN_SYMBOL) || usable(INDEX_PROXY_SYMBOL);
+  const real = usable(INDEX_MIN_SYMBOL), pick = real || usable(INDEX_PROXY_SYMBOL);
   if (!pick) return null;
   const { bars, prev } = pick;
-  const prevClose = prev[prev.length - 1].c, open = bars[0].o;
+  let prevClose = prev[prev.length - 1].c, open = bars[0].o;
+  if (!real) {
+    // ETF로 대신할 땐 기준 가격 두 개를 바로잡아요. 실제 매매는 "지수의 시가"와 비교하는데, ETF 시가와는 조금 달라서
+    // 시장 필터가 20분 늦게 풀리는 날이 있었어요(2026-12-04). 분봉엔 마감 경매가 없어서 어제 종가도 일봉 것을 써요.
+    const day = data.maps[INDEX_PROXY_SYMBOL] && data.maps[INDEX_PROXY_SYMBOL].get(date), idx = data.index.get(date);
+    if (day && day.prevClose && Math.abs(day.open / bars[0].o - 1) < 0.03) {
+      prevClose = day.prevClose;
+      if (idx && !idx.proxy && Math.abs(idx.gap - (open / prevClose - 1) * 100) < 1.5) open = prevClose * (1 + idx.gap / 100);
+    }
+  }
   const byT = new Map(bars.map((b) => [b.t, b]));
   let last = bars[0];
   return (t, atEnd) => { // atEnd: 그 5분이 끝날 때의 지수(기본은 시작할 때 — 아직 모르는 값을 쓰지 않게)
