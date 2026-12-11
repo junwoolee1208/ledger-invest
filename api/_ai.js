@@ -31,6 +31,8 @@ export const AI_FEATURES = {
   sentiment: { label: '뉴스 호재·악재 점수', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   // 50종목 뉴스·공시를 30분마다 묶어서 점수(새 소식이 있는 종목만) + 종목분석 검색 때 한 종목
   'news-signal': { label: '종목 시그널(뉴스·공시 → 호재/악재 이유)', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
+  // 장중 30분마다 새 경제 뉴스 제목을 읽고 큰 소식만 50종목과 연결(관찰·알림용, 매매 안 함)
+  'news-watch': { label: '뉴스 관찰(큰 뉴스 → 관련 종목)', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   'stoploss-reason': { label: '손절 이유 설명', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   // 자동조정은 지난 실험 기록을 읽고 다음 실험을 설계하는 "판단" 일이라 Sonnet이 기본(하루 몇 번뿐이라 비용 부담 작음)
   adjust: { label: '전략 자동조정(실험 설계)', defaultModel: 'claude-sonnet-5-5', effort: 'medium', heavy: false },
@@ -174,9 +176,10 @@ export async function aiPrepare(feature) {
 
 // 실제 요청. Sonnet·Opus는 안전 필터가 요청을 거절하면 다른 모델이 대신 답하도록(fallback) 켜 둡니다.
 // Haiku 5.5는 이 기능이 없어서 일반 요청으로 보내요. 오류는 그대로 던져요(부르는 쪽에서 aiFailure로 처리).
-export async function aiCreate(params, timeoutMs) {
+export async function aiCreate(params, timeoutMs, retries) {
   if (!client) client = new Anthropic({ maxRetries: 1 });
   const requestOpts = { timeout: timeoutMs || 25_000 };
+  if (retries !== undefined) requestOpts.maxRetries = retries; // 실행 시간이 빠듯한 곳은 0(다시 시도하면 제한 시간이 두 배가 돼요)
   return params.model === 'claude-haiku-5-5'
     ? client.messages.create(params, requestOpts)
     : client.beta.messages.create(Object.assign({}, params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }), requestOpts);
@@ -199,7 +202,7 @@ export async function aiFailure(feature, e) {
 }
 
 // Claude에게 한 번 물어봅니다.
-// opts: { feature, prompt, system?, maxTokens?, timeoutMs? }
+// opts: { feature, prompt, system?, maxTokens?, timeoutMs?, retries? }
 // 반환: { ok:true, text, model, costUsd } 또는 { ok:false, reason, message } — 오류를 던지지 않아요.
 export async function askClaude(opts) {
   const feature = opts.feature;
@@ -215,7 +218,7 @@ export async function askClaude(opts) {
   if (opts.system) params.system = opts.system;
 
   try {
-    const response = await aiCreate(params, opts.timeoutMs);
+    const response = await aiCreate(params, opts.timeoutMs, opts.retries);
     const costUsd = await recordUsage(feature, prep.model, response.usage);
     if (response.stop_reason === 'refusal') return aiFailure(feature, { reason: 'refusal', message: AI_REASON_TEXT.refusal });
     // 답 앞에 "생각" 블록이 올 수 있어서, 순서가 아니라 종류(text)로 골라 읽어요.

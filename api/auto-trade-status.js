@@ -40,6 +40,7 @@ import {
   BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
 import { BEAR_TREND_KEY } from './_bear.js';
+import { WATCH_KEY, TELEGRAM_KEY, watchScore, linkTelegram, unlinkTelegram } from './_newswatch.js';
 import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
@@ -1700,7 +1701,7 @@ async function handleHome(req, res) {
     const dailyKeys = [];
     for (let m = losingFrom.slice(0, 7); m <= now.date.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) dailyKeys.push(DAILY_KEY_PREFIX + m);
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY].concat(dailyKeys)),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, WATCH_KEY].concat(dailyKeys)),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1795,6 +1796,12 @@ async function handleHome(req, res) {
     // 5) 50종목 월간 점검
     const uniSt = universeReviewState(snap[UNIVERSE_REVIEW_KEY]);
     if (uniSt.due) add('suggest', '🗓️', '고정 50종목을 점검할 때예요', uniSt.ageDays + '일 전에 ' + (uniSt.review ? '점검했어요.' : '골랐어요.') + ' 거래대금·시가총액 기준에서 벗어난 종목이 있는지 확인해요.', 'universe', 'universe', null);
+
+    // 5-2) 뉴스 관찰 알림: 오늘 온 것 중 최근 3개(지우면 그 알림만 사라져요)
+    const watch = snap[WATCH_KEY];
+    if (watch && Array.isArray(watch.alerts)) watch.alerts.filter((a) => a.day === now.date).slice(0, 3).forEach((a) => {
+      add('suggest', a.kind === 'fade' ? '⚠️' : a.kind === 'confirm' ? '✅' : '🔔', a.title, a.text + ' · ' + agoText(a.at), 'watch', 'watch:' + a.id, null);
+    });
 
     // 6) 7일 안의 휴장일
     const soon = holidays.filter((d) => d >= now.date && d <= isoAddDays(now.date, 7));
@@ -2073,6 +2080,37 @@ async function handleSignals(req, res) {
   }
 }
 
+/* ==================== action=watch (뉴스 관찰) ====================
+   GET : 지켜보는 뉴스와 관련 종목(관찰 뒤 등락), 최근 알림, 지난 관찰 성적
+   POST(로그인): { link: '6자리 숫자' } 텔레그램 연결 / { unlink: true } 연결 끊기 */
+async function handleWatch(req, res) {
+  try {
+    if (req.method === 'POST') {
+      const uid = await requireUid(req, res);
+      if (!uid) return;
+      const body = readBody(req);
+      const out = body.unlink ? await unlinkTelegram() : await linkTelegram(body.link);
+      res.status(out.error ? 400 : 200).json(out);
+      return;
+    }
+    const got = await kvMGetJson([WATCH_KEY, CONFIG_KEY, TELEGRAM_KEY]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    const st = got[WATCH_KEY] || {};
+    res.status(200).json({
+      ok: true, mode: newsModeOf(got[CONFIG_KEY] || {}), scannedAt: st.scannedAt || null, today: todayKST(),
+      events: (st.events || []).map((e) => ({
+        id: e.id, title: e.title, strength: e.strength, head: e.head, src: e.src, url: e.url, at: e.at, day: e.days.length,
+        items: e.items.map((x) => ({ symbol: x.symbol, name: x.name, dir: x.dir, why: x.why, startChg: x.startChg, move: Math.round((x.last / x.base - 1) * 1000) / 10 }))
+      })),
+      alerts: (st.alerts || []).slice(0, 10), score: watchScore(st.past),
+      telegram: { ready: !!process.env.TELEGRAM_BOT_TOKEN, linked: !!(got[TELEGRAM_KEY] && got[TELEGRAM_KEY].chatId) }
+    });
+  } catch (e) {
+    console.error('auto-trade-status.js(watch) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+
 /* ==================== 진입점 ==================== */
 
 export default async function handler(req, res) {
@@ -2110,5 +2148,6 @@ export default async function handler(req, res) {
   if (action === 'universe') return handleUniverse(req, res);
   if (action === 'avoid-list') return handleAvoidList(req, res);
   if (action === 'signals') return handleSignals(req, res);
+  if (action === 'watch') return handleWatch(req, res);
   return handleConfig(req, res);
 }
