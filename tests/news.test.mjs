@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { WATCH_RULE, cleanSymbols, watchDue, pickHeads, parsePicks, addItems, viewItems, normalizeWatch } from '../api/_newswatch.js';
+import { WATCH_RULE, cleanSymbols, watchDue, pickHeads, parsePicks, addItems, viewItems, watchPrompt, normalizeWatch } from '../api/_newswatch.js';
 
 const now = Date.parse('2026-12-10T10:00:00+09:00'), MIN = 60000; // 목요일
 const syms = cleanSymbols([{ s: '005930', n: '삼성전자' }, { s: 'aapl', n: 'Apple' }, { s: '<b>', n: 'x' }, { s: '005930', n: '중복' }]);
@@ -45,4 +45,10 @@ test('오래된 소식은 사라지고, 뺀 관심종목 기사는 숨긴다', (
 test('3% 알림은 다시 생기지 않는다(2026-12-11 사용자 요청)', () => {
   for (const f of ['api/_newswatch.js', 'api/auto-trade-check.js', 'api/auto-trade-status.js', 'index.html'])
     assert.doesNotMatch(fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8'), /sendWatchAlerts|movePct|nwNotify|nwBell/, f);
+});
+test('AI에게 지어내기·투자 조언을 하지 말라고 시킨다', () => {
+  const p = watchPrompt([{ t: '금리', sym: '005930' }], syms, []);
+  assert.match(p, /지어내지 마세요/);
+  assert.match(p, /투자 조언은 쓰지 마세요/);
+  assert.match(p, /1\. \(삼성전자\) 금리/);
 });
