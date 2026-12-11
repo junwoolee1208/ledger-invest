@@ -19,7 +19,7 @@
   - `screen-candidates.js` 종목 고르기(거래대금 상위 + 안전 기준, AI 안 씀)
   - `sync.js` 관심종목/포트폴리오 저장 (Firebase ID 토큰 검증 → Vercel KV)
   - `auto-trade-check.js` 자동매매 실행 (외부 크론이 호출, `key`=`AUTO_TRADE_SECRET` 필요)
-  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list|signals` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제. signals는 홈 "오늘 시그널"과 "기록만" 비교 숫자, watch는 홈 "뉴스 관찰"과 텔레그램 연결)
+  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list|signals` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제. signals는 홈 "오늘 시그널"과 "기록만" 비교 숫자, watch는 홈 "뉴스 관찰"과 텔레그램 연결, health·health-run·usage는 설정 "기능 점검표")
   - `backtest.js` 전략연구실 (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status|minute-fill`)
 - `api/_*.js` — 공용 코드 (Vercel 함수 개수에 안 잡힘)
   - `_kis.js` KIS 토큰 발급·KV 공유 캐시, `_kv.js` Vercel KV 헬퍼, `_costs.js` 수수료·세금,
@@ -35,6 +35,8 @@
   - `_minute-fill.js` 분봉 백업: 토스가 멈추면 한국투자증권에서 빠진 날짜만 채움(`vercel.json` 크론이 평일 18시·21시대에 호출, 장중엔 쉼). 분봉 저장은 토스 올리기도 여기 `saveMinuteDocs`를 씀(같은 달의 다른 날짜를 지우지 않고 합침). 지수 분봉은 KODEX 200(`INDEX_PROXY_SYMBOL`)으로 대신
   - `_signals.js` 종목 시그널: 한투 뉴스 제목·DART 공시·외국인/기관 매매를 모으고 AI(`news-signal`)가 호재/악재 점수와 이유 한 줄을 매김. 자동매매·종목분석·홈이 같이 씀
   - `_newswatch.js` 뉴스 관찰: 장중 30분마다 큰 경제 뉴스(Finnhub·한투 제목)를 AI(`news-watch`)가 50종목과 연결 → 3거래일 지켜보고 ±3% 움직이면 알림(홈·브라우저·텔레그램 선택). **관찰·알림 전용이라 매매 판단에 쓰지 말 것**(사용자 결정 2026-12-11)
+  - `_healthcheck.js` 기능 점검표: 평일 밤 크론(`action=health-run`)이 기능마다 정상/확인 필요/고장을 매기고, 한 달에 한 번 안 쓰는 기능·도움 안 되는 기능을 돌아보게 알림. AI 안 씀, 기능을 자동으로 끄지 않음.
+    **새 기능을 만들면 여기에도 한 줄 등록한다**(`checkStored`/`PROBES`=작동 확인, `USE_LIST`=쓰는지 확인). 사용자가 "월간 점검해줘"라고 하면 `action=health` 결과와 코드를 보고 고칠 것·합칠 것·뺄 것을 제안한다(빼는 결정은 사용자)
   - `_rules.js` 코드 없이 조립한 전략(조건 블록)의 검사·판단(`ruleSignal`)·설명 — 커스텀 전략 목록에 `type:'rule'`로 저장
 - `tools/install-daily-task.ps1` — 평일 16:10에 `toss-sync all`을 돌리는 윈도우 예약 작업 등록(작업 이름 `LEDGER Toss data`)
 - `tools/toss-sync.mjs` — **사용자 PC에서 실행**하는 토스증권 데이터 받기·올리기 프로그램(Vercel 함수 아님). 설정은 `tools/toss.env`(GitHub에 안 올라감)

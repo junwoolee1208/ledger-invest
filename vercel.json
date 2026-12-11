@@ -1,6 +1,7 @@
 {
   "crons": [
     { "path": "/api/backtest?mode=minute-fill", "schedule": "0 9 * * 1-5" },
-    { "path": "/api/backtest?mode=minute-fill", "schedule": "0 12 * * 1-5" }
+    { "path": "/api/backtest?mode=minute-fill", "schedule": "0 12 * * 1-5" },
+    { "path": "/api/auto-trade-status?action=health-run", "schedule": "0 13 * * 1-5" }
   ]
 }

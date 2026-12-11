@@ -101,6 +101,9 @@
   }
   .rail-card{ padding:16px 16px 12px; }
   .rail-title{ margin:0 0 6px; font-size:16px !important; }
+  .hc-row{ display:grid; grid-template-columns:22px minmax(0,170px) minmax(0,1fr); gap:8px; align-items:baseline; padding:7px 0; border-top:1px solid var(--line); font-size:13.5px; }
+  .hc-row span:last-child{ color:var(--muted); font-size:12.5px; overflow-wrap:anywhere; }
+  @media (max-width:560px){ .hc-row{ grid-template-columns:22px minmax(0,1fr); } .hc-row span:last-child{ grid-column:2; } }
   .nw-bell{ border:1px solid var(--line); background:var(--panel); color:var(--muted); border-radius:999px; font:inherit; font-size:12px; padding:3px 9px; cursor:pointer; white-space:nowrap; }
   .nw-bell[aria-pressed="true"]{ color:var(--brand); border-color:var(--brand); }
   .nw-ev{ padding:8px 0; border-top:1px solid var(--line); }
@@ -1254,7 +1257,7 @@
         <p><b>근거 부족</b>: 거래가 5번도 안 되는 부문은 점수를 매기지 않아요. 종합 점수는 점수가 있는 부문만으로 계산해요.</p>
         <p><b>추세(↑↓)</b>: 1주 전 종합 점수와 비교한 변화예요.</p>
         <p><b>가중치</b>: 어떤 부문을 더 중요하게 볼지 정할 수 있어요. 예를 들어 손해를 싫어하면 "안정성"을 2로 올리세요.</p>
-        <p><b>상세 보기</b>: 카드의 [상세 보기]를 누르면 기간(1주·30일·90일·전체)을 골라, 부문마다 세부 지표를 기준선과 나란히 보고, 개선 가이드(원인이 된 거래 목록 포함)와 시장 상황·월·주·종목·시각별 성적을 볼 수 있어요.</p>
+        <p><b>상세 보기</b>: 카드의 [상세 보기]를 누르면 기간(1주·30일·90일·전체)을 골라, 부문마다 세부 지표를 보고, 개선 가이드(원인이 된 거래 목록 포함)와 시장 상황·월·주·종목·시각별 성적을 볼 수 있어요.</p>
         <p><b>새 부문</b>: 📆 꾸준함(번 주의 비율)과 🌦️ 시장 적응력(상승장·하락장·횡보장별 성적)이 생겼어요. 시장 적응력은 이번 업데이트부터 매매마다 시장 상황을 기록하기 시작해서, 기록이 쌓일 때까지 "근거 부족"으로 보여요.</p>
       </div></details>
     </div>
@@ -1313,7 +1316,7 @@
       AI가 성적을 보고 스스로 고친 것, 내가 직접 고친 것, 가짜 계좌를 초기화한 것이 모두 여기 남아요.
       <details class="more" style="margin:8px 0 0;"><summary>자세히 보기</summary><div class="more-body">
         <p><b>AI 실험(AI가 성적 보고 바꿈)</b>: 전략마다 지금 설정으로 거래 10건을 지켜본 뒤, AI가 지난 실험에서 배운 것을 참고해 "이렇게 바꾸면 나아질 것"이라는 가설을 세우고 숫자(<span class="term" data-term="손절">손절</span>·<span class="term" data-term="익절">익절</span>·<span class="term" data-term="비중">비중</span>·하루 횟수)를 조금 바꿔요. 한 번에 ±30%까지만 바꿀 수 있고, 비중 3%·하루 2번 밑으로는 안 내려가요.</p>
-        <p><b>자동 채점·안전장치</b>: 새 설정으로 거래 10건이 쌓이면 바꾸기 전 10건과 비교해 <b>좋아짐 / 효과 없음 / 나빠짐</b>을 매겨요. 같은 기간 기준선(대조군)의 성적 변화는 "시장 탓"으로 보고 빼서, 설정을 바꾼 효과만 따져요. 나빠졌으면 지금까지 가장 좋았던 설정으로 되돌려요. 같은 방향으로 바꿨다가 두 번 나빠진 방향은 다시 시도하지 않아요.</p>
+        <p><b>자동 채점·안전장치</b>: 새 설정으로 거래 10건이 쌓이면 바꾸기 전 10건과 비교해 <b>좋아짐 / 효과 없음 / 나빠짐</b>을 매겨요. 나빠졌으면 지금까지 가장 좋았던 설정으로 되돌려요. 같은 방향으로 바꿨다가 두 번 나빠진 방향은 다시 시도하지 않아요.</p>
         <p><b>사는 조건 문제</b>: 최근 20건 승률이 20%도 안 되면, 숫자를 계속 바꾸지 않고 "사는 조건이 안 맞는 것 같다"고 표시해요. 이럴 땐 그 전략을 끄거나, 전략연구실에서 검증해 보는 게 좋아요.</p>
         <p><b>변경 이후 성과</b>: 바꾼 뒤에 실제로 성적이 좋아졌는지 보여줘요.</p>
       </div></details>
@@ -1683,6 +1686,21 @@
       </div>
     </div>
 
+    <div class="panel pad" style="margin-bottom:20px;" id="healthPanel">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <h3 style="margin:0; font-size:15px;">기능 점검표</h3>
+        <button class="btn ghost" id="hcRun" type="button">지금 점검</button>
+      </div>
+      <div id="hcSummary" style="margin:8px 0; font-size:13.5px;">불러오는 중…</div>
+      <div id="hcItems"></div>
+      <details class="more" style="margin-top:10px;" id="hcReviewBox"><summary>필요한 기능인지 보기</summary><div class="more-body" id="hcReview"></div></details>
+      <details class="more" style="margin:6px 0 0;"><summary>자세히 보기</summary><div class="more-body">
+        <p>평일 밤마다 저절로 점검해요. AI를 쓰지 않아서 비용은 없어요.</p>
+        <p>🟢 정상 · 🟡 확인 필요 · 🔴 고장 · ⚪ 쉬는 중(꺼 두었거나 선택 기능). 고장은 홈 "지금 할 일"에도 떠요.</p>
+        <p>한 달에 한 번 "필요한 기능인지" 돌아볼 때를 알려줘요. 기능을 저절로 끄거나 지우지는 않아요.</p>
+      </div></details>
+    </div>
+
     <div class="panel pad" style="margin-bottom:20px;" id="aiUsagePanel">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
         <h3 style="margin:0; font-size:15px;">AI 사용량과 예산</h3>
@@ -1961,6 +1979,7 @@
       document.getElementById('userBadge').style.display='flex';
       document.getElementById('userEmail').textContent = user.email;
       cloudPullThenInit();
+      useCount('dashboard');
     } else {
       currentUser = null;
       document.getElementById('userBadge').style.display='none';
@@ -2385,7 +2404,9 @@
     if(btn.dataset.view === 'autotrade' || btn.dataset.view === 'settings'){
       loadAiUsage();
     }
+    if(btn.dataset.view === 'settings') loadHealth();
     if(btn.dataset.view === 'autotrade') loadPickConfig();
+    useCount(btn.dataset.view === 'strategylab' ? 'lab-' + labTabNow() : btn.dataset.view);
   });
 
   /* ---------------- 큰 탭 4개(홈·자동매매·전략연구실·시장) + 작은 탭 + 설정 톱니 ---------------- */
@@ -2452,12 +2473,79 @@
       Array.prototype.forEach.call(bar.querySelectorAll('button'), function(b){ b.classList.toggle('active', b.getAttribute('data-lab-tab') === key); });
       try { localStorage.setItem('ledger.labTab', key); } catch(e){}
     };
-    bar.addEventListener('click', function(e){ var b = e.target.closest('[data-lab-tab]'); if(b) labShow(b.getAttribute('data-lab-tab')); });
+    bar.addEventListener('click', function(e){ var b = e.target.closest('[data-lab-tab]'); if(b){ labShow(b.getAttribute('data-lab-tab')); useCount('lab-' + b.getAttribute('data-lab-tab')); } });
     var saved = null;
     try { saved = localStorage.getItem('ledger.labTab'); } catch(e){}
     labShow(LAB_TABS.some(function(t){ return t[0] === saved; }) ? saved : 'test');
   })();
-  function goLab(key){ openGroup('lab'); labShow(key); }
+  function goLab(key){ labShow(key); openGroup('lab'); }
+  function labTabNow(){ var b = document.querySelector('#view-strategylab .lab-chips button.active'); return b ? b.getAttribute('data-lab-tab') : 'test'; }
+
+  /* ---------------- 어떤 화면을 쓰는지 세기: 화면마다 하루 한 번만, 로그인했을 때만(월간 점검에서 "안 쓰는 기능"을 찾으려고) ---------------- */
+  var useQueue = {}, useTimer = null;
+  function useCount(view){
+    var done = {};
+    try { done = JSON.parse(localStorage.getItem('ledger.use') || '{}'); } catch(e){}
+    if(done.day !== todayKST()) done = { day: todayKST() };
+    if(done[view]) return;
+    useQueue[view] = 1;
+    clearTimeout(useTimer);
+    useTimer = setTimeout(function(){
+      var views = Object.keys(useQueue);
+      if(!currentUser || !views.length) return; // 로그인 전이면 남겨 뒀다가 다음에 화면을 열 때 같이 보내요
+      useQueue = {};
+      atPost('usage', { views: views }).then(function(){
+        views.forEach(function(v){ done[v] = 1; });
+        try { localStorage.setItem('ledger.use', JSON.stringify(done)); } catch(e){}
+      }).catch(function(){ /* 못 세도 화면에는 영향 없어요 */ });
+    }, 4000);
+  }
+
+  /* ---------------- 설정 "기능 점검표" ---------------- */
+  var HC_ICON = { ok:'🟢', warn:'🟡', bad:'🔴', idle:'⚪' };
+  var HC_USE = { used:['🟢','쓰는 중'], behind:['🟡','시장보다 못함'], unused:['🟡','안 씀'], rare:['⚪','가끔 쓰는 기능'], counting:['⏳','세는 중'] };
+  function loadHealth(){
+    return fetch('/api/auto-trade-status?action=health').then(function(r){ return r.json(); }).then(function(d){
+      if(!d || d.error) throw new Error((d && d.error) || '불러오지 못했어요.');
+      renderHealth(d);
+    }).catch(function(e){ document.getElementById('hcSummary').textContent = errMsg(e); });
+  }
+  function renderHealth(d){
+    var row = function(x){ return '<div class="hc-row"><span>'+HC_ICON[x.status]+'</span><b>'+escapeHtml(x.name)+'</b><span>'+escapeHtml(x.note)+'</span></div>'; };
+    var pick = function(s){ return d.items.filter(function(x){ return x.status === s; }); };
+    var bad = pick('bad'), warn = pick('warn'), rest = pick('ok').concat(pick('idle'));
+    document.getElementById('hcSummary').innerHTML = !d.at ? '아직 점검한 적이 없어요. [지금 점검]을 눌러 보세요.' :
+      '<b>'+(bad.length ? '🔴 고장 '+bad.length+'개' : warn.length ? '🟡 확인 필요 '+warn.length+'개' : '🟢 모두 정상이에요')+'</b>'+(bad.length && warn.length ? ' · 🟡 '+warn.length+'개' : '')+
+      ' <span style="color:var(--muted-2); font-size:12px;">'+atFmtDate(d.at)+' 점검</span>';
+    document.getElementById('hcItems').innerHTML = bad.concat(warn).map(row).join('') +
+      (rest.length ? '<details class="more" style="margin:8px 0 0;"><summary>정상·쉬는 중 '+rest.length+'개 보기</summary><div>'+rest.map(row).join('')+'</div></details>' : '');
+    var r = d.review, useRow = function(x, label){
+      var v = HC_USE[x.verdict];
+      return '<div class="hc-row"><span>'+v[0]+'</span><b>'+escapeHtml(x.name)+'</b><span>'+escapeHtml(label && label[x.verdict] || v[1])+' · '+escapeHtml(x.note)+'</span></div>';
+    };
+    var group = function(title, list, label){ return '<p style="margin:12px 0 4px; color:var(--ink);"><b>'+title+'</b></p>' + list.map(function(x){ return useRow(x, label); }).join(''); };
+    var order = { unused:0, counting:1, rare:2, used:3 };
+    document.getElementById('hcReview').innerHTML =
+      '<p>'+(r.due ? '<b>돌아볼 때가 됐어요.</b>' : '다음 월간 점검: '+new Date(r.nextAt).toLocaleDateString('ko-KR', { month:'long', day:'numeric' }))+
+      ' · 화면 여는 날 '+(r.tracked ? r.tracked+'일째 세는 중' : '세기 전')+'</p>' +
+      group('켜진 전략 <span style="font-weight:400;">(12월 3일부터 확정 손익'+(d.index ? ', 코스피200 '+(d.index.pct >= 0 ? '+' : '')+fmt(d.index.pct, 1)+'%' : '')+')</span>', r.strategies, { counting:'판단하기 일러요', used:'시장보다 나음' }) +
+      group('뉴스', r.news, { counting:'판단하기 일러요', used:'도움이 돼요', behind:'우연과 비슷해요' }) +
+      group('화면과 AI <span style="font-weight:400;">(지난달과 이번 달)</span>', r.uses.slice().sort(function(a, b){ return order[a.verdict] - order[b.verdict]; })) +
+      (r.due ? '<p style="margin-top:12px;"><button class="btn" type="button" id="hcDone">월간 점검 끝냄</button></p>' : '');
+  }
+  document.getElementById('hcRun').addEventListener('click', function(){
+    var b = this;
+    b.disabled = true; b.textContent = '점검하는 중…';
+    fetch('/api/auto-trade-status?action=health-run').then(function(r){ return r.json(); }).then(function(d){
+      if(d.error) throw new Error(d.error);
+      if(d.skipped) alert(d.message);
+      return loadHealth();
+    }).catch(function(e){ alert(errMsg(e)); }).then(function(){ b.disabled = false; b.textContent = '지금 점검'; });
+  });
+  document.getElementById('hcReview').addEventListener('click', function(e){
+    if(e.target.id !== 'hcDone') return;
+    atPost('health', { reviewed:true }).then(function(d){ renderHealth(d); loadHomeTodo(); }).catch(function(err){ alert(err.message); });
+  });
 
   /* ---------------- 결론 카드: 결과 표를 다 읽지 않아도 "그래서 좋은 거야?"가 보이게 ---------------- */
   function sbVerdict(r, bm){
@@ -2541,6 +2629,7 @@
   // 바로 가기: 데이터 점검 / 자동매매 / 50종목 점검 / 검증 / 특정 전략의 오늘 매매 기록
   function homeGo(go){
     if(go === 'data') return goLab('data');
+    if(go === 'health') return openGroup('settings');
     if(go === 'watch'){ var wp = document.getElementById('homeWatchPanel'); if(wp) wp.scrollIntoView({ behavior:'smooth', block:'center' }); return; }
     if(go === 'auto') return openGroup('auto');
     if(go.indexOf('lab:') === 0) return goLab(go.slice(4));

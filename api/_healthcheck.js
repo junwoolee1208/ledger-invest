@@ -1,0 +1,287 @@
+// /api/_healthcheck.js
+// 기능 점검: 만든 기능이 (1) 제대로 도는지 평일 밤마다 자동으로 보고, (2) 정말 쓰이고 도움이 되는지 한 달에 한 번 돌아봐요.
+// _로 시작해서 Vercel 함수 개수에 안 잡혀요. auto-trade-status.js의 action=health / health-run / usage가 불러요.
+//
+// 지킬 것: AI를 부르지 않아요(숫자 계산만, 비용 0원). 기능을 자동으로 끄거나 지우지 않아요(빼는 결정은 사용자가 해요).
+// 새 기능을 만들면 checkStored(저장된 기록으로 점검) 또는 PROBES(실제로 불러 보기)와 USE_LIST(필요한지 보기)에 한 줄 더해요.
+
+import { kvCommand, kvMGetJson, kvSetJson } from './_kv.js';
+import { AI_CONFIG_KEY, AI_FEATURES, AI_LAST_ERROR_KEY, AI_LAST_OK_KEY, AI_REASON_TEXT, loadAiUsage, normalizeAiConfig } from './_ai.js';
+import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY } from './_minute-data.js';
+import { FILL_STATE_KEY } from './_minute-fill.js';
+import { SIGNALS_KEY, newsModeOf } from './_signals.js';
+import { WATCH_KEY, watchScore } from './_newswatch.js';
+import { BEAR_TREND_KEY } from './_bear.js';
+import { DAILY_KEY_PREFIX } from './_ledger.js';
+import { FIXED_UNIVERSE } from './_universe.js';
+import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf } from './_strategies.js';
+
+export const HEALTH_KEY = 'health:v1'; // { at, date, items, log:[{date,bad,warn}], index, reviewedAt }
+export const USAGE_PREFIX = 'usage:'; // + YYYY-MM (Redis 해시: 화면 이름 → 연 날 수)
+export const REVIEW_DAYS = 30; // 이만큼 지나면 월간 점검을 알려요
+export const FIRST_REVIEW_FROM = Date.parse('2026-12-11T18:00:00+09:00'); // 기능을 처음 훑어본 날
+const WATCH_SINCE = '2026-12-14'; // 뉴스 관찰이 처음 도는 거래일
+const TRACK_DAYS = 28; // 화면 여는 횟수를 이만큼은 세야 "안 쓴다"고 말할 수 있어요
+const CASH = 10_000_000; // 전략마다 가짜 계좌에 넣은 원화
+
+const iso = (ms) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
+const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
+const md = (d) => d.slice(5).replace('-', '/');
+const won = (v) => (v >= 0 ? '+' : '') + Math.round(v).toLocaleString('ko-KR') + '원';
+const pct = (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+const monthsFrom = (from, to) => { const out = []; for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addDays(m + '-01', 32).slice(0, 7)) out.push(m); return out; };
+
+export function tradingDayFn(holidays) {
+  const off = new Set(holidays || []);
+  return (d) => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w >= 1 && w <= 5 && !off.has(d); };
+}
+// 장이 끝난 마지막 거래일. 장중 기록(자동매매·시그널 등)은 적어도 이날 것이 있어야 해요.
+export function lastClosedDay(now, isTrading) {
+  const k = new Date(now + 9 * 3600 * 1000);
+  let d = iso(now);
+  if (!(isTrading(d) && k.getUTCHours() * 60 + k.getUTCMinutes() >= 15 * 60 + 30)) do { d = addDays(d, -1); } while (!isTrading(d));
+  return d;
+}
+
+/* ---------------- 1) 저장된 기록으로 점검(계산만) ---------------- */
+// 상태: ok 정상 / warn 확인 필요 / bad 고장 / idle 쉬는 중(꺼 둠·선택 기능)
+// home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
+export const STORED_KEYS = [
+  'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
+  SIGNALS_KEY, WATCH_KEY, BEAR_TREND_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
+];
+export function checkStored(got, aiUsage, env, now) {
+  const items = [];
+  const add = (id, group, name, status, note, home) => items.push({ id, group, name, status, note, home: home !== false });
+  const today = iso(now);
+  const hol = got[KR_HOLIDAYS_KEY] || {};
+  const isTrading = tradingDayFn(hol.dates);
+  const last = lastClosedDay(now, isTrading);
+  const cfg = got['autotrade:config'] || {};
+  // 이 거래일 수만큼 밀렸는지(0이면 최신)
+  const behind = (day) => { if (!day) return 99; let n = 0; for (let d = addDays(day, 1); d <= last && n < 60; d = addDays(d, 1)) if (isTrading(d)) n++; return n; };
+
+  // 자동매매
+  const hb = got[HEARTBEAT_KEY];
+  if (!cfg.enabled) add('engine', '자동매매', '자동매매 실행', 'idle', '꺼져 있어요', false);
+  else if (!hb) add('engine', '자동매매', '자동매매 실행', 'bad', '돌았던 기록이 없어요', false);
+  else {
+    const late = behind(iso(hb.at)), end = new Date(hb.at + 9 * 3600 * 1000), endMin = end.getUTCHours() * 60 + end.getUTCMinutes();
+    if (late) add('engine', '자동매매', '자동매매 실행', 'bad', `${md(iso(hb.at))} 뒤로 ${late}거래일 동안 안 돌았어요. cron-job.org 작업을 확인해 주세요`);
+    else if (iso(hb.at) === last && iso(hb.at) !== today && endMin < 15 * 60) add('engine', '자동매매', '자동매매 실행', 'warn', `${md(last)} 장이 끝나기 전에 멈췄어요`);
+    else if (iso(hb.at) === today && last === today && endMin < 15 * 60) add('engine', '자동매매', '자동매매 실행', 'warn', '오늘 장이 끝나기 전에 멈췄어요');
+    else add('engine', '자동매매', '자동매매 실행', 'ok', `${md(iso(hb.at))}까지 정상으로 돌았어요`);
+  }
+  const bear = got[BEAR_TREND_KEY], on = enabledMapOf(cfg);
+  if (!on.inverse) add('bear', '자동매매', '하락장 판단(인버스)', 'idle', '인버스 전략이 꺼져 있어요');
+  else if (!bear || bear.failed || behind(bear.date)) add('bear', '자동매매', '하락장 판단(인버스)', 'warn', '마지막 거래일에 계산하지 못했어요');
+  else add('bear', '자동매매', '하락장 판단(인버스)', 'ok', bear.on ? '지금 하락장으로 보고 있어요' : '하락장이 아니라 사지 않는 중이에요');
+
+  // 자료
+  const ranges = (got[MIN5_INDEX_KEY] || {}).ranges || {};
+  const lasts = FIXED_UNIVERSE.map((u) => (ranges[u.symbol] || {}).last || '').sort().reverse();
+  const lastMin = lasts[Math.ceil(FIXED_UNIVERSE.length * 0.8) - 1];
+  const minIso = lastMin ? `${lastMin.slice(0, 4)}-${lastMin.slice(4, 6)}-${lastMin.slice(6, 8)}` : null;
+  const minLate = behind(minIso);
+  add('minutes', '자료', '분봉 저장', !minIso || minLate >= 5 ? 'bad' : minLate >= 2 ? 'warn' : 'ok', minIso ? `${md(minIso)}까지 있어요` + (minLate >= 2 ? `(${minLate}거래일 밀림)` : '') : '받은 자료가 없어요', false);
+  const fill = got[FILL_STATE_KEY];
+  if (!fill) add('fill', '자료', '분봉 백업', 'idle', '아직 채울 일이 없었어요');
+  else add('fill', '자료', '분봉 백업', fill.ok ? 'ok' : 'warn', fill.ok ? `마지막으로 채운 날 ${md(iso(fill.at))}` : (fill.error || '채우지 못했어요'));
+  const sync = got[TOSS_SYNC_STATUS_KEY], meta = got[TOSS_META_KEY];
+  const metaText = meta && meta.updatedAt ? ` (순위·투자 유의는 ${md(iso(meta.updatedAt))} 값)` : '';
+  if (!sync) add('toss', '자료', '토스 연결', 'warn', '받은 기록이 없어요' + metaText, false);
+  else if (!sync.ok) add('toss', '자료', '토스 연결', 'warn', (sync.error === 'IP_NOT_ALLOWED' ? '토스가 이 PC의 인터넷 주소를 막았어요' : '받기에 실패했어요') + metaText, false);
+  else if (behind(iso(sync.at)) >= 3) add('toss', '자료', '토스 연결', 'warn', `${md(iso(sync.at))} 뒤로 PC가 올린 자료가 없어요` + metaText);
+  else add('toss', '자료', '토스 연결', 'ok', `${md(iso(sync.at))}에 받았어요`);
+  // 휴장일 달력은 토스에서만 받아요. 끝나면 자동매매가 쉬는 날을 모르게 돼요.
+  const left = hol.to ? Math.round((Date.parse(hol.to) - Date.parse(today)) / 86400000) : -1;
+  add('holidays', '자료', '휴장일 달력', left < 7 ? 'bad' : left < 30 ? 'warn' : 'ok', hol.to ? `${hol.to}까지 있어요` + (left < 30 ? '. 토스를 다시 연결하면 늘어나요' : '') : '달력이 없어요');
+
+  // 뉴스·AI
+  const newsOff = newsModeOf(cfg) === 'off';
+  const sig = got[SIGNALS_KEY], sigN = sig && sig.bySymbol ? FIXED_UNIVERSE.filter((u) => sig.bySymbol[u.symbol]).length : 0;
+  if (newsOff) add('signals', '뉴스·AI', '오늘 시그널', 'idle', '꺼져 있어요');
+  else if (!sig || behind(sig.updatedAt ? iso(sig.updatedAt) : null)) add('signals', '뉴스·AI', '오늘 시그널', 'bad', sig && sig.updatedAt ? `${md(iso(sig.updatedAt))} 뒤로 새로 모으지 못했어요` : '모은 소식이 없어요');
+  else add('signals', '뉴스·AI', '오늘 시그널', sigN < FIXED_UNIVERSE.length * 0.8 ? 'warn' : 'ok', `${FIXED_UNIVERSE.length}종목 중 ${sigN}종목을 모았어요`);
+  const w = got[WATCH_KEY];
+  if (newsOff) add('watch', '뉴스·AI', '뉴스 관찰', 'idle', '꺼져 있어요');
+  else if (last < WATCH_SINCE) add('watch', '뉴스·AI', '뉴스 관찰', 'idle', `${md(WATCH_SINCE)}에 처음 시작해요`);
+  else if (!w || !w.scannedAt || behind(iso(w.scannedAt))) add('watch', '뉴스·AI', '뉴스 관찰', 'bad', '마지막 거래일에 뉴스를 찾지 못했어요');
+  else add('watch', '뉴스·AI', '뉴스 관찰', 'ok', `지금 뉴스 ${(w.events || []).length}개를 지켜보고 있어요`);
+  const okAt = (got[AI_LAST_OK_KEY] || {}).at || 0, err = got[AI_LAST_ERROR_KEY];
+  const budget = normalizeAiConfig(got[AI_CONFIG_KEY]).monthlyBudgetUsd, usd = aiUsage.totalUsd;
+  const fails = Object.values(aiUsage.byFeature).reduce((s, f) => s + (f.fails || 0), 0);
+  if (!env.ai) add('ai', '뉴스·AI', 'AI 연결', 'bad', 'Vercel에 ANTHROPIC_API_KEY가 없어요');
+  else if (err && err.at > okAt) add('ai', '뉴스·AI', 'AI 연결', 'bad', AI_REASON_TEXT[err.reason] || 'AI 호출이 실패하고 있어요');
+  else if (budget > 0 && usd >= budget * 0.8) add('ai', '뉴스·AI', 'AI 연결', 'warn', `이번 달 예산의 ${Math.round(usd / budget * 100)}%를 썼어요`);
+  else if (fails >= 5 && fails > aiUsage.totalCalls * 0.2) add('ai', '뉴스·AI', 'AI 연결', 'warn', `이번 달에 ${fails}번 실패했어요`);
+  else add('ai', '뉴스·AI', 'AI 연결', 'ok', `이번 달 ${aiUsage.totalCalls}번, $${usd.toFixed(2)}`);
+  add('dart', '뉴스·AI', '회사 공시(DART)', env.dart ? 'ok' : 'idle', env.dart ? '켜져 있어요' : '선택 기능 — Vercel에 DART_API_KEY를 넣으면 켜져요');
+  return items;
+}
+
+/* ---------------- 2) 실제로 불러 보기 ---------------- */
+// 화면이 쓰는 주소를 한 번씩 불러서 값이 오는지, 느리지 않은지 봐요. AI를 부르는 주소는 넣지 않아요(비용).
+export const PROBES = [
+  { id: 'page', name: '사이트 첫 화면', path: '/', ok: (t) => t.includes('id="view-dashboard"'), text: true },
+  { id: 'quote', name: '현재가', path: '/api/market-data?source=kis&type=quote-batch&symbols=005930', ok: (d, t) => !d.error && /"price":\s*[1-9]/.test(t) },
+  { id: 'chart', name: '차트', path: '/api/chart-data?symbol=005930', ok: (d) => Array.isArray(d.rows) && d.rows.length > 10 },
+  { id: 'fx', name: '환율', path: '/api/market-data?source=fx&type=usdkrw', ok: (d) => d.rate > 0 },
+  { id: 'earn', name: '해외 실적 일정(Finnhub)', path: '/api/market-data?source=finnhub&type=earnings-calendar&symbols=AAPL', ok: (d) => Array.isArray(d.events) && !d.error },
+  { id: 'trades', name: '매매 기록', path: '/api/auto-trade-status?action=log', ok: (d) => Array.isArray(d.log) },
+  { id: 'calendar', name: '손익 캘린더', path: '/api/auto-trade-status?action=calendar', ok: (d) => !d.error },
+  { id: 'scorecard', name: '채점표', path: '/api/auto-trade-status?action=scorecard', ok: (d) => Array.isArray(d.strategies) && d.strategies.length > 0, slowMs: 15000 },
+  { id: 'lab', name: '전략연구실 자료', path: '/api/backtest?mode=toss-status', ok: (d) => d.ok === true }
+];
+async function callOnce(base, p) {
+  const t0 = Date.now();
+  try {
+    const r = await fetch(base + p.path, { signal: AbortSignal.timeout(22_000) });
+    const t = await r.text();
+    const good = r.ok && (p.text ? p.ok(t) : p.ok(JSON.parse(t), t));
+    return { ms: Date.now() - t0, good, why: r.ok ? '값이 제대로 오지 않았어요' : `서버 오류(${r.status})` };
+  } catch (e) {
+    return { ms: Date.now() - t0, good: false, why: e.name === 'TimeoutError' ? '20초 넘게 답이 없어요' : '연결하지 못했어요' };
+  }
+}
+export async function runProbes(base) {
+  return Promise.all(PROBES.map(async (p) => {
+    let r = await callOnce(base, p);
+    if (!r.good && r.ms < 10_000) r = await callOnce(base, p); // 잠깐 끊긴 것일 수 있어서 한 번 더
+    const sec = (r.ms / 1000).toFixed(1) + '초', slow = r.ms > (p.slowMs || 8000);
+    return { id: p.id, group: '화면', name: p.name, status: !r.good ? 'bad' : slow ? 'warn' : 'ok', note: !r.good ? r.why : slow ? `느려요(${sec})` : sec, ms: r.ms, home: true };
+  }));
+}
+
+/* ---------------- 3) 점검 한 바퀴 ---------------- */
+// fetchIndex(from, to): 코스피200 일봉. 전략이 "그냥 시장에 넣어 둔 것"보다 나았는지 비교할 때 써요.
+export async function runHealthCheck({ base, env, fetchIndex, now = Date.now() }) {
+  const [got, aiUsage, saved, items2] = await Promise.all([kvMGetJson(STORED_KEYS), loadAiUsage(), kvMGetJson([HEALTH_KEY]), runProbes(base)]);
+  if (!got || !saved) return { error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' };
+  const prev = saved[HEALTH_KEY] || {};
+  const items = checkStored(got, aiUsage, env, now).concat(items2);
+  let index = prev.index || null;
+  try {
+    const rows = await fetchIndex(addDays(LINEUP_DATE, -10).replace(/-/g, ''), iso(now).replace(/-/g, ''));
+    const before = rows.filter((r) => r.date < LINEUP_DATE.replace(/-/g, '')).pop(), end = rows[rows.length - 1];
+    if (before && end) index = { from: LINEUP_DATE, to: end.date, pct: (end.close / before.close - 1) * 100 };
+  } catch (e) { /* 지수를 못 받으면 지난번 값을 그대로 보여줘요 */ }
+  const date = iso(now), ids = (s) => items.filter((x) => x.status === s).map((x) => x.id);
+  const log = [{ date, bad: ids('bad'), warn: ids('warn') }].concat((prev.log || []).filter((x) => x.date !== date)).slice(0, 60);
+  const state = { at: now, date, items, log, index, reviewedAt: prev.reviewedAt || null };
+  if (!(await kvSetJson(HEALTH_KEY, state))) return { error: '점검 결과를 저장하지 못했어요.' };
+  return state;
+}
+
+/* ---------------- 4) 필요한 기능인지(월간) ---------------- */
+// views: 이 화면을 연 날을 세요. ai: 이 AI 기능을 부른 횟수를 세요. rare: 가끔만 쓰는 게 정상인 기능("안 씀"으로 치지 않아요)
+export const USE_LIST = [
+  { id: 'analysis', name: '종목분석', views: ['analysis'], ai: ['explain', 'opinion', 'sentiment'] },
+  { id: 'trades', name: '매매 기록', views: ['trades'] },
+  { id: 'scorecard', name: '채점표', views: ['scorecard'] },
+  { id: 'changes', name: '변경 이력', views: ['strategychanges'], rare: true },
+  { id: 'calendar', name: '캘린더', views: ['calendar'] },
+  { id: 'rankings', name: '랭킹', views: ['rankings'] },
+  { id: 'issues', name: '이슈', views: ['issues'] },
+  { id: 'portfolio', name: '포트폴리오', views: ['portfolio'] },
+  { id: 'calc', name: '계산기', views: ['calc'] },
+  { id: 'lab-test', name: '백테스트', views: ['lab-test'], ai: ['backtest-feedback'] },
+  { id: 'lab-verify', name: '검증·방법 찾기', views: ['lab-verify'] },
+  { id: 'lab-build', name: '전략 조립', views: ['lab-build'] },
+  { id: 'lab-check', name: '실제와 맞춰보기', views: ['lab-check'], rare: true },
+  { id: 'lab-data', name: '데이터 점검', views: ['lab-data'], rare: true },
+  { id: 'lab-legacy', name: '예전 실험 도구', views: ['lab-legacy'] },
+  { id: 'chat', name: 'AI 상담', ai: ['chat'] },
+  { id: 'deep-eval', name: '주간 AI 심층 평가서', ai: ['deep-eval'] }
+];
+export const USAGE_VIEWS = new Set(['dashboard', 'autotrade', 'settings'].concat(...USE_LIST.map((u) => u.views || [])));
+
+// 화면을 연 날을 하루 한 번만 세요(브라우저가 하루에 한 번만 보내요).
+export async function recordUsage(views, now = Date.now()) {
+  const list = Array.from(new Set(Array.isArray(views) ? views : [])).filter((v) => USAGE_VIEWS.has(v));
+  const key = USAGE_PREFIX + iso(now).slice(0, 7);
+  await Promise.all(list.map((v) => kvCommand(['HINCRBY', key, v, '1'])));
+  return list.length;
+}
+async function loadUsage(month) {
+  const raw = await kvCommand(['HGETALL', USAGE_PREFIX + month]);
+  const out = {};
+  if (Array.isArray(raw)) for (let i = 0; i + 1 < raw.length; i += 2) out[raw[i]] = Number(raw[i + 1]) || 0;
+  return out;
+}
+export function judgeUse(u, opened, aiCalls, tracked) {
+  const count = (u.views || []).reduce((s, v) => s + (opened[v] || 0), 0);
+  const calls = (u.ai || []).reduce((s, f) => s + (aiCalls[f] || 0), 0);
+  const note = [(u.views ? `${count}일 열었어요` : ''), (u.ai ? `AI ${calls}번` : '')].filter(Boolean).join(' · ');
+  let verdict = 'used';
+  if (u.views ? !count : !calls) verdict = u.rare ? 'rare' : tracked < TRACK_DAYS ? 'counting' : 'unused';
+  return { id: u.id, name: u.name, verdict, note };
+}
+// 켜진 전략이 확정한 손익(LINEUP_DATE부터). 아직 안 판 주식은 빠져요.
+export function strategyResults(months, cfg, index) {
+  const on = enabledMapOf(cfg), by = {};
+  Object.values(months).forEach((m) => Object.keys(m || {}).forEach((d) => {
+    if (d < LINEUP_DATE) return;
+    Object.entries(m[d].byStrategy || {}).forEach(([id, r]) => {
+      const x = by[id] = by[id] || { pnl: 0, sells: 0, wins: 0 };
+      x.pnl += r.krPnl || 0; x.sells += r.sells || 0; x.wins += r.wins || 0;
+    });
+  }));
+  return Object.keys(on).filter((id) => on[id] && !RETIRED_IDS.includes(id)).map((id) => {
+    const x = by[id] || { pnl: 0, sells: 0, wins: 0 }, p = x.pnl / CASH * 100;
+    const few = x.sells < 30;
+    return {
+      id, name: STRATEGY_NAMES[id] || id, sells: x.sells,
+      verdict: few ? 'counting' : index && p < index.pct ? 'behind' : 'used',
+      note: x.sells ? `${won(x.pnl)}(${pct(p)}) · ${x.sells}번 팔아 ${x.wins}번 이익` : '아직 판 적이 없어요'
+    };
+  });
+}
+export async function loadHealth(now = Date.now()) {
+  const today = iso(now), thisM = today.slice(0, 7), prevM = addDays(thisM + '-01', -1).slice(0, 7);
+  const months = monthsFrom(LINEUP_DATE > addDays(today, -365) ? LINEUP_DATE : addDays(today, -365), today).map((m) => DAILY_KEY_PREFIX + m);
+  const [got, u1, u2, a1, a2] = await Promise.all([
+    kvMGetJson([HEALTH_KEY, 'autotrade:config', WATCH_KEY, USAGE_PREFIX + 'since'].concat(months)), loadUsage(thisM), loadUsage(prevM), loadAiUsage(thisM), loadAiUsage(prevM)
+  ]);
+  if (!got) return null;
+  const h = got[HEALTH_KEY] || {};
+  const since = got[USAGE_PREFIX + 'since'] || null;
+  const tracked = since ? Math.max(1, Math.round((Date.parse(today) - Date.parse(since)) / 86400000) + 1) : 0;
+  const opened = {}, aiCalls = {}, aiCost = {};
+  USAGE_VIEWS.forEach((v) => { opened[v] = (u1[v] || 0) + (u2[v] || 0); });
+  Object.keys(AI_FEATURES).forEach((f) => { aiCalls[f] = [a1, a2].reduce((s, a) => s + ((a.byFeature[f] || {}).calls || 0), 0); aiCost[f] = [a1, a2].reduce((s, a) => s + ((a.byFeature[f] || {}).usd || 0), 0); });
+  const monthsDoc = {};
+  months.forEach((k) => { monthsDoc[k] = got[k]; });
+  const ws = watchScore((got[WATCH_KEY] || {}).past);
+  const from = h.reviewedAt || FIRST_REVIEW_FROM;
+  return {
+    at: h.at || null, items: h.items || [], log: (h.log || []).slice(0, 30), index: h.index || null,
+    review: {
+      since, tracked, months: [prevM, thisM], reviewedAt: h.reviewedAt || null, nextAt: from + REVIEW_DAYS * 86400000, due: reviewDue(h, now),
+      uses: USE_LIST.map((u) => judgeUse(u, opened, aiCalls, tracked)),
+      strategies: strategyResults(monthsDoc, got['autotrade:config'], h.index),
+      news: [
+        { id: 'watch', name: '뉴스 관찰', verdict: ws.n < 30 ? 'counting' : ws.hit / ws.n >= 0.55 ? 'used' : 'behind', note: ws.n ? `${ws.n}종목 중 ${ws.hit}종목이 뉴스대로 · $${aiCost['news-watch'].toFixed(2)}` : '아직 끝난 관찰이 없어요' }
+      ]
+    }
+  };
+}
+export function reviewDue(h, now = Date.now()) {
+  return now - ((h && h.reviewedAt) || FIRST_REVIEW_FROM) >= REVIEW_DAYS * 86400000;
+}
+export async function markUsageSince(now = Date.now()) {
+  return kvCommand(['SET', USAGE_PREFIX + 'since', JSON.stringify(iso(now)), 'NX']);
+}
+export async function markReviewed(now = Date.now()) {
+  const got = await kvMGetJson([HEALTH_KEY]);
+  if (!got) return false;
+  return !!(await kvSetJson(HEALTH_KEY, Object.assign({}, got[HEALTH_KEY] || {}, { reviewedAt: now })));
+}
+// 홈 "지금 할 일"에 띄울 것. 고장(bad)은 하나씩, 확인 필요(warn)는 설정 화면에서만 보여줘요(홈이 복잡해지지 않게).
+export function healthTodos(h, now = Date.now()) {
+  const out = [];
+  if (h && h.items) h.items.filter((x) => x.status === 'bad' && x.home).slice(0, 3).forEach((x) => out.push({ level: 'warn', icon: '🩺', title: x.name + ' 기능에 문제가 있어요', text: x.note + '.', key: 'health:' + x.id, sig: x.note }));
+  if (h && h.at && now - h.at > 6 * 86400000) out.push({ level: 'info', icon: '🩺', title: '기능 점검이 멈춰 있어요', text: '마지막 점검이 ' + Math.floor((now - h.at) / 86400000) + '일 전이에요.', key: 'health-stale', sig: String(h.at) });
+  if (reviewDue(h, now)) out.push({ level: 'suggest', icon: '🩺', title: '기능을 돌아볼 때예요', text: '한 달 동안 안 쓴 기능과 도움이 안 된 기능이 있는지 보고, 뺄지 정해 주세요. 클로드에게 "월간 점검해줘"라고 하면 같이 봐요.', key: 'health-review', sig: String((h && h.reviewedAt) || 0) });
+  return out;
+}

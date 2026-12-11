@@ -13,8 +13,8 @@ export const SCORECARD_DETAIL_PREFIX = 'scorecard:detail:'; // + 전략:기간
 
 // rubric: "자세히 보기"에 쓰는 점수 기준(쉬운 말)
 export const CATEGORIES = [
-  { id: 'profit', label: '수익성', icon: '💰', easy: '아무거나 산 것(기준선)보다 잘 벌었나?',
-    rubric: '이 기간에 팔아서 확정한 손익(원금 대비 %)을 기준선과 비교해요. 같으면 50점, 기준선보다 1%p 더 벌 때마다 +5점(10%p 앞서면 100점).' },
+  { id: 'profit', label: '수익성', icon: '💰', easy: '팔아서 실제로 벌었나?',
+    rubric: '이 기간에 팔아서 확정한 손익(원금 대비 %)이에요. 본전(0%)이면 50점, 1%p 더 벌 때마다 +5점(+10%면 100점), 잃으면 같은 만큼 깎여요.' },
   { id: 'stability', label: '안정성', icon: '🛡️', easy: '한 번에 크게 무너지지 않나?',
     rubric: '확정 손익을 순서대로 쌓았을 때 가장 높았던 때에서 가장 많이 떨어진 폭(최대 낙폭)이 1%p마다 -8점, 연속 손실이 3번을 넘으면 1번마다 -5점.' },
   { id: 'winloss', label: '승률·손익비', icon: '🎯', easy: '이길 때 크게, 질 때 작게?',

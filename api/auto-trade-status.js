@@ -41,6 +41,8 @@ import {
 } from './_strategies.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { WATCH_KEY, TELEGRAM_KEY, watchScore, linkTelegram, unlinkTelegram } from './_newswatch.js';
+import { HEALTH_KEY, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
+import { fetchIndexDaily } from './_bear.js';
 import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
@@ -717,8 +719,22 @@ async function loadScoringTrades(days) {
 }
 
 // 초기화보다 먼저 계산해 둔 저장본은 쓰지 않아요.
+// ms 뒤로 국내 정규장(평일 9:00~15:30)이 잠깐이라도 열렸는지. 휴장일은 열린 것으로 쳐요(한 번 더 계산할 뿐이라 안전).
+export function marketOpenedSince(ms, now = Date.now()) {
+  for (let d = new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10), i = 0; i < 10; i++, d = isoAddDays(d, 1)) {
+    const open = Date.parse(d + 'T09:00:00+09:00'), close = Date.parse(d + 'T15:30:00+09:00');
+    if (open > now) return false;
+    const w = new Date(d + 'T00:00:00Z').getUTCDay();
+    if (w >= 1 && w <= 5 && close > ms) return true;
+  }
+  return true;
+}
 async function cacheIsCurrent(cached) {
-  if (!cached || cached.date !== todayKST()) return false;
+  if (!cached || !cached.computedAt) return false;
+  // 계산한 뒤로 장이 열린 적이 없으면(밤·주말) 결과가 같아서 다시 계산하지 않아요.
+  // 장중에는 오늘 계산한 것을 그대로 쓰고, 장이 끝나면 그날 매매까지 넣어 한 번 더 계산해요.
+  const beforeClose = kstNowParts().min < 15 * 60 + 30;
+  if (marketOpenedSince(cached.computedAt) && !(cached.date === todayKST() && beforeClose)) return false;
   const info = await kvGetJson(RESET_INFO_KEY, {});
   return (cached.computedAt || 0) >= ((info && info.scoreSince) || 0);
 }
@@ -744,11 +760,10 @@ async function buildScorecard() {
   const ids = STRATEGY_IDS.filter((id) => !RETIRED_IDS.includes(id)).concat(customList.map((c) => c.id));
 
   // 가짜 계좌 수익률(보유 주식은 지금 팔면 남는 금액으로) — 전략 성적 순위와 같은 계산
-  const accounts = {};
-  for (const id of ids) {
-    const [kr, us] = await Promise.all([loadAccount(id, 'KR'), loadAccount(id, 'US')]);
-    accounts[id] = { kr, us };
-  }
+  // 계좌는 명령 1번으로 한꺼번에 읽어요(전에는 전략마다 차례로 읽어서 느렸어요).
+  const loaded = await loadAccounts(ids);
+  if (!loaded) throw new Error('KV_READ_FAILED'); // 빈 계좌로 채점해서 저장하지 않게 멈춰요
+  const accounts = loaded.accounts;
   const costs = await loadCosts();
   let token = null;
   if (process.env.KIS_APP_KEY && process.env.KIS_APP_SECRET) {
@@ -760,12 +775,12 @@ async function buildScorecard() {
     return (krPct * a.kr.startingCash + usPct * a.us.startingCash) / (a.kr.startingCash + a.us.startingCash);
   };
 
-  // 산 날·판 날 뒤의 가격을 보려고 국내 종목의 최근 일봉을 가져와요(종목당 한 번, 최대 40종목, 5개씩 동시에).
+  // 산 날·판 날 뒤의 가격을 보려고 국내 종목의 최근 일봉을 가져와요(종목당 한 번, 최대 40종목, 10개씩 동시에).
   const histories = {};
   if (token) {
     const symbols = Array.from(new Set(trades.filter((t) => /^\d{6}$/.test(t.symbol)).map((t) => t.symbol))).slice(0, 40);
-    for (let i = 0; i < symbols.length; i += 5) {
-      await Promise.all(symbols.slice(i, i + 5).map(async (s) => {
+    for (let i = 0; i < symbols.length; i += 10) {
+      await Promise.all(symbols.slice(i, i + 10).map(async (s) => {
         try { histories[s] = await fetchSymbolHistory(token, s, 50); } catch (e) { histories[s] = []; }
       }));
     }
@@ -935,7 +950,7 @@ async function handleScorecard(req, res) {
     const [history, deepEval, pickReport] = await Promise.all([
       kvGetJson(SCORECARD_HISTORY_KEY, []), kvGetJson(DEEPEVAL_LATEST_KEY, null), kvGetJson(PICK_REPORT_KEY, null)
     ]);
-    res.status(200).json(Object.assign({}, data, { history: history.slice(0, 60).reverse(), deepEval, pickReport }));
+    res.status(200).json(Object.assign({}, data, { categories: CATEGORIES, history: history.slice(0, 60).reverse(), deepEval, pickReport }));
   } catch (e) {
     console.error('auto-trade-status.js(scorecard) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
@@ -1701,7 +1716,7 @@ async function handleHome(req, res) {
     const dailyKeys = [];
     for (let m = losingFrom.slice(0, 7); m <= now.date.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) dailyKeys.push(DAILY_KEY_PREFIX + m);
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, WATCH_KEY].concat(dailyKeys)),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, WATCH_KEY, HEALTH_KEY].concat(dailyKeys)),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1802,6 +1817,9 @@ async function handleHome(req, res) {
     if (watch && Array.isArray(watch.alerts)) watch.alerts.filter((a) => a.day === now.date).slice(0, 3).forEach((a) => {
       add('suggest', a.kind === 'fade' ? '⚠️' : a.kind === 'confirm' ? '✅' : '🔔', a.title, a.text + ' · ' + agoText(a.at), 'watch', 'watch:' + a.id, null);
     });
+
+    // 5-3) 기능 점검: 고장 난 기능과 월간 점검할 때
+    healthTodos(snap[HEALTH_KEY]).forEach((t) => add(t.level, t.icon, t.title, t.text, 'health', t.key, t.sig));
 
     // 6) 7일 안의 휴장일
     const soon = holidays.filter((d) => d >= now.date && d <= isoAddDays(now.date, 7));
@@ -2111,6 +2129,54 @@ async function handleWatch(req, res) {
   }
 }
 
+/* ==================== action=health / health-run / usage (기능 점검표) ====================
+   health      GET : 마지막 점검 결과 + 월간 돌아보기 / POST(로그인) { reviewed: true } : 월간 점검 끝냄
+   health-run  GET : 지금 점검(vercel.json 크론이 평일 밤에 부르고, 설정의 [지금 점검] 버튼도 불러요)
+   usage       POST(로그인) { views: [...] } : 오늘 연 화면(브라우저가 화면마다 하루 한 번만 보내요) */
+const SITE_URL = 'https://' + (process.env.VERCEL_PROJECT_PRODUCTION_URL || 'ledger-invest.vercel.app');
+async function handleHealth(req, res) {
+  try {
+    if (req.method === 'POST') {
+      const uid = await requireUid(req, res);
+      if (!uid) return;
+      if (!readBody(req).reviewed || !(await markReviewed())) { res.status(503).json({ error: '저장하지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    }
+    const out = await loadHealth();
+    if (!out) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    res.status(200).json(Object.assign({ ok: true }, out));
+  } catch (e) {
+    console.error('auto-trade-status.js(health) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+async function handleHealthRun(req, res) {
+  try {
+    // 누구나 부를 수 있는 주소라 2분에 한 번만 실제로 돌아요(저장소·한국투자증권 호출을 아끼려고).
+    if ((await kvCommand(['SET', 'health:lock', '1', 'NX', 'EX', '120'])) !== 'OK') { res.status(200).json({ ok: true, skipped: true, message: '방금 점검했어요. 2분 뒤에 다시 할 수 있어요.' }); return; }
+    const out = await runHealthCheck({
+      base: SITE_URL, env: { ai: !!process.env.ANTHROPIC_API_KEY, dart: !!process.env.DART_API_KEY },
+      fetchIndex: async (from, to) => fetchIndexDaily(await getKisToken(), from, to)
+    });
+    if (out.error) { res.status(503).json(out); return; }
+    res.status(200).json({ ok: true, at: out.at, bad: out.log[0].bad, warn: out.log[0].warn });
+  } catch (e) {
+    console.error('auto-trade-status.js(health-run) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+async function handleUsage(req, res) {
+  if (req.method !== 'POST') { res.status(405).json({ error: 'POST만 지원합니다.' }); return; }
+  const uid = await requireUid(req, res);
+  if (!uid) return;
+  try {
+    const n = await recordUsage(readBody(req).views);
+    if (n) await markUsageSince();
+    res.status(200).json({ ok: true, n });
+  } catch (e) {
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+
 /* ==================== 진입점 ==================== */
 
 export default async function handler(req, res) {
@@ -2149,5 +2215,8 @@ export default async function handler(req, res) {
   if (action === 'avoid-list') return handleAvoidList(req, res);
   if (action === 'signals') return handleSignals(req, res);
   if (action === 'watch') return handleWatch(req, res);
+  if (action === 'health') return handleHealth(req, res);
+  if (action === 'health-run') return handleHealthRun(req, res);
+  if (action === 'usage') return handleUsage(req, res);
   return handleConfig(req, res);
 }
