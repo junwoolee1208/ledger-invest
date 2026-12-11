@@ -18,7 +18,7 @@
 
 import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
 import { kvGetJson, kvSetJson, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
-import { fetchSymbolHistory, annotateWithFactors, scoreForStrategy, classifyRegimeByDate } from './_backtest-core.js';
+import { fetchSymbolHistory, scoreForStrategy, DAILY_LOOKBACK_DAYS, factorsAsOf, regimeAsOf } from './_backtest-core.js';
 import { normalizeCosts, COST_CONFIG_KEY, planBuy, planSell, positionCostBasis, fetchUsdKrw, REALIZED_KEY_PREFIX } from './_costs.js';
 import { hhmmToMin } from './_daytrade.js';
 import {
@@ -60,7 +60,6 @@ const MAX_CHANGES = 200;
 
 // ---- 진화형(자동탐색) 전략 — 전략연구실의 "진화형 탐색"이 찾아낸 최신 조합을 실시간으로 그대로 따라감 ----
 const EVOLVE_KEY = 'backtest:evolution:v2'; // backtest.js와 같은 키 — 거기서 갱신한 globalBest를 여기서 읽기만 함
-const EVOLVED_FACTOR_LOOKBACK_DAYS = 40; // 이동평균/RSI 계산에 필요한 최소한의 과거 일봉
 // 종목별 팩터는 "하루치 일봉" 기준이라 같은 날 안에서는 바뀌지 않습니다. 외부 스케줄러가 몇 분 간격으로
 // 자주 호출해도, 하루에 한 번만 계산해서 캐시해두고 재사용합니다(새 후보가 생기면 그 종목만 추가 계산).
 const EVOLVED_FACTORS_KEY = 'autotrade:evolved-factors:cache';
@@ -76,7 +75,6 @@ const REGIME_KEY_PREFIX = 'backtest:evolution:regime:'; // backtest.js와 같은
 const REGIME_CACHE_KEY = 'autotrade:regime:cache'; // 오늘 시장 상황 분류 결과 캐시(하루 1번만 계산)
 const REGIME_LASTUSED_KEY = 'autotrade:regime:lastused'; // 구간이 바뀌었는지 비교해서 "전략 변경 이력"에 남기기 위함
 const REGIME_SAMPLE_SIZE = 10; // 시장 상황 분류용으로 쓸 종목 수(너무 많이 돌리지 않도록 상한)
-const REGIME_LOOKBACK_DAYS = 30; // trend(20일 누적수익률)+volatility 계산에 필요한 최소 기간
 const REGIME_KOREAN = { bull: '상승장', bear: '하락장', sideways: '횡보장', calm: '평온', turbulent: '고변동' };
 function regimeLabelKo(label) {
   const [trend, vol] = label.split('-');
@@ -86,26 +84,16 @@ function regimeLabelKo(label) {
 // 오늘의 시장 상황(구간)을 분류합니다. 하루 안에서는 결과가 바뀌지 않으니 캐시해서 재사용합니다
 // (진화형 팩터 캐시와 같은 원칙 — EVOLVED_FACTORS_KEY 주석 참고).
 async function classifyTodayRegime(token, krCandidates, today, cached) {
-  if (cached && cached.date === today) return cached.label;
-
-  const sample = krCandidates.slice(0, REGIME_SAMPLE_SIZE);
-  const symbolMaps = {};
-  const dateSet = new Set();
-  for (const cand of sample) {
-    try {
-      const hist = await fetchSymbolHistory(token, cand.symbol, REGIME_LOOKBACK_DAYS);
-      if (hist.length < 20) continue;
-      const annotated = annotateWithFactors(hist);
-      const map = new Map();
-      annotated.forEach((row) => { map.set(row.date, row); dateSet.add(row.date); });
-      symbolMaps[cand.symbol] = map;
-    } catch (e) {
-      // 한 종목 실패해도 나머지로 계속 진행
-    }
+  if (cached && cached.date === today && cached.v === 2) return cached.label;
+  const rows = {}, sample = krCandidates.slice(0, REGIME_SAMPLE_SIZE);
+  for (let i = 0; i < sample.length; i += 5) { // 5개씩(한국투자증권 초당 호출 제한)
+    await Promise.all(sample.slice(i, i + 5).map(async (cand) => {
+      try { rows[cand.symbol] = await fetchSymbolHistory(token, cand.symbol, DAILY_LOOKBACK_DAYS); } catch (e) { /* 한 종목 실패해도 나머지로 계속 */ }
+    }));
   }
-  const dates = Array.from(dateSet).sort();
-  const label = dates.length >= 20 ? (classifyRegimeByDate(symbolMaps, dates).get(dates[dates.length - 1]) || 'sideways-calm') : 'sideways-calm';
-  await kvSetJson(REGIME_CACHE_KEY, { date: today, label });
+  const label = regimeAsOf(rows, today.replace(/-/g, ''));
+  if (!label) return (cached && cached.label) || null; // 못 받았으면 마지막으로 알던 상황을 쓰고, 저장하지 않아 다음 실행에서 다시 해요
+  await kvSetJson(REGIME_CACHE_KEY, { v: 2, date: today, label });
   return label;
 }
 
@@ -882,10 +870,7 @@ async function closeDisabledStrategies(cfg, saved, fetchQuote, today, log, costs
 }
 
 // backtest.js의 진화형 탐색이 찾아낸 가중치 점수(weights/buyThreshold)와 청산/비중(exit/sizing)을 그대로
-// 실제 매매 규칙 모양({positionPct, stopLossPct, takeProfitPct, maxTradesPerDay})으로 옮깁니다.
-// trailing 청산은 이 봇의 손절/익절 로직이 아직 못 쫓아가서, 트레일링폭을 손절폭으로 쓰고 익절폭은
-// 넉넉하게(트레일링폭의 2.5배) 잡는 근사치로 처리해요 — 완벽히 같진 않지만 안전하게 작동은 해요.
-// 진화형 전략의 매수 판단에 필요한 "오늘까지의" 팩터 점수를 후보 종목마다 계산해둡니다.
+// 진화형 전략의 매수 판단에 필요한 "어제까지의" 팩터 점수를 후보 종목마다 계산해둡니다.
 // (국내 종목만 지원 — 진화형 탐색 자체가 국내 일봉 데이터로만 돌아가기 때문)
 // 후보가 늘어도 하루 첫 실행이 30초 제한에 걸리지 않게, 한 종목씩이 아니라 5개씩 나눠서 받아요.
 // daily: 오늘을 뺀 "끝난 날" 기준 값(어제 등락률 d1) — 급락 다음날 매수 전략이 써요.
@@ -895,13 +880,8 @@ async function buildFactorMap(token, krCandidates, today) {
   for (let i = 0; i < krCandidates.length; i += 5) {
     await Promise.all(krCandidates.slice(i, i + 5).map(async (cand) => {
       try {
-        const hist = await fetchSymbolHistory(token, cand.symbol, EVOLVED_FACTOR_LOOKBACK_DAYS);
-        if (hist.length < 20) return;
-        const annotated = annotateWithFactors(hist);
-        const done = hist.filter((r) => r.date < todayYmd);
-        const n = done.length;
-        const daily = n >= 2 && done[n - 2].close ? { d1: Math.round(((done[n - 1].close - done[n - 2].close) / done[n - 2].close) * 10000) / 100, prevClose: done[n - 1].close } : null;
-        map.set(cand.symbol, { factors: annotated[annotated.length - 1].factors, daily });
+        const v = factorsAsOf(await fetchSymbolHistory(token, cand.symbol, DAILY_LOOKBACK_DAYS), todayYmd);
+        if (v) map.set(cand.symbol, v);
       } catch (e) {
         // 한 종목 실패해도 나머지는 계속 진행
       }
@@ -1145,7 +1125,7 @@ export default async function handler(req, res) {
     let factorMap = new Map();
     if (krOpen && needDaily) {
       const cachedEntry = snap[EVOLVED_FACTORS_KEY] || null;
-      const fresh = cachedEntry && cachedEntry.date === today && cachedEntry.v === 2;
+      const fresh = cachedEntry && cachedEntry.date === today && cachedEntry.v === 3;
       const cachedFactors = fresh && cachedEntry.factors ? cachedEntry.factors : {};
       const cachedDaily = fresh && cachedEntry.daily ? cachedEntry.daily : {};
       const missing = krCandidates.filter((c) => !cachedFactors[c.symbol]);
@@ -1156,7 +1136,7 @@ export default async function handler(req, res) {
         dailyObj = Object.assign({}, cachedDaily);
         for (const [sym, v] of freshMap) { factorsObj[sym] = v.factors; if (v.daily) dailyObj[sym] = v.daily; }
         // 일봉이 부족한 종목은 계속 비어 있으니, 새로 계산된 값이 있을 때만 저장해요.
-        if (freshMap.size) await kvSetJson(EVOLVED_FACTORS_KEY, { v: 2, date: today, factors: factorsObj, daily: dailyObj });
+        if (freshMap.size) await kvSetJson(EVOLVED_FACTORS_KEY, { v: 3, date: today, factors: factorsObj, daily: dailyObj });
       }
       factorMap = new Map(Object.entries(factorsObj));
       cfg._daily = dailyObj;

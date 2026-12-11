@@ -213,6 +213,33 @@ export function classifyRegimeByDate(symbolMaps, dates) {
   return regimeByDate;
 }
 
+// ---- 장중에 쓰는 "어제까지의 값" ----
+// 일봉을 장중에 받으면 맨 끝에 오늘의 덜 끝난 봉(몇 분치 거래량, 지금 가격)이 섞여 와요. 그대로 계산하면 거래량이 거의 0으로 보이고
+// 백테스트(어제까지만 봄)와 다른 판단이 나와요(2026-12-11에 발견). 자동매매는 꼭 아래 두 함수로만 계산할 것.
+export const DAILY_LOOKBACK_DAYS = 100; // 달력 날짜 기준. 30일로 받았더니 추석 연휴 뒤 거래일이 20일이 안 돼 하락장을 놓쳤어요(한 번에 받는 양은 같아요)
+
+// 한 종목: 오늘을 뺀 마지막 날의 점수 재료와 어제 등락률. 거래일이 모자라면 null
+export function factorsAsOf(rows, todayYmd) {
+  const done = rows.filter((r) => r.date < todayYmd), n = done.length;
+  if (n < 20) return null;
+  const a = done[n - 2].close, b = done[n - 1].close;
+  return { factors: annotateWithFactors(done)[n - 1].factors, daily: a ? { d1: Math.round((b - a) / a * 10000) / 100, prevClose: b } : null };
+}
+// 여러 종목: 오늘을 뺀 마지막 날의 시장 상황. 자료가 모자라면 아무 값이나 지어내지 않고 null
+export function regimeAsOf(rowsBySymbol, todayYmd, minSymbols = 5) {
+  const maps = {}, dateSet = new Set();
+  for (const sym of Object.keys(rowsBySymbol)) {
+    const done = rowsBySymbol[sym].filter((r) => r.date < todayYmd);
+    if (done.length < 21) continue; // 등락률 20개를 구하려면 21일이 있어야 해요
+    const m = new Map();
+    annotateWithFactors(done).forEach((row) => { m.set(row.date, row); dateSet.add(row.date); });
+    maps[sym] = m;
+  }
+  if (Object.keys(maps).length < minSymbols) return null;
+  const dates = Array.from(dateSet).sort();
+  return classifyRegimeByDate(maps, dates).get(dates[dates.length - 1]);
+}
+
 export function scoreForStrategy(factors, weights) {
   const parts = ['momentum', 'volume', 'trend', 'rsi', 'supply'];
   let sum = 0;

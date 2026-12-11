@@ -202,6 +202,32 @@ function freshLineages() {
 }
 
 // 수동 실행: 프론트엔드 버튼이 symbols/days를 직접 넘겨주고, AI 피드백까지 받습니다.
+// 진화형 전략이 실제로 바뀌면(자동이든 화면 버튼이든) "전략 변경 이력"에 남겨요.
+// 밤 비교(_match.js)와 합격 기준표가 이 기록을 보고 "그날 규칙이 바뀌었는지" 알아요.
+async function logEvolvedChange(prevGlobalBest, globalBest, dates, lookbackDays) {
+  try {
+    const changes = await kvGetJson(CHANGES_KEY, []);
+    const s = globalBest.stats;
+    const diagnosis = prevGlobalBest
+      ? `백테스트(최근 ${lookbackDays}일) 결과 수익률 ${prevGlobalBest.stats.totalReturnPct}%→${s.totalReturnPct}%로 개선돼 가중치/청산/비중 조합을 갱신했어요. (승률 ${s.winRate ?? '—'}%, MDD ${s.maxDrawdownPct}%, 손익비 ${s.profitFactor ?? '—'})`
+      : `백테스트(최근 ${lookbackDays}일)로 처음 전략을 찾아 "진화형(자동탐색)" 전략에 반영했어요. (수익률 ${s.totalReturnPct}%, 승률 ${s.winRate ?? '—'}%, MDD ${s.maxDrawdownPct}%)`;
+    changes.unshift({
+      id: Date.now() + '-evolved',
+      ts: Date.now(), date: todayKST(), strategyId: 'evolved', strategyName: '진화형(자동탐색)',
+      source: 'backtest', // 백테스트 결과로 조정됨 — 실거래 성과 기반(auto-trade-check.js)과 구분
+      diagnosis,
+      statsAtChange: { totalReturnPct: s.totalReturnPct, maxDrawdownPct: s.maxDrawdownPct, winRate: s.winRate, profitFactor: s.profitFactor, periodFrom: dates[0], periodTo: dates[dates.length - 1] },
+      beforeDescription: prevGlobalBest ? describeStrategy(prevGlobalBest.strategy) : null,
+      afterDescription: describeStrategy(globalBest.strategy)
+    });
+    if (changes.length > MAX_CHANGES) changes.length = MAX_CHANGES;
+    await kvSetJson(CHANGES_KEY, changes);
+  } catch (e) {
+    console.error('backtest.js(evolve) 변경 이력 기록 실패:', e);
+    // 이력 기록이 실패해도 전략 자체는 이미 반영됐으니 요청은 계속 성공으로 응답합니다.
+  }
+}
+
 async function handleEvolveManual(req, res) {
   const rawSymbols = (req.query.symbols || '').split(',').map((s) => s.trim()).filter(Boolean);
   const krSymbols = rawSymbols.filter((s) => /^\d{6}$/.test(s)).slice(0, 15);
@@ -249,6 +275,7 @@ async function handleEvolveManual(req, res) {
     const feedback = await askEvolveFeedback(prevGlobalBest, globalBest, process.env.ANTHROPIC_API_KEY);
 
     await kvSetJson(EVOLVE_KEY, { lineages: newLineages, globalBest, history: newHistory, updatedAt: Date.now() });
+    if (globalImproved) await logEvolvedChange(prevGlobalBest, globalBest, dates, lookbackDays);
 
     res.status(200).json({
       lineages: newLineages.map((l) => ({
@@ -344,30 +371,7 @@ async function handleEvolveAuto(req, res) {
     await kvSetJson(EVOLVE_KEY, { lineages: newLineages, globalBest, history: newHistory, updatedAt: Date.now() });
     await kvSetJson(EVOLVE_AUTO_LASTRUN_KEY, Date.now());
 
-    // globalImproved가 true면 "진화형(자동탐색)" 실거래 전략이 실제로 바뀐 것 — "전략 변경 이력"에도 남깁니다.
-    if (globalImproved) {
-      try {
-        const changes = await kvGetJson(CHANGES_KEY, []);
-        const s = globalBest.stats;
-        const diagnosis = prevGlobalBest
-          ? `백테스트(최근 ${lookbackDays}일) 결과 수익률 ${prevGlobalBest.stats.totalReturnPct}%→${s.totalReturnPct}%로 개선돼 가중치/청산/비중 조합을 갱신했어요. (승률 ${s.winRate ?? '—'}%, MDD ${s.maxDrawdownPct}%, 손익비 ${s.profitFactor ?? '—'})`
-          : `백테스트(최근 ${lookbackDays}일)로 처음 전략을 찾아 "진화형(자동탐색)" 전략에 반영했어요. (수익률 ${s.totalReturnPct}%, 승률 ${s.winRate ?? '—'}%, MDD ${s.maxDrawdownPct}%)`;
-        changes.unshift({
-          id: Date.now() + '-evolved',
-          ts: Date.now(), date: todayKST(), strategyId: 'evolved', strategyName: '진화형(자동탐색)',
-          source: 'backtest', // 백테스트 결과로 조정됨 — 실거래 성과 기반(auto-trade-check.js)과 구분
-          diagnosis,
-          statsAtChange: { totalReturnPct: s.totalReturnPct, maxDrawdownPct: s.maxDrawdownPct, winRate: s.winRate, profitFactor: s.profitFactor, periodFrom: dates[0], periodTo: dates[dates.length - 1] },
-          beforeDescription: prevGlobalBest ? describeStrategy(prevGlobalBest.strategy) : null,
-          afterDescription: describeStrategy(globalBest.strategy)
-        });
-        if (changes.length > MAX_CHANGES) changes.length = MAX_CHANGES;
-        await kvSetJson(CHANGES_KEY, changes);
-      } catch (e) {
-        console.error('backtest.js(evolve/auto) 변경 이력 기록 실패:', e);
-        // 이력 기록이 실패해도 전략 자체는 이미 반영됐으니 요청은 계속 성공으로 응답합니다.
-      }
-    }
+    if (globalImproved) await logEvolvedChange(prevGlobalBest, globalBest, dates, lookbackDays);
 
     res.status(200).json({
       ok: true, globalImproved, lookbackDays,
@@ -1153,7 +1157,7 @@ async function handleReconcile(req, res) {
     const [log, cfg] = await Promise.all([kvGetJson('autotrade:log', []), kvGetJson(CONFIG_KEY, null)]);
     const dayLog = (log || []).filter((e) => e.date === date && e.market === 'KR');
     const ids = new Set(dayLog.map((e) => e.strategy).filter((id) => isKnownId(id, input)));
-    if (cfg) SIM_STRATEGY_IDS.forEach((id) => { if (strategyEnabled(cfg, id) && id !== 'evolved') ids.add(id); });
+    if (cfg) SIM_STRATEGY_IDS.forEach((id) => { if (strategyEnabled(cfg, id)) ids.add(id); });
     const kstHm = (ts) => { const d = new Date(ts + 9 * 3600 * 1000); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
     // 그날이 마지막 매매일이면, 그날 아침 실제 계좌(들고 있던 종목·남은 돈)에서 시작해요. 더 옛날은 계좌를 되돌릴 수 없어 빈 계좌로 해요.
     const isLast = !(log || []).some((e) => e.market === 'KR' && e.date > date);

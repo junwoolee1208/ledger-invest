@@ -29,9 +29,8 @@ test('한 전략만 어긋나도, 한쪽만 많이 사도, 하루가 전부 달�
   assert.equal(judgeMatch(stateOf([[{ id: 'selective', name: '선별', a: 2, s: 20, both: 2 }]])).status, 'bad');
   assert.equal(judgeMatch(stateOf([[{ id: 'selective', name: '선별', a: 4, s: 4, both: 0 }]])).status, 'bad');
 });
-test('고치기 전 날짜와 진화형은 판단에서 뺀다', () => {
+test('고치기 전 날짜는 판단에서 뺀다', () => {
   assert.equal(judgeMatch(addMatchDay(null, '2026-12-10', [{ id: 'selective', name: '', a: 9, s: 9, both: 0 }], 1)).status, 'wait');
-  assert.equal(judgeMatch(stateOf([[{ id: 'evolved', name: '', a: 9, s: 9, both: 0 }]])).status, 'wait');
 });
 test('그날 켜거나 끄거나 바꾼 전략은 비교하지 않는다', () => {
   const rows = [{ id: 'selective' }, { id: 'momentum' }, { id: 'breakout' }, { id: 'custom-1' }], at = (d) => Date.parse(d + 'T20:00:00+09:00');

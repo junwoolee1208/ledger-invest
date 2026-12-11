@@ -91,6 +91,7 @@
   장중에 빠질 때 바로 사는 빠른 판단은 과거 시험에서 손해였다("피해야 할 전략" 목록 참고).
 - 모든 전략 공통 안전장치는 `COMMON_RULES`(하루 손실 1.5%, 스윙 보유 30%, 장 마감 전 위험 줄이기)이고, 시장 필터는 `_bear.js`의 `marketGate`다.
 - "언제 살지"와 전략 숫자는 `_entryrules.js`(단타 판단은 `_intraday.js`)에만 적는다. `auto-trade-check.js`나 `_strategy-sim.js`에 조건·숫자를 다시 적지 말 것(`tests/same-rules.test.mjs`가 막는다).
+- 자동매매가 일봉으로 계산하는 값(점수·시장 상황)은 **어제까지만** 본다: `_backtest-core.js`의 `factorsAsOf`/`regimeAsOf`만 쓸 것(장중엔 오늘의 덜 끝난 봉이 섞여 온다).
 - "어떻게 사고팔지"는 `_methods.js`에 있고 자동매매와 백테스트가 같이 쓴다. 매매 방식 계산을 한쪽에만 따로 만들지 말 것.
 - 단타의 "살까?" 판단·시간 규칙은 `_intraday.js`의 `intradayBuySignal`/`dayRulesFor`(데이트레이딩은 `_daytrade.js`의 `daytradeSignal`)에 있고, 분봉 백테스트도 같은 함수를 쓴다.
 - 국내 휴장일은 `market:kr-holidays`(토스 장 운영 달력)로 걸러서 자동매매가 쉰다.

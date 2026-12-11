@@ -17,8 +17,7 @@ export const MATCH_RULE = {
   minOne: 6, warnOne: 0.5, // 전략 하나: 6번 넘게 샀는데 50% 미만(한 전략만 조건이 바뀐 경우)
   minDay: 4 // 하루에 이만큼 샀는데 하나도 안 같으면 바로 알려요
 };
-// 진화형은 실제 매매가 그날 아침 값까지 섞어 점수를 매기고 백테스트는 어제까지만 봐서 늘 조금 달라요. 그래서 판단에선 빼요.
-export const MATCH_SKIP_IDS = ['evolved'];
+
 
 const toMin = (hm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
 
@@ -51,11 +50,11 @@ const sum = (rows) => rows.reduce((t, r) => ({ a: t.a + r.a, s: t.s + r.s, both:
 // 반환 { status:'wait'|'ok'|'bad', note, rate, total }
 export function judgeMatch(state) {
   const days = ((state && state.days) || []).filter((d) => d.date >= MATCH_SINCE).slice(0, MATCH_RULE.days);
-  const rows = [].concat(...days.map((d) => d.rows)).filter((r) => !MATCH_SKIP_IDS.includes(r.id));
+  const rows = [].concat(...days.map((d) => d.rows));
   const total = sum(rows), rate = rateOf(total), n = (total.a + total.s) / 2;
   const text = `최근 ${days.length}거래일, 실제 ${total.a}번 중 ${total.both}번이 백테스트와 같아요`;
   const out = (status, note) => ({ status, note, rate, total, days: days.length });
-  const last = days[0] ? sum(days[0].rows.filter((r) => !MATCH_SKIP_IDS.includes(r.id))) : null;
+  const last = days[0] ? sum(days[0].rows) : null;
   if (last && (last.a + last.s) / 2 >= MATCH_RULE.minDay && last.both === 0) {
     return out('bad', `${days[0].date.slice(5).replace('-', '/')}에 산 종목이 백테스트와 하나도 안 같아요. 백테스트 숫자를 믿지 마세요`);
   }
