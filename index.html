@@ -107,13 +107,12 @@
   .hc-row{ display:grid; grid-template-columns:22px minmax(0,170px) minmax(0,1fr); gap:8px; align-items:baseline; padding:7px 0; border-top:1px solid var(--line); font-size:13.5px; }
   .hc-row span:last-child{ color:var(--muted); font-size:12.5px; overflow-wrap:anywhere; }
   @media (max-width:560px){ .hc-row{ grid-template-columns:22px minmax(0,1fr); } .hc-row span:last-child{ grid-column:2; } }
-  .nw-bell{ border:1px solid var(--line); background:var(--panel); color:var(--muted); border-radius:999px; font:inherit; font-size:12px; padding:3px 9px; cursor:pointer; white-space:nowrap; }
-  .nw-bell[aria-pressed="true"]{ color:var(--brand); border-color:var(--brand); }
+  .nw-h{ font-size:12px; font-weight:700; color:var(--muted); margin:12px 0 2px; }
   .nw-ev{ padding:8px 0; border-top:1px solid var(--line); }
+  .nw-s{ color:var(--muted); font-size:12.5px; line-height:1.5; margin-top:3px; overflow-wrap:anywhere; }
+  .nw-m{ color:var(--muted-2); font-size:11.5px; margin-top:3px; }
+  .nw-m a{ color:var(--ink); }
   .nw-t{ color:var(--ink); font-weight:600; line-height:1.4; overflow-wrap:anywhere; }
-  .nw-row{ display:flex; justify-content:space-between; gap:8px; margin-top:4px; font-size:12.5px; }
-  .nw-row a{ color:var(--ink); text-decoration:none; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .nw-row .mono{ white-space:nowrap; }
 
   /* ---- 지금 할 일: 위쪽 한 줄 ---- */
   .todo-strip{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:9px 14px; margin-bottom:18px; font-size:14px; }
@@ -763,15 +762,12 @@
         <div id="homeRank" style="color:var(--muted);">불러오는 중…</div>
       </div>
       <div class="panel rail-card" id="homeWatchPanel" style="margin-top:16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <h3 class="rail-title">뉴스 관찰</h3>
-          <button type="button" class="nw-bell" id="nwBell" aria-pressed="false" title="사이트를 열어 둔 동안 새 알림을 컴퓨터 알림으로 띄워요">🔕 알림 꺼짐</button>
-        </div>
+        <h3 class="rail-title">뉴스 요약</h3>
         <div id="homeWatch" style="color:var(--muted); font-size:13px;">불러오는 중…</div>
         <details class="more" style="margin:8px 0 0;"><summary>자세히 보기</summary><div class="more-body">
-          <p>장중 30분마다 큰 경제 뉴스를 찾아 50종목 중 관련 종목을 3거래일 동안 지켜봐요. <b>사고팔지는 않아요.</b></p>
-          <p><b>알림</b>: 새 뉴스가 올라올 때, 관찰 시작 가격에서 3% 넘게 뉴스대로 또는 반대로 움직일 때 알려줘요.</p>
-          <p><b>숫자</b>: 종목 옆 %는 관찰을 시작한 가격과 비교한 값이에요(10분마다 갱신).</p>
+          <p>중요한 경제 뉴스와 내 관심종목 기사를 AI가 골라 짧게 정리해요. 매매에는 쓰지 않아요.</p>
+          <p><b>언제</b>: 평일 아침 8시대, 장중 30분마다, 그리고 30분 넘게 지난 뒤 홈을 열 때 새로 찾아요. 3일 지난 소식은 사라져요.</p>
+          <p><b>주의</b>: 국내 기사는 제목만 받을 수 있어서 제목을 바탕으로 한 요약이에요. 좋은·나쁜 소식 표시도 AI의 판단이에요.</p>
           <div id="nwTelegram"></div>
         </div></details>
       </div>
@@ -1042,7 +1038,7 @@
           <p>장중 30분마다 50종목의 뉴스 제목·공시·외국인/기관 매매를 모으고, AI가 종목마다 호재/악재 점수와 이유 한 줄을 매겨요.</p>
           <p><b>기록만</b>: 매매는 그대로 하고 판단만 남겨요. 2~4주 뒤 "악재로 봤던 종목을 산 매매"와 나머지의 성적을 비교해서 켤지 정하면 돼요.</p>
           <p><b>켜기</b>: 강한 악재 종목은 사지 않고, 호재·외국인/기관 매수가 있는 종목을 먼저 사요.</p>
-          <p><b>끄기</b>: 모으지 않아요(AI 비용 없음). 홈의 "뉴스 관찰"도 같이 멈춰요. 아직 과거 데이터로 검증하지 못한 기능이라 처음엔 "기록만"을 권해요.</p>
+          <p><b>끄기</b>: 모으지 않아요(AI 비용 없음). 홈의 "뉴스 요약"도 같이 멈춰요. 아직 과거 데이터로 검증하지 못한 기능이라 처음엔 "기록만"을 권해요.</p>
         </div></details>
         <div class="stat-grid">
           <div class="stat">
@@ -1849,6 +1845,7 @@
     safeSet(LS.CACHE, state.cache);
     safeSet(LS.MEMOS, state.memos);
     cloudSyncDebounced();
+    nwSyncSymbols();
   }
 
   /* ---------------- Firebase (cross-device sync) ---------------- */
@@ -1920,6 +1917,7 @@
         state.portfolio = d.portfolio || [];
         state.memos = d.memos || {};
         persistLocalOnly();
+        nwSyncSymbols();
         init();
       });
     }).catch(function(e){
@@ -2650,7 +2648,6 @@
     if(go === 'data') return goLab('data');
     if(go === 'health') return openGroup('settings');
     if(go === 'scorecard'){ openGroup('auto'); tabs.querySelector('button[data-view="scorecard"]').click(); return; }
-    if(go === 'watch'){ var wp = document.getElementById('homeWatchPanel'); if(wp) wp.scrollIntoView({ behavior:'smooth', block:'center' }); return; }
     if(go === 'auto') return openGroup('auto');
     if(go.indexOf('lab:') === 0) return goLab(go.slice(4));
     if(go === 'universe'){ openGroup('auto'); setTimeout(function(){ var u = document.getElementById('uniBox'); if(u) u.scrollIntoView({ block:'center' }); }, 400); return; }
@@ -2771,27 +2768,10 @@
       drawSigScore(d.score);
     }).catch(function(){ box.textContent = '불러오지 못했어요.'; });
   }
-  /* ---------------- 홈 "뉴스 관찰": 큰 뉴스와 관련 종목을 지켜보고 알림(매매는 안 해요) ---------------- */
+  /* ---------------- 홈 "뉴스 요약": 중요한 뉴스와 관심종목 기사(매매에는 안 써요) ---------------- */
   var nwCode = null;
   function nwGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
   function nwSet(k, v){ try { localStorage.setItem(k, v); } catch(e){ /* 저장이 막힌 브라우저 */ } }
-  function nwBellOn(){ return nwGet('ledger_watch_bell') === '1' && 'Notification' in window && Notification.permission === 'granted'; }
-  function nwDrawBell(){
-    var b = document.getElementById('nwBell'), on = nwBellOn();
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    b.textContent = on ? '🔔 알림 켜짐' : '🔕 알림 꺼짐';
-  }
-  // 마지막으로 띄운 알림보다 새로운 것만 컴퓨터 알림으로 띄워요.
-  function nwNotify(alerts){
-    var last = Number(nwGet('ledger_watch_last') || 0), newest = last;
-    alerts.slice().reverse().forEach(function(a){
-      if(a.at <= last) return;
-      newest = Math.max(newest, a.at);
-      if(!nwBellOn()) return;
-      try { var n = new Notification(a.title, { body: a.text, tag: a.id }); n.onclick = function(){ window.focus(); n.close(); }; } catch(e){ /* 휴대폰 브라우저는 이 방식을 막아요(텔레그램으로) */ }
-    });
-    if(newest !== last) nwSet('ledger_watch_last', String(newest));
-  }
   function nwDrawTelegram(t){
     var box = document.getElementById('nwTelegram');
     if(t.linked) box.innerHTML = '<p><b>휴대폰 알림</b>: 텔레그램에 연결됐어요. <a href="#" data-nw="unlink">연결 끊기</a></p>';
@@ -2800,34 +2780,56 @@
     else box.innerHTML = '<p>만든 봇의 대화방에 <b class="mono">'+nwCode+'</b>을(를) 보낸 뒤 <a href="#" data-nw="check">연결 확인</a>을 누르세요.</p>';
   }
   var nwTele = { ready:false, linked:false };
+  function nwAgo(ms){
+    var m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    return m < 60 ? m+'분 전' : m < 1440 ? Math.round(m/60)+'시간 전' : Math.round(m/1440)+'일 전';
+  }
+  function nwItem(x){
+    var href = x.url && /^https?:\/\//.test(x.url) ? x.url : null;
+    var names = x.syms.map(function(y){ return '<a href="#" class="sig-name" data-sym="'+escapeHtml(y.s)+'">'+escapeHtml(y.n)+'</a>'; }).join(', ');
+    var tone = x.syms.length && x.dir ? ' <span class="'+(x.dir > 0 ? 'up' : 'down')+'">'+(x.dir > 0 ? '좋은 소식' : '나쁜 소식')+'</span>' : '';
+    return '<div class="nw-ev" title="원래 제목: '+escapeHtml(x.head)+'"><div class="nw-t">'+escapeHtml(x.title)+'</div><div class="nw-s">'+escapeHtml(x.sum)+'</div>' +
+      '<div class="nw-m">'+(names ? names+tone+' · ' : '')+nwAgo(x.at)+(x.src ? ' · '+escapeHtml(x.src) : '') +
+      (href ? ' · <a href="'+escapeHtml(href)+'" target="_blank" rel="noopener noreferrer">원문</a>' : '')+'</div></div>';
+  }
+  // 앞의 몇 개만 보이고 나머지는 펼치면 보여요.
+  function nwList(title, list, show, empty){
+    var rest = list.slice(show);
+    return '<div class="nw-h">'+title+'</div>' + (list.length ? list.slice(0, show).map(nwItem).join('') : '<div class="nw-m">'+empty+'</div>') +
+      (rest.length ? '<details class="more" style="margin:4px 0 0;"><summary>'+rest.length+'개 더 보기</summary>'+rest.map(nwItem).join('')+'</details>' : '');
+  }
+  var nwBusy = false;
   function loadHomeWatch(){
     var box = document.getElementById('homeWatch');
     return fetch('/api/auto-trade-status?action=watch').then(function(r){ return r.json(); }).then(function(d){
       if(!d || d.error) throw new Error();
       nwTele = d.telegram; nwDrawTelegram(nwTele);
       if(d.mode === 'off'){ box.textContent = '뉴스 판단이 꺼져 있어요.'; return; }
-      var h = d.events.map(function(e){
-        var href = e.url && /^https?:\/\//.test(e.url) ? e.url : null;
-        return '<div class="nw-ev"><div class="nw-t" title="'+escapeHtml(e.head)+'">'+(href ? '<a href="'+escapeHtml(href)+'" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:none;">'+escapeHtml(e.title)+'</a>' : escapeHtml(e.title))+' <span style="color:var(--muted-2); font-weight:400; font-size:11.5px;">'+e.day+'일째</span></div>' +
-          e.items.map(function(x){
-            return '<div class="nw-row" title="'+escapeHtml(x.why)+'"><a href="#" class="sig-name" data-sym="'+escapeHtml(x.symbol)+'">'+escapeHtml(x.name)+' <span style="color:var(--muted-2);">'+(x.dir > 0 ? '좋은 소식' : '나쁜 소식')+'</span></a>' +
-              '<span class="mono '+(x.move > 0 ? 'up' : x.move < 0 ? 'down' : '')+'">'+(x.move > 0 ? '+' : '')+fmt(x.move, 1)+'%</span></div>';
-          }).join('') + '</div>';
-      }).join('');
-      if(!h) h = '<div style="color:var(--muted-2);">'+(d.scannedAt ? '지금은 지켜볼 만큼 큰 뉴스가 없어요.' : '장이 열리면 큰 뉴스를 찾기 시작해요.')+'</div>';
-      if(d.score.n >= 10) h += '<div style="color:var(--muted-2); font-size:11.5px; margin-top:8px;" title="3거래일 뒤 AI가 본 방향대로 움직인 종목의 비율이에요.">지난 관찰 '+d.score.n+'종목 중 '+d.score.hit+'종목이 뉴스대로</div>';
-      box.innerHTML = h;
-      nwNotify(d.alerts);
+      // 로그인했고 홈을 보고 있을 때만, 오래된 요약을 새로 찾아요(서버도 30분에 한 번만 돌아요).
+      var run = d.due && !nwBusy && currentUser && !document.hidden && document.getElementById('view-dashboard').classList.contains('active');
+      var open = box.querySelectorAll('details[open]').length; // 펼쳐 읽는 중이면 다시 그리지 않아요
+      if(!open || !box.querySelector('.nw-ev')) box.innerHTML = '<div class="nw-m">'+(d.scannedAt ? nwAgo(d.scannedAt)+' 정리' : '아직 정리한 뉴스가 없어요')+(run ? ' · 새 뉴스 찾는 중…' : '')+'</div>' +
+        nwList('중요한 뉴스', d.items.filter(function(x){ return x.top; }), 3, '최근 3일 동안 올라온 소식이 없어요.') +
+        nwList('내 관심종목', d.items.filter(function(x){ return !x.top; }), 4, d.hasSymbols ? '최근 3일 동안 올라온 소식이 없어요.' : '관심종목을 넣으면 관련 기사를 모아요.');
+      if(!run) return;
+      nwBusy = true;
+      return fetch('/api/auto-trade-status?action=watch-run').catch(function(){ /* 다음에 다시 */ }).then(function(){
+        return loadHomeWatch();
+      }).then(function(){ nwBusy = false; }, function(){ nwBusy = false; });
     }).catch(function(){ box.textContent = '불러오지 못했어요.'; });
   }
-  document.getElementById('nwBell').addEventListener('click', function(){
-    if(nwBellOn()){ nwSet('ledger_watch_bell', '0'); nwDrawBell(); return; }
-    if(!('Notification' in window)){ alert('이 브라우저는 알림을 지원하지 않아요.'); return; }
-    Notification.requestPermission().then(function(p){
-      if(p !== 'granted'){ alert('브라우저가 알림을 막고 있어요. 주소창 왼쪽 버튼에서 알림을 허용해 주세요.'); return; }
-      nwSet('ledger_watch_bell', '1'); nwSet('ledger_watch_last', String(Date.now())); nwDrawBell();
-    });
-  });
+  // 관심종목을 서버에 알려요(바뀌었을 때만). 서버는 이 목록의 기사를 모아요.
+  var nwSymTimer = null;
+  function nwSyncSymbols(){
+    clearTimeout(nwSymTimer);
+    nwSymTimer = setTimeout(function(){
+      if(!currentUser) return;
+      var sig = JSON.stringify(state.watchlist || []);
+      if(nwGet('ledger_watch_syms') === sig){ loadHomeWatch(); return; }
+      atPost('watch', { symbols: (state.watchlist || []).map(function(s){ return { s:s, n:displayName(s) }; }) })
+        .then(function(){ nwSet('ledger_watch_syms', sig); }).catch(function(){ /* 다음에 다시 보내요 */ }).then(loadHomeWatch);
+    }, 3000);
+  }
   document.getElementById('nwTelegram').addEventListener('click', function(e){
     var a = e.target.closest('[data-nw]');
     if(!a) return;
@@ -2848,16 +2850,9 @@
   document.getElementById('homeSig').addEventListener('click', openSigStock);
   loadHomeTodo();
   loadHomeSignals();
-  nwDrawBell();
   loadHomeWatch();
   loadDaily();
-  // 알림은 다른 화면·다른 창을 보고 있어도 떠야 해서, 알림을 켰으면 장중엔 1분마다 확인해요. 꺼져 있으면 홈을 볼 때 5분마다만요.
-  setInterval(function(){
-    var k = new Date(Date.now() + 9*3600*1000), m = k.getUTCHours()*60 + k.getUTCMinutes(), wd = k.getUTCDay();
-    if(!(wd >= 1 && wd <= 5 && m >= 9*60 && m <= 15*60 + 30)) return;
-    if(nwBellOn() || (m % 5 === 0 && !document.hidden && document.getElementById('view-dashboard').classList.contains('active'))) loadHomeWatch();
-  }, 60 * 1000);
-  setInterval(function(){ if(document.getElementById('view-dashboard').classList.contains('active') && !document.hidden){ loadHomeTodo(); loadHomeSignals(); } }, 5 * 60 * 1000);
+  setInterval(function(){ if(document.getElementById('view-dashboard').classList.contains('active') && !document.hidden){ loadHomeTodo(); loadHomeSignals(); loadHomeWatch(); } }, 5 * 60 * 1000);
 
   /* ---------------- 매매 기록 검색(자동매매 > 매매 기록) ---------------- */
   var trRows = [], trNames = {}, trInited = false;
@@ -3164,7 +3159,7 @@
         if(s.held.n) line.push('보유 '+s.held.n+'개 '+won(s.held.pnl));
         more += '<p><b>'+day+' 손익 '+won(s.pnl)+'</b> · 산 것 '+s.buys+'번 · 판 것 '+s.sells+'번(이익 '+s.wins+'번)</p>';
         s.strategies.filter(function(x){ return x.sells; }).forEach(function(x){ more += '<div class="dd-row"><span>'+escapeHtml(x.name)+'</span><span class="mono">'+won(x.pnl)+'</span></div>'; });
-        if(s.news.length) more += '<p style="margin-top:8px;"><b>뉴스 관찰</b></p>' + s.news.map(function(n){ return '<div class="dd-row"><span>'+escapeHtml(n.title)+'</span></div>'; }).join('');
+        if(s.news.length) more += '<p style="margin-top:8px;"><b>중요한 뉴스</b></p>' + s.news.map(function(n){ return '<div class="dd-row" title="'+escapeHtml(n.text || '')+'"><span>'+escapeHtml(n.title)+'</span></div>'; }).join('');
         if(s.broken.length) more += '<p style="margin-top:8px;">🔴 고장: '+escapeHtml(s.broken.join(', '))+'</p>';
       }
       if(ev.length){

@@ -40,7 +40,7 @@ import {
   BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
 import { BEAR_TREND_KEY } from './_bear.js';
-import { WATCH_KEY, TELEGRAM_KEY, watchScore, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
+import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
 import { fetchIndexDaily } from './_bear.js';
 import { JOURNAL_KEY, SIGNAL_SCORE_KEY, recordDay, gradeDays, scoreJournal } from './_signalscore.js'; // 시그널 성적표
@@ -1712,7 +1712,7 @@ async function handleHome(req, res) {
     const dailyKeys = [];
     for (let m = losingFrom.slice(0, 7); m <= now.date.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) dailyKeys.push(DAILY_KEY_PREFIX + m);
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, WATCH_KEY, HEALTH_KEY, DAILY_KEY, GATE_KEY].concat(dailyKeys)),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, HEALTH_KEY, DAILY_KEY, GATE_KEY].concat(dailyKeys)),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1807,12 +1807,6 @@ async function handleHome(req, res) {
     // 5) 50종목 월간 점검
     const uniSt = universeReviewState(snap[UNIVERSE_REVIEW_KEY]);
     if (uniSt.due) add('suggest', '🗓️', '고정 50종목을 점검할 때예요', uniSt.ageDays + '일 전에 ' + (uniSt.review ? '점검했어요.' : '골랐어요.') + ' 거래대금·시가총액 기준에서 벗어난 종목이 있는지 확인해요.', 'universe', 'universe', null);
-
-    // 5-2) 뉴스 관찰 알림: 오늘 온 것 중 최근 3개(지우면 그 알림만 사라져요)
-    const watch = snap[WATCH_KEY];
-    if (watch && Array.isArray(watch.alerts)) watch.alerts.filter((a) => a.day === now.date).slice(0, 3).forEach((a) => {
-      add('suggest', a.kind === 'fade' ? '⚠️' : a.kind === 'confirm' ? '✅' : '🔔', a.title, a.text + ' · ' + agoText(a.at), 'watch', 'watch:' + a.id, null);
-    });
 
     // 5-2-1) 경제 일정: 발표 전날부터(40시간 안) 가까운 2개
     upcoming((snap[DAILY_KEY] || {}).earnings, Date.now(), Date.now() + 40 * 3600 * 1000).slice(0, 2).forEach((e) => {
@@ -2103,33 +2097,51 @@ async function handleSignals(req, res) {
   }
 }
 
-/* ==================== action=watch (뉴스 관찰) ====================
-   GET : 지켜보는 뉴스와 관련 종목(관찰 뒤 등락), 최근 알림, 지난 관찰 성적
-   POST(로그인): { link: '6자리 숫자' } 텔레그램 연결 / { unlink: true } 연결 끊기 */
+/* ==================== action=watch / watch-run (뉴스 요약) ====================
+   watch      GET : 중요한 뉴스·관심종목 기사 요약
+              POST(로그인): { symbols: [{s,n}] } 관심종목 올리기 / { link: '6자리 숫자' } 텔레그램 연결 / { unlink: true } 연결 끊기
+   watch-run  GET : 새 뉴스 찾기(평일 아침 크론, 오래됐을 때 홈). 30분에 한 번만 실제로 돌아서 여러 번 불러도 AI 비용이 늘지 않아요. */
 async function handleWatch(req, res) {
   try {
     if (req.method === 'POST') {
       const uid = await requireUid(req, res);
       if (!uid) return;
       const body = readBody(req);
+      if (Array.isArray(body.symbols)) {
+        const ok = await kvSetJson(WATCH_SYMBOLS_KEY, { at: Date.now(), list: cleanSymbols(body.symbols) });
+        res.status(ok ? 200 : 503).json(ok ? { ok: true } : { error: '저장하지 못했어요.' });
+        return;
+      }
       const out = body.unlink ? await unlinkTelegram() : await linkTelegram(body.link);
       res.status(out.error ? 400 : 200).json(out);
       return;
     }
-    const got = await kvMGetJson([WATCH_KEY, CONFIG_KEY, TELEGRAM_KEY]);
+    const got = await kvMGetJson([WATCH_KEY, WATCH_SYMBOLS_KEY, CONFIG_KEY, TELEGRAM_KEY]);
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
-    const st = got[WATCH_KEY] || {};
+    const st = got[WATCH_KEY] || {}, syms = got[WATCH_SYMBOLS_KEY] || {}, mode = newsModeOf(got[CONFIG_KEY] || {});
     res.status(200).json({
-      ok: true, mode: newsModeOf(got[CONFIG_KEY] || {}), scannedAt: st.scannedAt || null, today: todayKST(),
-      events: (st.events || []).map((e) => ({
-        id: e.id, title: e.title, strength: e.strength, head: e.head, src: e.src, url: e.url, at: e.at, day: e.days.length,
-        items: e.items.map((x) => ({ symbol: x.symbol, name: x.name, dir: x.dir, why: x.why, startChg: x.startChg, move: Math.round((x.last / x.base - 1) * 1000) / 10 }))
-      })),
-      alerts: (st.alerts || []).slice(0, 10), score: watchScore(st.past),
+      ok: true, mode, scannedAt: st.okAt || null, due: mode !== 'off' && watchDue(st, syms.at || 0, Date.now()), hasSymbols: !!(syms.list || []).length,
+      items: viewItems(st, syms.list || [], Date.now()),
       telegram: { ready: !!process.env.TELEGRAM_BOT_TOKEN, linked: !!(got[TELEGRAM_KEY] && got[TELEGRAM_KEY].chatId) }
     });
   } catch (e) {
     console.error('auto-trade-status.js(watch) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+async function handleWatchRun(req, res) {
+  try {
+    const got = await kvMGetJson([WATCH_KEY, WATCH_SYMBOLS_KEY, CONFIG_KEY, SIGNALS_KEY]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    const syms = got[WATCH_SYMBOLS_KEY] || {};
+    if (newsModeOf(got[CONFIG_KEY] || {}) === 'off') { res.status(200).json({ ok: true, skipped: 'off' }); return; }
+    if (!watchDue(got[WATCH_KEY], syms.at || 0, Date.now())) { res.status(200).json({ ok: true, skipped: 'recent' }); return; }
+    if (!(await holdRun('watch-run', 90))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    const w = await runNewsWatch(await getKisToken(), got[WATCH_KEY], syms.list || [], got[SIGNALS_KEY], { now: Date.now(), maxFetch: 60, timeoutMs: 25_000 });
+    if (!(await kvSetJson(WATCH_KEY, w.state))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+    res.status(200).json({ ok: w.ok, added: w.added });
+  } catch (e) {
+    console.error('auto-trade-status.js(watch-run) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
@@ -2382,6 +2394,7 @@ export default async function handler(req, res) {
   if (action === 'avoid-list') return handleAvoidList(req, res);
   if (action === 'signals') return handleSignals(req, res);
   if (action === 'watch') return handleWatch(req, res);
+  if (action === 'watch-run') return handleWatchRun(req, res);
   if (action === 'health') return handleHealth(req, res);
   if (action === 'health-run') return handleHealthRun(req, res);
   if (action === 'usage') return handleUsage(req, res);

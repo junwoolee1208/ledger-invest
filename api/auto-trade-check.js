@@ -42,7 +42,7 @@ import {
   summarize, clampProposal, liftToFloors, judge, readyToJudge, forbiddenDirections, applyForbidden, lessonLine
 } from './_learning.js';
 import { DEEPEVAL_LATEST_KEY } from './_deepeval.js';
-import { WATCH_KEY, runNewsWatch, sendWatchAlerts } from './_newswatch.js'; // 큰 뉴스 → 관련 종목 관찰·알림(매매에는 쓰지 않아요)
+import { WATCH_KEY, WATCH_SYMBOLS_KEY, runNewsWatch, watchDue } from './_newswatch.js'; // 중요한 뉴스·관심종목 기사 요약(매매에는 쓰지 않아요)
 import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
 import { normalizeRule, ruleSignal, ruleDayRules } from './_rules.js'; // 화면에서 조립한 전략(전략연구실 "전략 조립") // 토스증권 장 운영 달력에서 받아 둔 국내 휴장일(tools/toss-sync.mjs meta)
 
@@ -997,7 +997,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, SIGNALS_KEY, WATCH_KEY] : [])
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1318,13 +1318,13 @@ export default async function handler(req, res) {
       }
     }
 
-    // 뉴스 관찰: 큰 경제 뉴스와 관련된 종목을 지켜보고 알려줘요. 매매 기록을 모두 저장한 뒤 맨 끝에 돌아서,
-    // 여기서 오래 걸리거나 실패해도 매매에는 영향이 없어요. 새 뉴스 찾기(AI)는 시간이 넉넉한 실행에서만 해요.
-    if (krOpen && cfg._newsMode !== 'off') {
+    // 뉴스 요약: 중요한 뉴스와 관심종목 기사를 30분마다 정리해 홈에 올려요. 매매 기록을 모두 저장한 뒤 맨 끝에 돌아서,
+    // 여기서 오래 걸리거나 실패해도 매매에는 영향이 없어요. 시간이 넉넉한 실행에서만 해요.
+    const watchSyms = snap[WATCH_SYMBOLS_KEY] || {};
+    if (krOpen && cfg._newsMode !== 'off' && Date.now() - t0 < 8000 && watchDue(snap[WATCH_KEY], watchSyms.at || 0, Date.now())) {
       try {
-        const w = await runNewsWatch(token, snap[WATCH_KEY], krCandidates, krQuotesNow, { now: Date.now(), today, minutes: marketClock('KR').minutes, canScan: Date.now() - t0 < 8000 });
-        // 저장이 된 알림만 보내요(저장이 안 되면 다음 실행에서 같은 알림을 또 보내게 되니까).
-        if (w.dirty && (await kvSetJson(WATCH_KEY, w.state)) && w.alerts.length) await sendWatchAlerts(w.alerts);
+        const w = await runNewsWatch(token, snap[WATCH_KEY], watchSyms.list || [], snap[SIGNALS_KEY], { now: Date.now(), maxFetch: 6, timeoutMs: 13_000 });
+        await kvSetJson(WATCH_KEY, w.state);
       } catch (e) {
         console.error('auto-trade-check.js(news watch) error:', e);
       }

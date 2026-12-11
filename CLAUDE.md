@@ -19,7 +19,7 @@
   - `screen-candidates.js` 종목 고르기(거래대금 상위 + 안전 기준, AI 안 씀)
   - `sync.js` 관심종목/포트폴리오 저장 (Firebase ID 토큰 검증 → Vercel KV)
   - `auto-trade-check.js` 자동매매 실행 (외부 크론이 호출, `key`=`AUTO_TRADE_SECRET` 필요)
-  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list|signals` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제. signals는 홈 "오늘 시그널"과 "기록만" 비교 숫자, watch는 홈 "뉴스 관찰"과 텔레그램 연결, health·health-run·usage는 설정 "기능 점검표", daily·daily-close는 하루 요약·시그널 채점, gate·gate-run은 전략 합격 기준표)
+  - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list|signals` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제. signals는 홈 "오늘 시그널"과 "기록만" 비교 숫자, watch·watch-run은 홈 "뉴스 요약"과 텔레그램 연결, health·health-run·usage는 설정 "기능 점검표", daily·daily-close는 하루 요약·시그널 채점, gate·gate-run은 전략 합격 기준표)
   - `backtest.js` 전략연구실 (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status|minute-fill`)
 - `api/_*.js` — 공용 코드 (Vercel 함수 개수에 안 잡힘)
   - `_kis.js` KIS 토큰 발급·KV 공유 캐시, `_kv.js` Vercel KV 헬퍼, `_costs.js` 수수료·세금,
@@ -37,7 +37,7 @@
   - `_minute-data.js` 토스 분봉(5분 묶음) 압축·저장 키·휴장일 키·데이터 점검용 하루 요약
   - `_minute-fill.js` 분봉 백업: 토스가 멈추면 한국투자증권에서 빠진 날짜만 채움(`vercel.json` 크론이 평일 18시·21시대에 호출, 장중엔 쉼). 분봉 저장은 토스 올리기도 여기 `saveMinuteDocs`를 씀(같은 달의 다른 날짜를 지우지 않고 합침). 지수 분봉은 KODEX 200(`INDEX_PROXY_SYMBOL`)으로 대신
   - `_signals.js` 종목 시그널: 한투 뉴스 제목·DART 공시·외국인/기관 매매를 모으고 AI(`news-signal`)가 호재/악재 점수와 이유 한 줄을 매김. 자동매매·종목분석·홈이 같이 씀
-  - `_newswatch.js` 뉴스 관찰: 장중 30분마다 큰 경제 뉴스(Finnhub·한투 제목)를 AI(`news-watch`)가 50종목과 연결 → 3거래일 지켜보고 ±3% 움직이면 알림(홈·브라우저·텔레그램 선택). **관찰·알림 전용이라 매매 판단에 쓰지 말 것**(사용자 결정 2026-12-11)
+  - `_newswatch.js` 뉴스 요약: 중요한 뉴스(Finnhub·한투 제목)와 사용자 관심종목 기사를 AI(`news-watch`)가 골라 쉬운 말로 짧게 정리해 홈에 올림. 평일 아침 8시대 크론·장중 30분마다·오래됐을 때 홈을 열면 실행(`watch-run`, 30분에 한 번만). **알림은 보내지 않고, 매매 판단에도 쓰지 말 것**(사용자 결정 2026-12-11)
   - `_signalscore.js` 시그널 성적표: AI 호재·악재 판단과 외국인/기관 매매를 50종목 전부 1·3·5거래일 뒤 종가로 채점(50종목 평균과 비교, 같은 소식은 한 번만). 30번 쌓이기 전엔 판단하지 않음
   - `_gate.js` 전략 합격 기준표: 30번 이상 팔기·수익·코스피200보다 나음·낙폭 10% 이내·백테스트와 3%p 이내. 켜거나 숫자를 바꾸면 다음 날부터 새로 셈. 합격해도 실제 주문으로 바뀌지 않음
   - `_events.js` 경제 일정(미국 금리·물가·고용, 한국 금리 = 공식 날짜를 옮겨 적은 표, **해마다 연말에 다음 해 날짜 추가**) + 미국 주요 기업 실적일, `_daily.js` 하루 요약 글. 크론: 16시대 `daily-close`, 22시대 `health-run`, 23시대 `gate-run`
@@ -68,7 +68,7 @@
   기능별 모델은 설정 탭에서 고른다(기본 `claude-haiku-5-5`). 새 AI 기능은 `AI_FEATURES`에 등록한다.
 - **API 키는 전부 Vercel 환경변수에만 둔다.** 코드나 `index.html`에 키를 직접 쓰지 말 것.
   사용하는 환경변수: `KIS_APP_KEY`, `KIS_APP_SECRET`, `FINNHUB_API_KEY`, `ANTHROPIC_API_KEY`,
-  `AUTO_TRADE_SECRET`, `KV_REST_API_URL`/`KV_REST_API_TOKEN`(또는 `UPSTASH_REDIS_REST_*`), `DART_API_KEY`(공시, 없으면 공시만 빠짐), `TELEGRAM_BOT_TOKEN`(뉴스 관찰 휴대폰 알림, 없으면 홈·브라우저 알림만)
+  `AUTO_TRADE_SECRET`, `KV_REST_API_URL`/`KV_REST_API_TOKEN`(또는 `UPSTASH_REDIS_REST_*`), `DART_API_KEY`(공시, 없으면 공시만 빠짐), `TELEGRAM_BOT_TOKEN`(하루 요약 휴대폰 알림, 없으면 홈에만)
 
 ### 저장소 호출 횟수
 - Upstash 무료 한도는 **월 50만 명령**이고, `auto-trade-check.js`는 장중 1분마다 돌 수 있다.
