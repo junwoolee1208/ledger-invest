@@ -26,7 +26,7 @@ import {
   enabledMapOf, STRATEGY_IDS, STRATEGY_NAMES, LINEUP_VERSION, LINEUP_DATE, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
 import { STRATEGY_RULES, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
-import { universeCandidates, INVERSE_ETF } from './_universe.js';
+import { FIXED_UNIVERSE, universeCandidates, INVERSE_ETF } from './_universe.js';
 import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields } from './_methods.js';
 import { fetchIndexQuote, marketGate, inverseShouldExit, reentryAllowed, REENTRY, BEAR_TREND_KEY, bearTrendOf, fetchIndexDaily } from './_bear.js';
 import { INTRADAY_STATE_KEY, INTRADAY_RULES, DAY_CLOSE_RULES, sizeByVolatility, updateIntradayState, dayRulesFor, intradayBuySignal } from './_intraday.js';
@@ -43,6 +43,8 @@ import {
 } from './_learning.js';
 import { DEEPEVAL_LATEST_KEY } from './_deepeval.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, runNewsWatch, watchDue } from './_newswatch.js'; // 중요한 뉴스·관심종목 기사 요약(매매에는 쓰지 않아요)
+import { DROPS_KEY, dropBrief, dropEntries, dropsDue, runDrops, DROP_RULE } from './_drops.js'; // 급락 이유(기록만, 매매 판단에는 쓰지 않아요)
+import { tradingDayFn } from './_healthcheck.js';
 import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
 import { normalizeRule, ruleSignal, ruleDayRules } from './_rules.js'; // 화면에서 조립한 전략(전략연구실 "전략 조립") // 토스증권 장 운영 달력에서 받아 둔 국내 휴장일(tools/toss-sync.mjs meta)
 
@@ -230,7 +232,8 @@ async function fetchDomesticQuote(token, symbol) {
     symbol, name: o.hts_kor_isnm || symbol,
     price: num(o.stck_prpr), changePct: num(o.prdy_ctrt),
     // 오늘 시가·고가·저가와 평균 체결가(거래량을 반영한 평균 가격) — 단타 전략이 장중 흐름을 볼 때 써요(추가 API 호출 없음)
-    open: num(o.stck_oprc), high: num(o.stck_hgpr), low: num(o.stck_lwpr), vwap: num(o.wghn_avrg_stck_prc)
+    open: num(o.stck_oprc), high: num(o.stck_hgpr), low: num(o.stck_lwpr), vwap: num(o.wghn_avrg_stck_prc),
+    vol: num(o.acml_vol), prog: num(o.pgtr_ntby_qty) // 오늘 거래량·프로그램 순매수(급락 이유 근거용)
   };
 }
 
@@ -603,6 +606,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
       entryDate: pos.entryDate || null, entryRegime: pos.entryRegime || null, regime: cfg._regime || null,
       // 원인 분석·학습용: 산 순간의 상황, 보유 시간(분), 들고 있는 동안 최고(mfe)·최저(mae) 수익률
       entryCtx: pos.entryCtx || null,
+      ...(pos.drop ? { drop: pos.drop } : {}), // 산 날 급락 이유 — 이유별 성적 비교용
       signal: pos.signal || null, // 산 때의 뉴스·수급 판단 — 이유별 성적 비교용
       holdMin: pos.entryTs ? Math.round((nowMs - pos.entryTs) / 60000) : null,
       mfePct: pos.avgPrice ? r2c(((Math.max(pos.peak || 0, q.price) / pos.avgPrice) - 1) * 100) : null,
@@ -753,6 +757,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
       const buy = planBuy(costs, marketKey, budget * firstBuyShare(method), q.price);
       if (buy.qty < 1) continue; // 1주도 못 사면(비싼 종목) 비중을 넘겨서 사지 않고 건너뛰어요
       const qty = buy.qty;
+      const why = marketKey === 'KR' ? dropBrief(cfg._drops, cand.symbol, today) : null;
 
       cash -= buy.total;
       const displayName = cand.name || q.name || cand.symbol;
@@ -766,14 +771,14 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
         ...(sized ? { stopPct: sized.stopPct, takePct: sized.takePct } : {}),
         ...newPositionFields(method, q.price, budget),
         method,
-        signal: sig
+        signal: sig, ...(why ? { drop: why } : {})
       };
       actions.push({
         ts: nowMs, date: today, market: marketKey, strategy: strategyDef.id,
         symbol: cand.symbol, name: displayName, side: 'BUY',
         qty, price: q.price, amount: Math.round(buy.total * digits) / digits,
         fee: Math.round(buy.fee * digits) / digits, reason, mode: 'dryrun', entryChangePct: q.changePct, regime: cfg._regime || null,
-        signal: sig, ...(badNews && cfg._newsMode === 'record' ? { newsWouldSkip: true } : {})
+        signal: sig, ...(why ? { drop: why } : {}), ...(badNews && cfg._newsMode === 'record' ? { newsWouldSkip: true } : {})
       });
     }
   }
@@ -1000,7 +1005,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY] : [])
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1046,6 +1051,7 @@ export default async function handler(req, res) {
     // 종목 시그널(뉴스·공시 점수 + 외국인·기관 매매). 설정 newsMode: record(기록만, 기본) | on(악재 거르기·근거 우선) | off
     cfg._newsMode = newsModeOf(cfg);
     cfg._signals = krOpen && cfg._newsMode !== 'off' ? snap[SIGNALS_KEY] || null : null;
+    cfg._drops = krOpen && cfg._newsMode !== 'off' ? snap[DROPS_KEY] || null : null; // 산 기록에 이유를 붙이는 용도로만
     // 인버스용 느린 하락장 판단(하루 한 번 계산, 실패하면 어제 판단). 이번 실행 동안만 쓰는 값이에요.
     cfg._bearTrend = krOpen ? await bearTrendToday(token, today, snap[BEAR_TREND_KEY]) : null;
     // 전략 구성이 바뀐 뒤 첫 실행이면 예전 자동조정 값·실험을 정리해요(한 번만).
@@ -1318,6 +1324,24 @@ export default async function handler(req, res) {
         await kvSetJson(ledgerKey, ledger);
       } catch (e) {
         console.error('auto-trade-check.js(realized ledger) error:', e);
+      }
+    }
+
+    // 급락 이유: 14:45부터 오늘 5% 넘게 빠진 종목의 근거를 1분마다 조금씩 모으고 이유를 정리해요. 매매를 모두 저장한 뒤에 돌아서 실패해도 매매에는 영향이 없어요.
+    if (krOpen && cfg._newsMode !== 'off' && Date.now() - t0 < 8000 && krQuotesNow.length >= DROP_RULE.minQuotes) {
+      try {
+        const step = dropsDue(snap[DROPS_KEY], today, cfg._minutes, dropEntries(FIXED_UNIVERSE, krQuotesNow), Date.now());
+        if (step) {
+        const isTrading = tradingDayFn((holidays || {}).dates);
+        let prevTradingDay = today;
+        do { prevTradingDay = new Date(Date.parse(prevTradingDay) - 86400000).toISOString().slice(0, 10); } while (!isTrading(prevTradingDay));
+        await kvSetJson(DROPS_KEY, await runDrops(token, snap[DROPS_KEY], {
+          step, universe: FIXED_UNIVERSE, quotes: krQuotesNow, index: cfg._index ? cfg._index.changePct : null, signals: snap[SIGNALS_KEY],
+          today, prevTradingDay, now: Date.now(), timeoutMs: 13_000
+        }));
+        }
+      } catch (e) {
+        console.error('auto-trade-check.js(drops) error:', e);
       }
     }
 

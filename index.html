@@ -330,6 +330,19 @@
   .banner.hidden{ display:none; }
 
   /* ---- AI Signal card (Toss-style) ---- */
+  .dr-row{ padding:8px 0; border-top:1px solid var(--line); font-size:12px; line-height:1.5; color:var(--muted); }
+  .dr-row > summary{ cursor:pointer; list-style:none; }
+  .dr-row > summary::-webkit-details-marker{ display:none; }
+  .dr-top{ display:flex; justify-content:space-between; gap:8px; font-size:13px; color:var(--ink); }
+  .dr-top b{ font-weight:600; }
+  .dr-tag{ display:block; font-weight:600; color:var(--ink); }
+  .dr-body{ margin-top:8px; padding:10px; border-radius:8px; background:var(--bg); }
+  .dr-body dl{ display:grid; grid-template-columns:68px 1fr; gap:4px 8px; margin:0 0 8px; }
+  .dr-body dt{ color:var(--muted-2); }
+  .dr-body dd{ margin:0; color:var(--ink); }
+  .dr-news{ border-top:1px solid var(--line); padding:6px 0; overflow-wrap:anywhere; }
+  .dr-news .used{ color:var(--ink); font-weight:600; }
+  .dr-news span{ color:var(--muted-2); font-weight:400; white-space:nowrap; }
   .signal-card{
     display:flex; gap:12px; align-items:flex-start;
     background:linear-gradient(180deg, #EFF6FF 0%, #F7FAFF 100%);
@@ -775,6 +788,7 @@
         <h3 class="rail-title">오늘 시그널</h3>
         <div id="homeSig" style="color:var(--muted); font-size:13px;">불러오는 중…</div>
         <div id="homeSigScore"></div>
+        <div id="homeDrops"></div>
       </div>
     </aside>
     </div>
@@ -2745,12 +2759,36 @@
       row('호재', g.good) + row('악재', g.bad) + row('외국인·기관 매수', g.buy) + row('외국인·기관 매도', g.sell) + '</tbody></table></div>' +
       '<p style="margin-top:8px;">맞은 비율이에요(50%면 동전 던지기와 같아요). 50종목 평균보다 더 오르면 호재가, 덜 오르면 악재가 맞은 거예요. '+s.minN+'번이 쌓이기 전에는 맞는지 말하지 않아요.</p></div></details>';
   }
+  // 급락 이유: 장 마감 전에 정리한 "왜 빠졌나". 한 줄 결론만 보이고, 누르면 숫자 근거와 기사 제목이 펼쳐져요.
+  var DROP_LABEL = { stock:'종목 악재', sector:'업종 탓', market:'시장 탓', unknown:'이유 못 찾음' };
+  var DROP_CONF = { high:'확실함 높음', mid:'확실함 보통', low:'확실함 낮음' };
+  function drawDrops(d){
+    var box = document.getElementById('homeDrops');
+    if(!d){ box.innerHTML = ''; return; }
+    if(box.querySelector('details[open]')) return; // 펼쳐 읽는 중이면 다시 그리지 않아요
+    var pct = function(v){ return (v > 0 ? '+' : '')+fmt(v,1)+'%'; };
+    var row = function(x){
+      return '<details class="dr-row"><summary><span class="dr-top"><b>'+escapeHtml(x.n)+'</b><span class="mono down">'+pct(x.chg)+'</span></span>' +
+        (x.cause ? '<span class="dr-tag">'+DROP_LABEL[x.cause]+(x.conf ? ' · '+DROP_CONF[x.conf] : '')+'</span>'+escapeHtml(x.why) : '아직 근거를 모으지 못했어요.')+'</summary>' +
+        '<div class="dr-body">'+(x.lines.length ? '<dl>'+x.lines.map(function(l){ return '<dt>'+escapeHtml(l[0])+'</dt><dd>'+escapeHtml(l[1])+'</dd>'; }).join('')+'</dl>' : '') +
+        (x.news.length ? '<div class="dr-news">'+x.news.map(function(n){ return '<div'+(n.used ? ' class="used"' : '')+'>'+(n.used ? '근거 · ' : '')+escapeHtml(n.t)+' <span>'+new Date(n.at+9*3600000).toISOString().slice(5,16).replace('-','/').replace('T',' ')+'</span></div>'; }).join('')+'</div>' : (x.lines.length ? '<div class="dr-news">최근 이틀 기사·공시가 없어요.</div>' : '')) +
+        (x.noAi ? '<div>AI가 기사를 아직 확인하지 못했어요.</div>' : '') +
+        '<a href="#" class="sig-name" data-sym="'+escapeHtml(x.s)+'">종목 분석 열기</a></div></details>';
+    };
+    var more = d.items.slice(4), st = d.stats.filter(function(g){ return g.n; });
+    box.innerHTML = '<h3 class="rail-title" style="margin-top:16px;">왜 빠졌나 <span style="font-weight:400; font-size:11px; color:var(--muted-2);">'+escapeHtml(d.date.slice(5).replace('-','/'))+(d.index === null ? '' : ' · 코스피200 '+pct(d.index))+'</span></h3>' +
+      (d.items.length ? d.items.slice(0,4).map(row).join('') : '<div style="color:var(--muted-2); font-size:13px;">5% 넘게 빠진 종목이 없었어요.</div>') +
+      (more.length ? '<details class="more" style="margin:4px 0 0;"><summary>'+more.length+'개 더 보기</summary>'+more.map(row).join('')+'</details>' : '') +
+      (st.length ? '<details class="more" style="margin:4px 0 0;"><summary>근거별 다음 날 성적</summary><div class="more-body"><table class="sig-tbl"><thead><tr><th></th><th>횟수</th><th>오름</th><th>평균</th></tr></thead><tbody>' +
+        st.map(function(g){ return '<tr'+(g.n < d.minN ? ' style="color:var(--muted-2);"' : '')+'><td>'+escapeHtml(g.label)+'</td><td style="text-align:right;">'+g.n+'</td><td style="text-align:right;">'+g.up+'</td><td style="text-align:right;">'+pct(g.avg)+'</td></tr>'; }).join('') +
+        '</tbody></table><p style="margin-top:8px;">빠진 날 오후 3시 무렵부터 다음 거래일 같은 시각까지예요. 흐린 줄은 아직 '+d.minN+'번이 안 쌓여 우연일 수 있어요.</p></div></details>' : '');
+  }
   function loadHomeSignals(){
     var box = document.getElementById('homeSig');
     if(!box) return;
     fetch('/api/auto-trade-status?action=signals').then(function(r){ return r.json(); }).then(function(d){
       if(!d || d.error){ box.textContent = '불러오지 못했어요.'; return; }
-      if(d.mode === 'off'){ box.textContent = '뉴스 판단이 꺼져 있어요.'; return; }
+      if(d.mode === 'off'){ box.textContent = '뉴스 판단이 꺼져 있어요.'; drawDrops(null); return; }
       var row = function(x, good){
         var flow = x.flow==='buy' ? ' · 외국인·기관 매수' : x.flow==='sell' ? ' · 외국인·기관 매도' : '';
         var why = x.reason || (x.risk && x.risk[0]) || (x.latest && x.latest.t) || '';
@@ -2766,6 +2804,7 @@
       if(d.updatedAt) h += '<div style="color:var(--muted-2); font-size:11px; margin-top:6px;" title="자동매매 50종목의 뉴스·공시를 AI가 읽고 매긴 판단이에요. 투자 권유가 아니에요.">'+new Date(d.updatedAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit'})+' 기준</div>';
       box.innerHTML = h;
       drawSigScore(d.score);
+      drawDrops(d.drops);
     }).catch(function(){ box.textContent = '불러오지 못했어요.'; });
   }
   /* ---------------- 홈 "뉴스 요약": 중요한 뉴스와 관심종목 기사(매매에는 안 써요) ---------------- */
@@ -2848,6 +2887,7 @@
     document.getElementById('anGo').click();
   }
   document.getElementById('homeSig').addEventListener('click', openSigStock);
+  document.getElementById('homeDrops').addEventListener('click', openSigStock);
   loadHomeTodo();
   loadHomeSignals();
   loadHomeWatch();
@@ -2913,7 +2953,7 @@
       document.getElementById('trBody').innerHTML = trRows.map(function(e, i){
         var sell = e.side !== 'BUY';
         var pnl = sell && typeof e.pnlAmount === 'number' ? '<span class="'+(e.pnlAmount>=0?'up':'down')+'">'+trPctTxt(e.pnlPct)+'<br>'+(e.pnlAmount>=0?'+':'')+fmt(e.pnlAmount,0)+'원</span>' : '<span style="color:var(--muted-2);">—</span>';
-        var reason = escapeHtml(withSig(e.aiReason || e.reason || e.note || '', e.signal));
+        var reason = escapeHtml(withSig(e.aiReason || e.reason || e.note || '', e.signal, e.drop));
         return '<tr><td class="nw">'+escapeHtml(e.date || '')+'<br><span style="color:var(--muted);">'+escapeHtml(atFmtDate(e.ts).split(' ').pop())+'</span></td>' +
           '<td class="nw">'+escapeHtml(trName(e.strategy || 'momentum'))+'</td><td class="nw"><b>'+escapeHtml(e.name || e.symbol)+'</b>'+(e.market === 'US' ? ' <span class="tag">해외</span>' : '')+'</td>' +
           '<td class="nw '+(TR_SIDE_LOSS.indexOf(e.side) >= 0 ? 'down' : (e.side === 'TAKE_PROFIT' || e.side === 'PARTIAL_TAKE') ? 'up' : '')+'">'+atSideLabel(e.side)+(e.add ? ' (추가)' : '')+'</td>' +
@@ -4834,7 +4874,7 @@
       var cls = p.unrealizedPnlPct>=0 ? 'up' : 'down';
       plCell = '<span class="'+cls+'">'+(p.unrealizedPnlPct>=0?'+':'')+fmt(p.unrealizedPnlPct,2)+'% ('+(p.unrealizedPnlAmount>=0?'+':'')+atFmtPrice(marketCode, p.unrealizedPnlAmount)+')</span>';
     }
-    var pr = withSig(p.reason || '', p.signal);
+    var pr = withSig(p.reason || '', p.signal, p.drop);
     var reasonCell = '<span class="pos-reason" title="'+escapeHtml(pr)+'">'+escapeHtml(pr || '—')+'</span>';
     return '<tr><td>'+stratLabel+'</td><td><b title="'+escapeHtml(sym)+'">'+escapeHtml(p.name||sym)+'</b>'+(marketCode === 'US' ? ' <span class="tag">해외</span>' : '')+'</td>' +
       '<td class="num">'+fmt(p.qty,0)+'주 × '+atFmtPrice(marketCode, p.avgPrice)+'</td><td class="num">'+curCell+'</td><td class="num" title="평가금액 '+escapeHtml(hasLive ? atFmtPrice(marketCode, p.evalAmount) : '—')+'">'+plCell+'</td><td>'+reasonCell+'</td></tr>';
@@ -4871,8 +4911,8 @@
     else if(sig.flow === 'sell') parts.push('외국인·기관 매도');
     return parts.length ? '📰 '+parts.join(' · ') : '';
   }
-  function withSig(base, sig){
-    var s = sigReasonText(sig);
+  function withSig(base, sig, drop){
+    var s = [sigReasonText(sig), drop ? '📉 '+DROP_LABEL[drop.cause]+': '+drop.why : ''].filter(Boolean).join(' / ');
     return s ? (base ? base+' / '+s : s) : base;
   }
   function atLogReasonCell(e){
@@ -4881,7 +4921,7 @@
         '<button type="button" class="at-reason-toggle">더보기</button>';
     }
     // 긴 사유도 한 줄로 줄이고, 누르면 펼쳐요(표가 아래로 길게 밀리지 않게)
-    var r = escapeHtml(withSig(e.reason || '', e.signal));
+    var r = escapeHtml(withSig(e.reason || '', e.signal, e.drop));
     return r.length > 40 ? '<span class="at-reason-text">' + r + '</span><button type="button" class="at-reason-toggle">더보기</button>' : r;
   }
 

@@ -11,6 +11,7 @@ import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYN
 import { FILL_STATE_KEY } from './_minute-fill.js';
 import { SIGNALS_KEY, newsModeOf } from './_signals.js';
 import { WATCH_KEY } from './_newswatch.js';
+import { DROPS_KEY, missingEvidence } from './_drops.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { DAILY_KEY_PREFIX } from './_ledger.js';
 import { FIXED_UNIVERSE } from './_universe.js';
@@ -26,6 +27,7 @@ export const USAGE_PREFIX = 'usage:'; // + YYYY-MM (Redis 해시: 화면 이름 
 export const REVIEW_DAYS = 30; // 이만큼 지나면 월간 점검을 알려요
 export const FIRST_REVIEW_FROM = Date.parse('2026-12-11T18:00:00+09:00'); // 기능을 처음 훑어본 날
 const WATCH_SINCE = '2026-12-14'; // 뉴스 요약이 처음 도는 거래일
+const DROPS_SINCE = '2026-12-14'; // 급락 이유 정리가 처음 도는 거래일
 const NEW_SINCE = '2026-12-14'; // 하루 요약·합격 기준표가 처음 도는 거래일
 const TRACK_DAYS = 28; // 화면 여는 횟수를 이만큼은 세야 "안 쓴다"고 말할 수 있어요
 const CASH = 10_000_000; // 전략마다 가짜 계좌에 넣은 원화
@@ -54,7 +56,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -119,6 +121,13 @@ export function checkStored(got, aiUsage, env, now) {
   else if (last < WATCH_SINCE) add('watch', '뉴스·AI', '뉴스 요약', 'idle', `${md(WATCH_SINCE)}에 처음 시작해요`);
   else if (!w || !w.okAt || behind(iso(w.okAt))) add('watch', '뉴스·AI', '뉴스 요약', 'bad', '마지막 거래일에 뉴스를 정리하지 못했어요');
   else add('watch', '뉴스·AI', '뉴스 요약', 'ok', `소식 ${(w.items || []).length}개를 정리해 뒀어요`);
+  const dr = got[DROPS_KEY], blank = dr ? dr.items.filter((x) => !x.ev || (x.news.length && !x.ai)).length : 0;
+  if (newsOff) add('drops', '뉴스·AI', '급락 이유 정리', 'idle', '꺼져 있어요');
+  else if (!dr && last <= DROPS_SINCE && !(last === DROPS_SINCE && got[HEARTBEAT_KEY] && iso(got[HEARTBEAT_KEY].at) === last)) add('drops', '뉴스·AI', '급락 이유 정리', 'idle', `${md(DROPS_SINCE)}에 처음 시작해요`);
+  else if (!dr || behind(dr.date)) add('drops', '뉴스·AI', '급락 이유 정리', 'warn', '마지막 거래일에 정리하지 못했어요');
+  else if (blank) add('drops', '뉴스·AI', '급락 이유 정리', 'warn', `${md(dr.date)}에 빠진 ${dr.items.length}종목 중 ${blank}종목은 근거나 기사를 다 확인하지 못했어요`);
+  else if (missingEvidence(dr).length) add('drops', '뉴스·AI', '급락 이유 정리', 'warn', `근거 자료가 들어오지 않았어요: ${missingEvidence(dr).join(', ')}`);
+  else add('drops', '뉴스·AI', '급락 이유 정리', 'ok', dr.items.length ? `${md(dr.date)}에 빠진 ${dr.items.length}종목을 정리했어요` : `${md(dr.date)}엔 5% 넘게 빠진 종목이 없었어요`);
   const dl = (got[DAILY_KEY] || {}).last, gt = got[GATE_KEY], sc = got[SIGNAL_SCORE_KEY];
   if (!dl && last < NEW_SINCE) add('daily', '정리', '하루 요약·시그널 채점', 'idle', `${md(NEW_SINCE)}에 처음 시작해요`);
   else if (!dl || behind(dl.date)) add('daily', '정리', '하루 요약·시그널 채점', 'bad', dl ? `${md(dl.date)} 뒤로 정리하지 못했어요` : '정리한 기록이 없어요');

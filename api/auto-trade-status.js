@@ -47,6 +47,7 @@ import { JOURNAL_KEY, SIGNAL_SCORE_KEY, recordDay, gradeDays, scoreJournal } fro
 import { GATE_KEY, GATE_FROM, GATE_RULE, gateSince, realizedSince, indexSince, judgeGate } from './_gate.js'; // 전략 합격 기준표
 import { upcoming, EARNINGS_WATCH } from './_events.js'; // 경제 일정
 import { DAILY_KEY, buildSummary, summaryText } from './_daily.js'; // 하루 요약
+import { DROPS_KEY, viewDrops } from './_drops.js'; // 급락 이유
 import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
@@ -2059,7 +2060,7 @@ async function handleChanges(req, res) {
    자동매매가 30분마다 모아 둔 값을 읽기만 해서 AI 비용이 들지 않아요. */
 async function handleSignals(req, res) {
   try {
-    const got = (await kvMGetJson([SIGNALS_KEY, CONFIG_KEY, LOG_KEY, SIGNAL_SCORE_KEY])) || {};
+    const got = (await kvMGetJson([SIGNALS_KEY, CONFIG_KEY, LOG_KEY, SIGNAL_SCORE_KEY, DROPS_KEY])) || {};
     const st = got[SIGNALS_KEY] || {};
     const cfg = got[CONFIG_KEY] || {};
     const log = Array.isArray(got[LOG_KEY]) ? got[LOG_KEY] : [];
@@ -2088,6 +2089,7 @@ async function handleSignals(req, res) {
     const otherSells = sells.filter((e) => e.signal.score > SIGNAL_RULE.badScore);
     const wouldSkipBuys = log.filter((e) => e.newsWouldSkip).length;
     res.status(200).json({
+      drops: viewDrops(got[DROPS_KEY]),
       updatedAt: st.updatedAt || null, mode: newsModeOf(cfg), count: rows.length,
       good, bad, score: got[SIGNAL_SCORE_KEY] || null, compare: { wouldSkipBuys, bad: grp(badSells), other: grp(otherSells) }
     });

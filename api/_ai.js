@@ -31,6 +31,8 @@ export const AI_FEATURES = {
   sentiment: { label: '뉴스 호재·악재 점수', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   // 50종목 뉴스·공시를 30분마다 묶어서 점수(새 소식이 있는 종목만) + 종목분석 검색 때 한 종목
   'news-signal': { label: '종목 시그널(뉴스·공시 → 호재/악재 이유)', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
+  // 5% 넘게 빠진 종목의 이유를 장 마감 전에 정리(빠진 종목이 있는 날만, 기록만 하고 매매 안 함)
+  'drop-reason': { label: '급락 이유 정리', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   // 중요한 뉴스와 관심종목 기사를 골라 짧게 요약(홈에 보여주기만, 매매 안 함)
   'news-watch': { label: '뉴스 요약(중요한 뉴스·관심종목 기사)', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   'stoploss-reason': { label: '손절 이유 설명', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
