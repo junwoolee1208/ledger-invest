@@ -210,6 +210,8 @@ export async function refreshSignalBatch(token, saved, universe, opts) {
   if (!due) return { state: st, changed: false, corpAdds: null };
   if (st.cursor === 0) st.cycleStart = now;
   const inUni = new Set(universe.map((u) => u.symbol));
+  // 50종목에서 빠진 종목의 옛 판단은 더 갱신되지 않으니 지워요(홈에 오래된 호재/악재가 계속 남지 않게).
+  Object.keys(st.bySymbol).forEach((sym) => { if (!inUni.has(sym)) delete st.bySymbol[sym]; });
   const nameOf = Object.fromEntries(universe.map((u) => [u.symbol, u.name]));
   const fresh = {}; // 이번에 새로 들어온 소식
   let corpAdds = null;

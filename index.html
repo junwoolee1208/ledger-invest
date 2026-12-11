@@ -2040,11 +2040,13 @@
     {code:'005180', name:'빙그레'}, {code:'005300', name:'롯데칠성'},
     {code:'018880', name:'한온시스템'}, {code:'017800', name:'현대엘리베이터'},
     {code:'336260', name:'두산퓨얼셀'}, {code:'112610', name:'씨에스윈드'},
-    {code:'454910', name:'두산로보틱스'}, {code:'079550', name:'LIG넥스원'},
+    {code:'454910', name:'두산로보틱스'}, {code:'079550', name:'LIG디펜스앤에어로스페이스'},
     {code:'272210', name:'한화시스템'}, {code:'047810', name:'한국항공우주'},
-    {code:'064350', name:'현대로템'}, {code:'103140', name:'풍산'}
+    {code:'064350', name:'현대로템'}, {code:'103140', name:'풍산'},
+    {code:'402340', name:'SK스퀘어'}, {code:'036930', name:'주성엔지니어링'}, {code:'064400', name:'LG씨엔에스'}, {code:'277810', name:'레인보우로보틱스'}, {code:'018260', name:'삼성에스디에스'}, {code:'278470', name:'에이피알'}, {code:'298040', name:'효성중공업'}, {code:'267260', name:'HD현대일렉트릭'}, {code:'000150', name:'두산'}, {code:'180640', name:'한진칼'}, {code:'007660', name:'이수페타시스'}, {code:'003230', name:'삼양식품'}, {code:'329180', name:'HD현대중공업'}, {code:'307950', name:'현대오토에버'}
   ];
   var KR_ALIASES = {
+    'LG CNS':'064400', 'LGCNS':'064400', '삼성SDS':'018260', 'LIG넥스원':'079550',
     '삼전':'005930', '삼전우':'005935', '카뱅':'323410', '삼바':'207940',
     '셀트':'068270', '기아차':'000270', '엘지전자':'066570', '엘지화학':'051910',
     '엘지':'003550', '포스코':'005490', '하이닉스':'000660', '엔씨':'036570',
@@ -6507,7 +6509,7 @@
 
   /* ---------------- 고정 50종목 목록 · 점검 (auto-trade-status.js action=universe) ---------------- */
   function renderUniverseReview(review){
-    if(!review) return '<span style="color:var(--muted-2);">아직 점검한 적이 없어요.</span>';
+    if(!review) return '<span style="color:var(--muted-2);">새로 고른 뒤 아직 점검하지 않았어요.</span>';
     var flagged = (review.rows || []).filter(function(r){ return r.flags && r.flags.length; });
     var head = '마지막 점검 '+escapeHtml(review.date || '')+' · ';
     if(!flagged.length) return head + '<span style="color:var(--down);">50종목 모두 기준 안이에요.</span>';

@@ -46,7 +46,7 @@ import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, INDEX_MIN_SYMBOL } from './_minute-data.js';
 import {
-  FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, UNIVERSE_REVIEW_DAYS, fetchUniverseStats
+  FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
 } from './_universe.js';
 import { LONGTERM_STATE_KEY } from './_longterm.js';
 import { isSellSide, ensureBackfilled, DAILY_KEY_PREFIX, TRADES_KEY_PREFIX } from './_ledger.js';
@@ -390,11 +390,10 @@ async function handleMethods(req, res) {
 async function handleUniverse(req, res) {
   try {
     if (req.method === 'GET') {
-      const review = await kvGetJson(UNIVERSE_REVIEW_KEY, null);
-      const ageDays = review && review.at ? Math.floor((Date.now() - review.at) / 86400000) : null;
+      const st = universeReviewState(await kvGetJson(UNIVERSE_REVIEW_KEY, null));
       res.status(200).json({
         list: FIXED_UNIVERSE, inverse: INVERSE_ETF, chosenAt: UNIVERSE_CHOSEN_AT, rule: UNIVERSE_RULE,
-        review, reviewDue: ageDays === null || ageDays >= UNIVERSE_REVIEW_DAYS, reviewAgeDays: ageDays
+        review: st.review, reviewDue: st.due, reviewAgeDays: st.ageDays
       });
       return;
     }
@@ -1672,13 +1671,36 @@ function agoText(ms) {
 }
 const wonText = (v) => (v >= 0 ? '+' : '') + Math.round(v).toLocaleString('ko-KR') + '원';
 
+// "계속 지는 전략" 알림 기준. 판 횟수가 적으면 우연일 수 있어서(2026-12-11 사용자 요청: 8번은 너무 적음) 30번 넘게 쌓인 뒤에만 알려요.
+// 지금 전략 숫자(손절·익절)를 쓰기 시작한 날(LINEUP_DATE)부터, 길어도 최근 90일만 세요. 예전 숫자로 한 매매와 섞이지 않게요.
+const LOSING_MIN_SELLS = 30;
+const LOSING_MAX_WIN = 0.2;
+const LOSING_DAYS = 90;
+// months: { 'YYYY-MM': 월별 장부 } → 전략별 판 횟수·이긴 횟수·국내 손익
+function losingStrategies(months, from, today) {
+  const by = {};
+  Object.values(months).forEach((days) => Object.keys(days || {}).forEach((d) => {
+    if (d < from || d > today) return;
+    const rows = days[d].byStrategy || {};
+    Object.keys(rows).forEach((id) => {
+      const s = by[id] = by[id] || { id, sells: 0, wins: 0, pnl: 0 };
+      s.sells += rows[id].sells || 0; s.wins += rows[id].wins || 0; s.pnl += rows[id].krPnl || 0;
+    });
+  }));
+  return Object.values(by).filter((s) => s.sells >= LOSING_MIN_SELLS && s.wins / s.sells < LOSING_MAX_WIN && s.pnl < 0).sort((a, b) => a.pnl - b.pnl);
+}
+
 async function handleHome(req, res) {
   try {
     const now = kstNowParts();
     const days = [];
     for (let i = 0; i < 10; i++) days.push(isoAddDays(now.date, -i));
+    const back90 = isoAddDays(now.date, -LOSING_DAYS);
+    const losingFrom = back90 > LINEUP_DATE ? back90 : LINEUP_DATE;
+    const dailyKeys = [];
+    for (let m = losingFrom.slice(0, 7); m <= now.date.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) dailyKeys.push(DAILY_KEY_PREFIX + m);
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY]),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY].concat(dailyKeys)),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1751,20 +1773,20 @@ async function handleHome(req, res) {
         'losslimit:' + s.id, now.date);
     });
 
-    // 4) 최근 10일 동안 계속 지는 전략(매도 8번 이상, 이긴 비율 20% 미만) — 가장 많이 잃은 3개만
-    const all10 = [];
-    days.forEach((d) => (tradesGot[TRADES_KEY_PREFIX + d] || []).forEach((e) => all10.push(e)));
+    // 4) 계속 지는 전략(30번 이상 팔았는데 이긴 비율 20% 미만이고 손해) — 가장 많이 잃은 3개만
     const onMap = enabledMapOf(cfg || {});
-    const isOnNow = (id) => (id.startsWith('custom-') ? true : onMap[id] !== false);
-    statsOf(all10).filter((s) => s.sells >= 8 && s.wins / s.sells < 0.2 && isOnNow(s.id)).sort((a, b) => a.pnl - b.pnl).slice(0, 3).forEach((s) => {
-      add('suggest', '🔍', s.name + ' — 최근 ' + s.sells + '번 팔아 ' + s.wins + '번만 이익', '10일 손익 ' + wonText(s.pnl) + '. 계속 쓸지 끌지 정해 주세요. 끄면 이 알림은 사라져요.', 'trades:' + s.id,
-        'losing:' + s.id, null, s.id.startsWith('custom-') ? null : { type: 'off', id: s.id, name: s.name, label: '이 전략 끄기' });
+    const isOnNow = (id) => !RETIRED_IDS.includes(id) && (id.startsWith('custom-') ? true : onMap[id] !== false);
+    const months = {};
+    dailyKeys.forEach((k) => { months[k] = snap[k] || {}; });
+    losingStrategies(months, losingFrom, now.date).filter((s) => isOnNow(s.id)).slice(0, 3).forEach((s) => {
+      const name = names[s.id] || s.id;
+      add('suggest', '🔍', name + ' — ' + s.sells + '번 팔아 ' + s.wins + '번만 이익', losingFrom.slice(5).replace('-', '/') + '부터 손익 ' + wonText(s.pnl) + '. 계속 쓸지 끌지 정해 주세요. 끄면 이 알림은 사라져요.', 'trades:' + s.id,
+        'losing:' + s.id, null, s.id.startsWith('custom-') ? null : { type: 'off', id: s.id, name, label: '이 전략 끄기' });
     });
 
     // 5) 50종목 월간 점검
-    const review = snap[UNIVERSE_REVIEW_KEY];
-    const reviewAge = review && review.at ? Math.floor((Date.now() - review.at) / 86400000) : null;
-    if (reviewAge === null || reviewAge >= UNIVERSE_REVIEW_DAYS) add('suggest', '🗓️', '고정 50종목을 점검할 때예요', (reviewAge === null ? '아직 한 번도 점검하지 않았어요.' : reviewAge + '일 전에 점검했어요.') + ' 거래대금·시가총액 기준에서 벗어난 종목이 있는지 확인해요.', 'universe', 'universe', null);
+    const uniSt = universeReviewState(snap[UNIVERSE_REVIEW_KEY]);
+    if (uniSt.due) add('suggest', '🗓️', '고정 50종목을 점검할 때예요', uniSt.ageDays + '일 전에 ' + (uniSt.review ? '점검했어요.' : '골랐어요.') + ' 거래대금·시가총액 기준에서 벗어난 종목이 있는지 확인해요.', 'universe', 'universe', null);
 
     // 6) 7일 안의 휴장일
     const soon = holidays.filter((d) => d >= now.date && d <= isoAddDays(now.date, 7));
@@ -2011,7 +2033,7 @@ async function handleSignals(req, res) {
     const log = Array.isArray(got[LOG_KEY]) ? got[LOG_KEY] : [];
     const nameOf = {};
     FIXED_UNIVERSE.concat(INVERSE_ETF ? [INVERSE_ETF] : []).forEach((u) => { if (u && u.symbol) nameOf[u.symbol] = u.name; });
-    const rows = Object.entries(st.bySymbol || {}).map(([symbol, s]) => {
+    const rows = Object.entries(st.bySymbol || {}).filter(([symbol]) => nameOf[symbol]).map(([symbol, s]) => {
       const f = s.flow || null;
       const top = (s.items || [])[0] || null;
       return {
