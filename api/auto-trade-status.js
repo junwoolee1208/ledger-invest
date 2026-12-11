@@ -41,7 +41,7 @@ import {
 } from './_strategies.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { WATCH_KEY, TELEGRAM_KEY, watchScore, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
-import { HEALTH_KEY, tradingDayFn, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
+import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
 import { fetchIndexDaily } from './_bear.js';
 import { JOURNAL_KEY, SIGNAL_SCORE_KEY, recordDay, gradeDays, scoreJournal } from './_signalscore.js'; // 시그널 성적표
 import { GATE_KEY, GATE_FROM, GATE_RULE, gateSince, realizedSince, indexSince, judgeGate } from './_gate.js'; // 전략 합격 기준표
@@ -52,6 +52,8 @@ const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
+import { clipRisk } from './_entryrules.js';
+import { MATCH_KEY, addMatchDay, compareRow, judgeMatch } from './_match.js'; // 실제와 백테스트 비교(매일 밤)
 import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
 } from './_universe.js';
@@ -86,16 +88,6 @@ const MAX_CHANGES = 200;
 function todayKST() {
   const d = new Date(Date.now() + 9 * 60 * 60 * 1000);
   return d.toISOString().slice(0, 10);
-}
-
-function clipRisk(r, fallback) {
-  const f = fallback || { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 };
-  return {
-    positionPct: Math.max(1, Math.min(50, Number(r.positionPct) || f.positionPct)),
-    stopLossPct: Math.max(1, Math.min(50, Number(r.stopLossPct) || f.stopLossPct)),
-    takeProfitPct: Math.max(1, Math.min(200, Number(r.takeProfitPct) || f.takeProfitPct)),
-    maxTradesPerDay: Math.max(1, Math.min(50, Math.round(Number(r.maxTradesPerDay) || f.maxTradesPerDay)))
-  };
 }
 
 
@@ -2195,6 +2187,7 @@ async function handleUsage(req, res) {
    daily       GET : 마지막 하루 요약과 2주 안의 경제 일정
    gate-run    GET : 밤에 한 번(분봉이 채워진 뒤) — 켜진 전략의 합격 기준 계산
    gate        GET : 합격 기준표
+   match-run   GET : 밤에 한 번 — 실제로 산 종목과 백테스트가 같은지 비교(_match.js)
    모두 AI를 부르지 않고, 매매에도 영향을 주지 않아요. */
 async function holdRun(name, sec) { return (await kvCommand(['SET', 'lock:' + name, '1', 'NX', 'EX', String(sec)])) === 'OK'; }
 async function handleDailyClose(req, res) {
@@ -2271,6 +2264,40 @@ async function handleDaily(req, res) {
   const d = got[DAILY_KEY] || {};
   res.status(200).json({ ok: true, last: d.last || null, events: upcoming(d.earnings, Date.now(), Date.now() + 35 * 86400000).slice(0, 8) });
 }
+async function callBacktest(path, ms) {
+  try { const r = await fetch(SITE_URL + '/api/backtest?' + path, { signal: AbortSignal.timeout(ms) }); return r.ok ? await r.json() : null; } catch (e) { return null; }
+}
+// 백테스트용 과거 가격을 오늘 것까지 준비해요(이미 받은 건 다시 안 받아요).
+async function prepareBars(t0, limitMs) {
+  for (let b = 0, n = 1; b < n && b < 12; b++) {
+    const d = Date.now() - t0 < limitMs ? await callBacktest('mode=strategy-prep&batch=' + b, 20_000) : null;
+    if (!d || !d.ok) return false;
+    n = d.batches;
+  }
+  return true;
+}
+// 마지막 거래일에 실제로 산 종목·시각과 백테스트를 비교해 저장하고, 어긋나면 점검표·홈 알림에 바로 보이게 해요.
+async function handleMatchRun(req, res) {
+  try {
+    if (!(await holdRun('match', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    const t0 = Date.now(), got = await kvMGetJson([KR_HOLIDAYS_KEY, MATCH_KEY, CONFIG_KEY]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    if (!(got[CONFIG_KEY] || {}).enabled) { res.status(200).json({ ok: true, skipped: 'off', message: '자동매매가 꺼져 있어요.' }); return; }
+    const date = lastClosedDay(t0, tradingDayFn((got[KR_HOLIDAYS_KEY] || {}).dates));
+    if (!(await prepareBars(t0, 35_000))) { res.status(503).json({ error: '과거 가격을 준비하지 못했어요.' }); return; }
+    const d = await callBacktest('mode=reconcile&date=' + date, Math.max(5000, 55_000 - (Date.now() - t0)));
+    if (!d || !d.ok) { res.status(503).json({ error: '백테스트를 돌리지 못했어요.' }); return; }
+    // 분봉이 없으면 산 시각을 비교할 수 없어요. 계좌를 되돌리지 못했을 때도 멀쩡한데 어긋나 보여서 저장하지 않아요.
+    if (!d.hasMinutes || !d.fromAccount) { res.status(200).json({ ok: true, skipped: d.hasMinutes ? 'account' : 'minutes', date }); return; }
+    const state = addMatchDay(got[MATCH_KEY], date, d.rows.map((r) => compareRow(r)), Date.now());
+    if (!(await kvSetJson(MATCH_KEY, state))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+    await refreshMatchItem(state);
+    res.status(200).json({ ok: true, date, ms: Date.now() - t0, rows: state.days[0].rows, judge: judgeMatch(state) });
+  } catch (e) {
+    console.error('auto-trade-status.js(match-run) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
 async function handleGateRun(req, res) {
   try {
     if (!(await holdRun('gate', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
@@ -2289,13 +2316,7 @@ async function handleGateRun(req, res) {
     list.forEach((s) => { s.real = realizedSince(months, s.id, s.since); s.market = indexSince(indexRows, s.since); s.sim = null; });
 
     // 같은 기간 백테스트: 과거 가격을 오늘 것까지 준비한 뒤, 시작일이 같은 전략끼리 한 번에 계산해요.
-    const api = async (path, ms) => { try { const r = await fetch(SITE_URL + '/api/backtest?' + path, { signal: AbortSignal.timeout(ms) }); return r.ok ? await r.json() : null; } catch (e) { return null; } };
-    let ready = true;
-    for (let b = 0, n = 1; b < n && b < 12; b++) {
-      const d = Date.now() - t0 < 30_000 ? await api('mode=strategy-prep&batch=' + b, 20_000) : null;
-      if (!d || !d.ok) { ready = false; break; }
-      n = d.batches;
-    }
+    const api = callBacktest, ready = await prepareBars(t0, 30_000);
     if (ready) {
       const groups = {};
       list.filter((s) => s.real.sells > 0).forEach((s) => { (groups[s.since] = groups[s.since] || []).push(s); });
@@ -2367,6 +2388,7 @@ export default async function handler(req, res) {
   if (action === 'daily-close') return handleDailyClose(req, res);
   if (action === 'daily') return handleDaily(req, res);
   if (action === 'gate-run') return handleGateRun(req, res);
+  if (action === 'match-run') return handleMatchRun(req, res);
   if (action === 'gate') return handleGate(req, res);
   return handleConfig(req, res);
 }

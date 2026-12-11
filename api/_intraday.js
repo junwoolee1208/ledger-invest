@@ -109,11 +109,11 @@ export function dayRulesFor(id, daytradeCfg) {
 }
 
 // 분봉 백테스트용 "살까?" 판단(실제 매매와 같은 함수). state: { ranges, touches } (updateIntradayState로 갱신), nowMs: 그날 0시 기준 ms
-// 초단타는 고정 50종목이 모두 "거래대금 상위" 후보라 문턱이 +0.5%예요(auto-trade-check.js isRankCand).
+export const SCALP_MIN_CHANGE_PCT = 0.5; // 초단타: 어제보다 이만큼 오르면 사요
 export function intradayBuySignal(id, q, minutes, state, nowMs, daytradeCfg) {
   switch (id) {
     case 'daytrade': return daytradeSignal(q, normalizeDaytrade(daytradeCfg));
-    case 'scalp': return q.changePct !== null && q.changePct >= 0.5;
+    case 'scalp': return q.changePct !== null && q.changePct >= SCALP_MIN_CHANGE_PCT;
     case 'opening-breakout': return breakoutSignal(q, state);
     case 'vwap-pullback': return pullbackSignal(q, state, nowMs);
     case 'staged-dip': return stagedDipSignal(q, minutes);

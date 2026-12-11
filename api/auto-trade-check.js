@@ -20,20 +20,16 @@ import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
 import { kvGetJson, kvSetJson, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
 import { fetchSymbolHistory, annotateWithFactors, scoreForStrategy, classifyRegimeByDate } from './_backtest-core.js';
 import { normalizeCosts, COST_CONFIG_KEY, planBuy, planSell, positionCostBasis, fetchUsdKrw, REALIZED_KEY_PREFIX } from './_costs.js';
-import { normalizeDaytrade, hhmmToMin, daytradeSignal } from './_daytrade.js';
+import { hhmmToMin } from './_daytrade.js';
 import {
   BASE_RISK, keysFor, STARTING_CASH_US, SWING_MAX_HOLD_DAYS, weekdaysBetween, normalizeHorizon, COMMON_RULES, strategyEnabled,
   enabledMapOf, STRATEGY_IDS, STRATEGY_NAMES, LINEUP_VERSION, LINEUP_DATE, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
+import { STRATEGY_RULES, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
 import { universeCandidates, INVERSE_ETF } from './_universe.js';
 import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields } from './_methods.js';
-import {
-  fetchIndexQuote, marketGate, stagedDipSignal, dipReboundSignal, dipNextDaySignal, inverseSignal, inverseShouldExit,
-  reentryAllowed, REENTRY, DIP_NEXTDAY, INVERSE_RULE, BEAR_TREND_KEY, bearTrendOf, fetchIndexDaily
-} from './_bear.js';
-import {
-  INTRADAY_STATE_KEY, INTRADAY_RULES, DAY_CLOSE_RULES, sizeByVolatility, updateIntradayState, breakoutSignal, pullbackSignal, dayRulesFor
-} from './_intraday.js';
+import { fetchIndexQuote, marketGate, inverseShouldExit, reentryAllowed, REENTRY, BEAR_TREND_KEY, bearTrendOf, fetchIndexDaily } from './_bear.js';
+import { INTRADAY_STATE_KEY, INTRADAY_RULES, DAY_CLOSE_RULES, sizeByVolatility, updateIntradayState, dayRulesFor, intradayBuySignal } from './_intraday.js';
 import {
   LONGTERM_STATE_KEY, MIN_TARGETS, rebalanceDue, indexUpdateDue, planRebalance, fetchLongTermTargets, fetchKospi200
 } from './_longterm.js';
@@ -113,165 +109,38 @@ async function classifyTodayRegime(token, krCandidates, today, cached) {
   return label;
 }
 
-// 거래대금 상위에서 고른 후보인지(관심종목보다 조금 낮은 상승률에서도 삽니다).
-function isRankCand(cand) {
-  return cand.reason.indexOf('거래대금') === 0;
-}
-
-// 전략별 정의 — 매수 트리거(shouldBuy)와 리스크 규칙(risk)이 서로 다릅니다.
-// momentum은 사용자가 설정 화면에서 조절하는 cfg.risk를 그대로 쓰고(기존 동작 유지),
-// 나머지는 "경쟁 비교"가 목적이라 비교 기준이 흔들리지 않도록 고정값(_strategies.js의 BASE_RISK)을 씁니다.
-// baseline(기준선)은 조건 없이 후보를 그대로 사는 전략으로, 다른 전략들이 "그냥 아무거나 사는 것"보다
-// 실제로 나은지를 판단하는 비교 기준(대조군) 역할을 합니다.
+// 전략별 정의 — 여기엔 이름과 "자동매매에서만 필요한 것"만 적어요.
+// 언제 사는지·시장 필터·종목 수·보유 기한·금액·단타 시간 규칙은 전부 _entryrules.js(와 _intraday.js)에 있고 백테스트와 같이 써요.
+// 여기에 조건이나 숫자를 따로 적으면 백테스트가 실제와 다른 종목을 사게 되니 적지 말 것(tests/same-rules.test.mjs가 막아요).
 // horizon: 보유 기간 갈래(day=당일 청산, swing=최대 20거래일, base=비교용).
 // ownRules: 규칙을 사용자 설정이나 코드가 정해서 AI 자동조정·수동 수정 값을 덮어쓰지 않는 전략.
+// krOnly: 미국장은 한국 날짜가 자정에 바뀌어 "오늘 산 종목" 판단이 어긋나서 국내만 하는 전략.
+const DAY = { horizon: 'day', ownRules: true, intraday: true, krOnly: true };
 const STRATEGY_DEFS = [
+  { id: 'momentum', name: '모멘텀(추세 추종)', horizon: 'swing' }, // 금액·손절·익절은 설정 화면의 cfg.risk를 따라요
+  { id: 'pullback', name: '눌림목(과열 회피)', horizon: 'swing' }, // 많이 오른 종목보다 완만하게 움직이기 시작한 종목
+  { id: 'breakout', name: '강한 돌파', horizon: 'swing' }, // 더 강한 상승만 골라 추세를 오래 타요
+  { id: 'reversal', name: '역추세(저가 반등)', horizon: 'swing' }, // 조금 빠진 종목의 단기 반등. 틀리면 빨리 손절
+  { id: 'scalp', name: '초단타(잦은 매매)', horizon: 'day', intraday: true, krOnly: true }, // 문턱이 낮아 자주 사고, 장 마감 전에 모두 팔아요
+  { id: 'selective', name: '신중한 선별(엄격)', horizon: 'swing' }, // 강한 조건에서만, 한 번에 크게
+  { id: 'wideswing', name: '광폭 스윙(길게 보유)', horizon: 'swing' }, // 손절·익절 폭을 넓게 잡아 오래 들고 가요
+  { id: 'baseline', name: '기준선(대조군, 조건 없음)', horizon: 'base' }, // 2026-11-23부터 늘 꺼짐(RETIRED_IDS)
+  // 숫자는 모두 사용자가 "데이트레이딩 설정"에서 정한 값(cfg.daytrade)을 따라요. 그래서 AI 자동조정·수동 수정 대상이 아니에요.
+  { id: 'daytrade', name: '데이트레이딩(당일 청산)', ...DAY },
+  // 손절·익절·금액은 살 때 종목마다 정해요(sizeFor).
+  { id: 'opening-breakout', name: '장 초반 돌파', ...DAY, usesIntradayState: true },
+  { id: 'vwap-pullback', name: '강한 종목 눌림', ...DAY, usesIntradayState: true },
+  // 시가보다 -2~-4% 내려온 종목의 첫 1/3을 사고, 더 떨어지면 매매 방식(나눠 사기)이 나머지를 사요.
+  { id: 'staged-dip', name: '단계별 저점 매수', ...DAY },
+  // 하락장 전략: 크게 빠진 종목이 바닥에서 반등하는 걸 확인하고 사서, 작은 이익에 팔고 당일 정리해요.
+  { id: 'dip-rebound', name: '급락 반등 단타', ...DAY },
+  // 하락장 전략: 어제 크게 빠진 종목이 오늘 버티면 사서 2~5일 들고 가요. 떨어진 "다음에" 사니까 사기 전 밤사이 급락은 피해요.
+  { id: 'dip-nextday', name: '급락 다음날 매수', horizon: 'swing', ownRules: true, krOnly: true, usesDaily: true },
   {
-    id: 'momentum',
-    name: '모멘텀(추세 추종)',
-    horizon: 'swing',
-    getRisk: (cfg) => Object.assign({}, BASE_RISK.momentum, cfg.risk || {}),
-    shouldBuy: (cand, q) => q.changePct !== null && q.changePct >= (isRankCand(cand) ? 1 : 3)
-  },
-  {
-    id: 'pullback',
-    name: '눌림목(과열 회피)',
-    horizon: 'swing',
-    getRisk: () => BASE_RISK.pullback,
-    // 이미 많이 오른 급등주보다, 완만하게 움직이기 시작한(0~2%) 종목을 선호합니다.
-    shouldBuy: (cand, q) => q.changePct !== null && q.changePct > 0 && q.changePct <= 2
-  },
-  {
-    id: 'breakout',
-    name: '강한 돌파',
-    horizon: 'swing',
-    getRisk: () => BASE_RISK.breakout,
-    // 더 강한 상승 모멘텀만 선택하고, 손절/익절 폭도 더 크게 잡아 추세를 오래 태웁니다.
-    shouldBuy: (cand, q) => q.changePct !== null && q.changePct >= (isRankCand(cand) ? 4 : 6)
-  },
-  {
-    id: 'reversal',
-    name: '역추세(저가 반등)',
-    horizon: 'swing',
-    getRisk: () => BASE_RISK.reversal,
-    // 최근 하락폭이 있는(-2%~-6%) 종목의 단기 반등을 노립니다. 실패 시 빨리 손절하도록 폭을 좁게 잡습니다.
-    shouldBuy: (cand, q) => q.changePct !== null && q.changePct <= -2 && q.changePct >= -6
-  },
-  {
-    id: 'scalp',
-    name: '초단타(잦은 매매)',
-    horizon: 'day',
-    // 잦게 사고파는 전략이라 단타로 옮겼어요. 사는 조건은 그대로이고 장 마감 전에 모두 팔아요.
-    // 미국장은 한국 날짜가 자정에 바뀌어서 "오늘 산 종목" 판단이 어긋나므로, 다른 단타처럼 국내만 해요.
-    intraday: true,
-    krOnly: true,
-    dayRules: () => DAY_CLOSE_RULES,
-    getRisk: () => BASE_RISK.scalp,
-    // 문턱을 낮춰 자주 매매하고, 손절/익절 폭도 아주 좁게 잡아 빠르게 치고 빠집니다.
-    shouldBuy: (cand, q) => q.changePct !== null && q.changePct >= (isRankCand(cand) ? 0.5 : 1.5)
-  },
-  {
-    id: 'selective',
-    name: '신중한 선별(엄격)',
-    horizon: 'swing',
-    getRisk: () => BASE_RISK.selective,
-    // 아주 강한 조건에서만 매매하되, 한 번 살 때 비중을 크게 실어(8%) 소수 정예로 갑니다.
-    shouldBuy: (cand, q) => q.changePct !== null && q.changePct >= (isRankCand(cand) ? 2.5 : 4)
-  },
-  {
-    id: 'wideswing',
-    name: '광폭 스윙(길게 보유)',
-    horizon: 'swing',
-    getRisk: () => BASE_RISK.wideswing,
-    // 모멘텀과 매수 조건은 비슷하지만, 손절/익절 폭을 훨씬 넓게 잡아 추세를 오래 들고 갑니다.
-    shouldBuy: (cand, q) => q.changePct !== null && q.changePct >= (isRankCand(cand) ? 1.5 : 3)
-  },
-  {
-    id: 'baseline',
-    name: '기준선(대조군, 조건 없음)',
-    horizon: 'base',
-    getRisk: () => BASE_RISK.baseline,
-    // 등락률 조건 없이 후보에 오르면 그냥 삽니다 — 다른 전략들이 "무조건 사는 것"보다 실제로 나은지 비교하는 대조군.
-    shouldBuy: () => true
-  },
-  {
-    id: 'daytrade',
-    name: '데이트레이딩(당일 청산)',
-    // 다른 전략은 며칠씩 들고 가는 "스윙"이고, 이 전략만 하루 안에 사고팔고 장 마감 전에 전부 정리합니다.
-    // 국내 종목만 지원(미국장은 한국 시간 밤이라 우선 국내로 검증).
-    // 모든 숫자(사는 조건·시간·손절/익절·손실한도·매수 횟수)는 사용자가 "데이트레이딩 설정"에서 정한 값(cfg.daytrade)을 따르고,
-    // 기본값은 _daytrade.js에 있어요. 그래서 AI 자동조정·수동 수정 대상에서는 빠집니다(설정이 한 곳에서만 바뀌도록).
-    horizon: 'day',
-    ownRules: true,
-    intraday: true,
-    krOnly: true,
-    dayRules: (cfg) => normalizeDaytrade(cfg.daytrade),
-    getRisk: (cfg) => {
-      const s = normalizeDaytrade(cfg.daytrade);
-      return { positionPct: s.positionPct, stopLossPct: s.stopLossPct, takeProfitPct: s.takeProfitPct, maxTradesPerDay: s.maxBuysPerDay };
-    },
-    // 전일 종가가 아니라 "오늘 시가 대비" 정해둔 범위만큼 오르고, 오늘 고가에서 많이 밀리지 않은(버티는) 종목만 삽니다.
-    // 전일 대비 너무 급등한 종목은 상한가 근처라 변동이 커서 피합니다.
-    // 판단 함수는 분봉 백테스트와 같이 쓰려고 _daytrade.js(daytradeSignal)로 옮겼어요.
-    shouldBuy: (cand, q, cfg) => daytradeSignal(q, normalizeDaytrade(cfg.daytrade))
-  },
-  ...[
-    // 시간 규칙(장 초반 돌파는 09:45부터 등)은 분봉 백테스트와 같이 쓰려고 _intraday.js(dayRulesFor)에 모았어요.
-    { id: 'opening-breakout', name: '장 초반 돌파', rules: dayRulesFor('opening-breakout'), signal: (q, cfg) => breakoutSignal(q, cfg._intraday) },
-    { id: 'vwap-pullback', name: '강한 종목 눌림', signal: (q, cfg) => pullbackSignal(q, cfg._intraday, Date.now()) }
-  ].map((d) => ({
-    id: d.id,
-    name: d.name,
-    horizon: 'day',
-    ownRules: true,
-    intraday: true,
-    krOnly: true,
-    usesIntradayState: true,
-    maxPositions: INTRADAY_RULES.maxPositions,
-    dayRules: () => d.rules || INTRADAY_RULES,
-    // 손절·익절·금액은 살 때 종목마다 정해요(sizeFor). 아래 값은 그 값이 없는 예외 상황의 안전한 기본값이에요.
-    getRisk: () => ({ positionPct: 10, stopLossPct: 2, takeProfitPct: 4, maxTradesPerDay: INTRADAY_RULES.maxBuysPerDay }),
-    sizeFor: sizeByVolatility,
-    shouldBuy: (cand, q, cfg) => d.signal(q, cfg)
-  })),
-  {
-    id: 'staged-dip',
-    name: '단계별 저점 매수',
-    // 시가보다 -2~-4% 내려온 종목의 첫 1/3을 사고, 더 떨어지면 매매 방식(나눠 사기)이 나머지를 사요. 반등하면 나눠 팔고 당일 정리해요.
-    horizon: 'day', ownRules: true, intraday: true, krOnly: true, gate: 'dip', maxPositions: 4,
-    dayRules: () => dayRulesFor('staged-dip'),
-    getRisk: () => BASE_RISK['staged-dip'],
-    shouldBuy: (cand, q, cfg) => stagedDipSignal(q, cfg._minutes)
-  },
-  {
-    id: 'dip-rebound',
-    name: '급락 반등 단타',
-    // 하락장 전략: 크게 빠진 종목이 바닥에서 반등하는 걸 확인하고 사서, 작은 이익에 팔고 당일 정리해요.
-    horizon: 'day', ownRules: true, intraday: true, krOnly: true, gate: 'bear', maxPositions: 3,
-    dayRules: () => dayRulesFor('dip-rebound'),
-    getRisk: () => ({ positionPct: 10, stopLossPct: 2, takeProfitPct: 3, maxTradesPerDay: 4 }),
-    sizeFor: sizeByVolatility,
-    shouldBuy: (cand, q, cfg) => dipReboundSignal(q, cfg._minutes)
-  },
-  {
-    id: 'dip-nextday',
-    name: '급락 다음날 매수',
-    // 하락장 전략: 어제 크게 빠진 종목이 오늘 버티면 사서 2~5일 들고 가요. 떨어진 "다음에" 사니까 사기 전 밤사이 급락은 피해요.
-    horizon: 'swing', ownRules: true, krOnly: true, gate: 'dip', usesDaily: true, maxPositions: 5, maxHoldDays: DIP_NEXTDAY.maxHoldDays,
-    getRisk: () => BASE_RISK['dip-nextday'],
-    shouldBuy: (cand, q, cfg) => dipNextDaySignal(q, cfg._daily && cfg._daily[cand.symbol], cfg._minutes)
-  },
-  {
-    id: 'inverse',
-    name: '인버스 ETF(하락장)',
-    // 하락장 전략: 시장이 떨어질수록 오르는 상품을 사요. 하락장이 끝나면 팔고, 여러 날 들고 갈 수 있어요.
+    // 하락장 전략: 시장이 떨어질수록 오르는 상품을 사요. 느린 하락장 판단(_bear.js bearTrendOf)으로 사고팔아요.
     // 50종목 밖의 예외 상품이라 후보를 따로 줘요. 시장이 빠질수록 버는 상품이라 "위험 줄이기(절반 매도)"는 하지 않아요.
-    horizon: 'swing', ownRules: true, krOnly: true, gate: 'none', etf: true, noRiskCut: true, maxPositions: 1,
-    maxHoldDays: INVERSE_RULE.maxHoldDays,
+    id: 'inverse', name: '인버스 ETF(하락장)', horizon: 'swing', ownRules: true, krOnly: true,
     candidates: () => [Object.assign({ reason: '하락장 대비(인버스)' }, INVERSE_ETF)],
-    getRisk: () => BASE_RISK.inverse,
-    // 느린 하락장 판단(코스피200 60일 평균 아래 + 20일 -5% 이하, 어제 종가 기준)으로 사고 팔아요(_bear.js bearTrendOf).
-    shouldBuy: (cand, q, cfg) => inverseSignal(cfg._bearTrend),
     exitSignal: (cfg) => inverseShouldExit(cfg._bearTrend)
   }
 ];
@@ -308,10 +177,23 @@ function ruleDefOf(c) {
   };
 }
 
-// 시장 필터 종류(_bear.js marketGate): 오르는 장 단타는 'up', 며칠 들고 가는 전략은 'swing'(하락장이면 쉼),
-// 떨어진 종목을 사는 전략은 'dip', 기준선은 비교를 위해 'none'(조건 없음). 새 전략은 위 정의에 직접 적었어요.
-const GATE_OF = { momentum: 'swing', pullback: 'swing', breakout: 'swing', reversal: 'dip', selective: 'swing', wideswing: 'swing', baseline: 'none' };
-STRATEGY_DEFS.forEach((d) => { if (!d.gate) d.gate = GATE_OF[d.id] || 'up'; });
+// 사는 조건·시장 필터·종목 수·보유 기한·금액은 _entryrules.js 한 곳에서 가져와요(백테스트와 같은 값).
+// 사는 조건도 공용 함수(단타는 intradayBuySignal, 나머지는 swingBuySignal)를 그대로 써요. 여기에 조건을 따로 적으면 백테스트와 어긋나니 적지 말 것.
+STRATEGY_DEFS.forEach((d) => {
+  const r = STRATEGY_RULES[d.id];
+  d.gate = r.gate;
+  if (r.maxPositions) d.maxPositions = r.maxPositions;
+  if (r.maxHoldDays) d.maxHoldDays = r.maxHoldDays;
+  if (r.etf) d.etf = true;
+  if (r.noRiskCut) d.noRiskCut = true;
+  if (r.sizeVol) d.sizeFor = sizeByVolatility;
+  d.getRisk = (cfg) => (d.id === 'momentum' ? Object.assign(baseRiskOf('momentum'), cfg.risk || {}) : baseRiskOf(d.id, cfg.daytrade));
+  if (r.day) {
+    d.dayRules = (cfg) => dayRulesFor(d.id, cfg.daytrade);
+    d.shouldBuy = (cand, q, cfg) => intradayBuySignal(d.id, q, cfg._minutes, cfg._intraday, Date.now(), cfg.daytrade);
+  } else d.shouldBuy = (cand, q, cfg) => swingBuySignal(d.id, q, { daily: cfg._daily && cfg._daily[cand.symbol], minutes: cfg._minutes, trend: cfg._bearTrend });
+});
+export { STRATEGY_DEFS }; // 시험(tests/same-rules.test.mjs)에서 백테스트와 같은지 확인할 때 써요
 
 
 function todayKST() {
@@ -398,16 +280,6 @@ async function explainStopLoss(ctx, apiKey) {
 
   const ai = await askClaude({ feature: 'stoploss-reason', prompt, maxTokens: 2000, timeoutMs: 15_000 });
   return ai.ok ? ai.text : null;
-}
-
-function clipRisk(r, fallback) {
-  const f = fallback || { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 };
-  return {
-    positionPct: Math.max(1, Math.min(50, Number(r.positionPct) || f.positionPct)),
-    stopLossPct: Math.max(1, Math.min(50, Number(r.stopLossPct) || f.stopLossPct)),
-    takeProfitPct: Math.max(1, Math.min(200, Number(r.takeProfitPct) || f.takeProfitPct)),
-    maxTradesPerDay: Math.max(1, Math.min(50, Math.round(Number(r.maxTradesPerDay) || f.maxTradesPerDay)))
-  };
 }
 
 // ---- 학습하는 자동조정 (규칙은 _learning.js) ----
@@ -1013,20 +885,6 @@ async function closeDisabledStrategies(cfg, saved, fetchQuote, today, log, costs
 // 실제 매매 규칙 모양({positionPct, stopLossPct, takeProfitPct, maxTradesPerDay})으로 옮깁니다.
 // trailing 청산은 이 봇의 손절/익절 로직이 아직 못 쫓아가서, 트레일링폭을 손절폭으로 쓰고 익절폭은
 // 넉넉하게(트레일링폭의 2.5배) 잡는 근사치로 처리해요 — 완벽히 같진 않지만 안전하게 작동은 해요.
-function evolvedRiskFrom(strategy) {
-  const sizing = strategy.sizing || {};
-  const exit = strategy.exit || {};
-  const raw = exit.type === 'trailing'
-    ? { stopLossPct: exit.trailingPct, takeProfitPct: (exit.trailingPct || 8) * 2.5 }
-    : { stopLossPct: exit.stopLossPct, takeProfitPct: exit.takeProfitPct };
-  return clipRisk({
-    positionPct: sizing.positionPct,
-    stopLossPct: raw.stopLossPct,
-    takeProfitPct: raw.takeProfitPct,
-    maxTradesPerDay: sizing.maxPositions
-  }, { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 });
-}
-
 // 진화형 전략의 매수 판단에 필요한 "오늘까지의" 팩터 점수를 후보 종목마다 계산해둡니다.
 // (국내 종목만 지원 — 진화형 탐색 자체가 국내 일봉 데이터로만 돌아가기 때문)
 // 후보가 늘어도 하루 첫 실행이 30초 제한에 걸리지 않게, 한 종목씩이 아니라 5개씩 나눠서 받아요.

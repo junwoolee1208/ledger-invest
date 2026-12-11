@@ -29,7 +29,8 @@ import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
 import { METHODS_KEY } from './_methods.js';
 import { prepareData, simulateStrategy, searchMethods, walkForward, benchmarks, SIM_STRATEGY_IDS, SIM_NOTES } from './_strategy-sim.js';
 import { normalizeRule, describeRule } from './_rules.js';
-import { strategyEnabled } from './_strategies.js';
+import { strategyEnabled, keysFor, OWN_SETTINGS_IDS, WEIGHT_BASED_IDS } from './_strategies.js';
+import { startOfDay } from './_match.js'; // 실제와 맞춰보기: 그날 아침 계좌 되돌리기
 import { fetchIndexDaily } from './_bear.js';
 import {
   MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY,
@@ -824,6 +825,7 @@ async function loadSimInputs() {
   // 실제 매매와 같은 숫자: 모멘텀은 설정의 손절/익절, 자동조정 값이 있으면 그 위에 덮어써요.
   const riskOverrides = {};
   Object.keys(overrides || {}).forEach((id) => {
+    if (OWN_SETTINGS_IDS.includes(id) || WEIGHT_BASED_IDS.includes(id)) return; // 실제 매매도 이 전략들엔 자동조정 값을 안 써요
     const o = overrides[id] || {};
     riskOverrides[id] = {};
     ['positionPct', 'stopLossPct', 'takeProfitPct', 'maxTradesPerDay'].forEach((f) => { if (typeof o[f] === 'number') riskOverrides[id][f] = o[f]; });
@@ -1153,12 +1155,17 @@ async function handleReconcile(req, res) {
     const ids = new Set(dayLog.map((e) => e.strategy).filter((id) => isKnownId(id, input)));
     if (cfg) SIM_STRATEGY_IDS.forEach((id) => { if (strategyEnabled(cfg, id) && id !== 'evolved') ids.add(id); });
     const kstHm = (ts) => { const d = new Date(ts + 9 * 3600 * 1000); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
+    // 그날이 마지막 매매일이면, 그날 아침 실제 계좌(들고 있던 종목·남은 돈)에서 시작해요. 더 옛날은 계좌를 되돌릴 수 없어 빈 계좌로 해요.
+    const isLast = !(log || []).some((e) => e.market === 'KR' && e.date > date);
+    const acctKeys = isLast ? [].concat(...Array.from(ids).map((id) => { const k = keysFor(id, 'KR'); return [k.positionsKey, k.cashKey]; })) : [];
+    const acct = acctKeys.length ? await kvMGetJson(acctKeys) : null;
     const rows = Array.from(ids).map((id) => {
       const ro = ruleOptsFor(id, input, null);
       if (ro && ro.error) return null;
-      const sim = simulateStrategy(id, data, [ymd], Object.assign({}, input.opts, { keepTrades: true, recordBuys: true }, ro || {}));
+      const mine = dayLog.filter((e) => e.strategy === id), k = keysFor(id, 'KR');
+      const startState = acct ? startOfDay(acct[k.positionsKey], acct[k.cashKey], mine, date, k.startingCash) : null;
+      const sim = simulateStrategy(id, data, [ymd], Object.assign({}, input.opts, { keepTrades: true, recordBuys: true, startState }, ro || {}));
       if (sim.skipped) return null;
-      const mine = dayLog.filter((e) => e.strategy === id);
       const aBuys = mine.filter((e) => e.side === 'BUY' && !e.add).map((e) => ({ symbol: e.symbol, name: e.name, time: kstHm(e.ts), price: e.price }));
       const aSells = mine.filter((e) => e.side !== 'BUY');
       const sBuys = (sim.buyLog || []).map((b) => ({ symbol: b.symbol, time: toHm(b.t), price: b.price }));
@@ -1172,11 +1179,11 @@ async function handleReconcile(req, res) {
       };
     }).filter(Boolean).sort((a, b) => (b.actual.buys.length + b.sim.buys.length) - (a.actual.buys.length + a.sim.buys.length));
     res.status(200).json({
-      ok: true, date, hasMinutes: !!(data.minute && data.minute.size), rows,
+      ok: true, date, hasMinutes: !!data.minute && FIXED_UNIVERSE.filter((u) => data.minute.has(u.symbol, ymd)).length >= FIXED_UNIVERSE.length * 0.8, rows, fromAccount: !!acct,
       names: Object.fromEntries(FIXED_UNIVERSE.map((u) => [u.symbol, u.name]).concat([[INVERSE_ETF.symbol, INVERSE_ETF.name]])),
       notes: [
         ...(date < '2026-12-11' ? ['종목 목록을 12월 11일에 새로 골랐어요. 그전 날짜는 당시엔 없던 종목이 백테스트 쪽에 섞일 수 있어요.'] : []),
-        '백테스트는 그날 아침 빈 계좌에서 시작해요. 스윙은 실제 계좌에 이미 들고 있던 종목 수·현금 때문에 산 종목이 다를 수 있어요.',
+        acct ? '백테스트도 그날 아침 실제 계좌(들고 있던 종목·남은 돈)에서 시작했어요.' : '백테스트는 그날 아침 빈 계좌에서 시작해요. 스윙은 실제 계좌에 이미 들고 있던 종목 수·현금 때문에 산 종목이 다를 수 있어요.',
         '실제 매매는 1분마다 코스피200을 보고, 백테스트는 5분 묶음 분봉과 코스피 분봉으로 판단해서 시각이 몇 분 다를 수 있어요.',
         '그날 분봉은 이 PC의 toss-sync가 장 마감 뒤 올린 다음부터 볼 수 있어요.'
       ]

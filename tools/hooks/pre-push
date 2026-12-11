@@ -1,0 +1,5 @@
+#!/bin/sh
+# GitHub에 올리기(=사이트 배포) 직전에 시험을 돌려요. 하나라도 실패하면 올라가지 않아요.
+# 켜는 법(컴퓨터마다 한 번): git config core.hooksPath tools/hooks
+echo "배포 전 시험을 돌리는 중..."
+npm test --silent || { echo "시험에 실패해서 올리지 않았어요. 위에 나온 이유를 고친 뒤 다시 올려 주세요."; exit 1; }

@@ -25,6 +25,9 @@
   - `_kis.js` KIS 토큰 발급·KV 공유 캐시, `_kv.js` Vercel KV 헬퍼, `_costs.js` 수수료·세금,
     `_sentiment.js` 뉴스 긍정/부정 점수, `_backtest-core.js` / `_evolve-core.js` 백테스트·진화 탐색 로직
   - `_ai.js` 모든 AI 호출(모델 선택·사용량·예산·실패 기록), `_chat.js` AI 상담 대화 엔진(도구 사용 반복)
+  - `_entryrules.js` **전략 규칙 한 곳**: 사는 조건·시장 필터·종목 수·보유 기한·금액. 자동매매와 백테스트가 모두 여기서 읽는다
+  - `_match.js` 실제 매매와 백테스트가 같은 종목을 비슷한 시각에 샀는지 매일 밤 비교(23시대 `match-run`), 어긋나면 기능 점검표·홈에 알림. AI 안 씀·매매에 영향 없음.
+    백테스트 계산을 고치면 `MATCH_SINCE`를 다음 거래일로 올린다
   - `_strategies.js` 전략 이름·기본 규칙·가상계좌 키, `_daytrade.js` 단타 설정, `_ledger.js` 날짜별 손익 장부
   - `_learning.js` 학습하는 자동조정 규칙, `_scorecard.js` 채점표 계산, `_deepeval.js` 주간 AI 심층 평가서
   - `_picks.js` 종목 고르기 규칙·기록·성적표, `_reset.js` 모든 전략 초기화
@@ -41,6 +44,7 @@
   - `_healthcheck.js` 기능 점검표: 평일 밤 크론(`action=health-run`)이 기능마다 정상/확인 필요/고장을 매기고, 한 달에 한 번 안 쓰는 기능·도움 안 되는 기능을 돌아보게 알림. AI 안 씀, 기능을 자동으로 끄지 않음.
     **새 기능을 만들면 여기에도 한 줄 등록한다**(`checkStored`/`PROBES`=작동 확인, `USE_LIST`=쓰는지 확인). 사용자가 "월간 점검해줘"라고 하면 `action=health` 결과와 코드를 보고 고칠 것·합칠 것·뺄 것을 제안한다(빼는 결정은 사용자)
   - `_rules.js` 코드 없이 조립한 전략(조건 블록)의 검사·판단(`ruleSignal`)·설명 — 커스텀 전략 목록에 `type:'rule'`로 저장
+- `tests/` — 자동 시험(`npm test`, 몇 초). `tools/hooks/pre-push`가 올리기 직전에 돌려서 실패하면 올라가지 않는다(컴퓨터마다 한 번 `git config core.hooksPath tools/hooks`)
 - `tools/install-daily-task.ps1` — 평일 16:10에 `toss-sync all`을 돌리는 윈도우 예약 작업 등록(작업 이름 `LEDGER Toss data`)
 - `tools/toss-sync.mjs` — **사용자 PC에서 실행**하는 토스증권 데이터 받기·올리기 프로그램(Vercel 함수 아님). 설정은 `tools/toss.env`(GitHub에 안 올라감)
 - 데이터 저장: Vercel KV(Upstash Redis). 로그인: Firebase Authentication.
@@ -86,6 +90,7 @@
 - 인버스는 느린 하락장 판단(`_bear.js` `bearTrendOf`: 코스피200 어제 종가가 60일 평균 아래 + 20일 -5% 이하)으로 사고, 풀리면 판다. 엔진은 하루 한 번 계산해 `BEAR_TREND_KEY`에 두고, 백테스트도 같은 함수(`bearTrendSeries`)를 쓴다.
   장중에 빠질 때 바로 사는 빠른 판단은 과거 시험에서 손해였다("피해야 할 전략" 목록 참고).
 - 모든 전략 공통 안전장치는 `COMMON_RULES`(하루 손실 1.5%, 스윙 보유 30%, 장 마감 전 위험 줄이기)이고, 시장 필터는 `_bear.js`의 `marketGate`다.
+- "언제 살지"와 전략 숫자는 `_entryrules.js`(단타 판단은 `_intraday.js`)에만 적는다. `auto-trade-check.js`나 `_strategy-sim.js`에 조건·숫자를 다시 적지 말 것(`tests/same-rules.test.mjs`가 막는다).
 - "어떻게 사고팔지"는 `_methods.js`에 있고 자동매매와 백테스트가 같이 쓴다. 매매 방식 계산을 한쪽에만 따로 만들지 말 것.
 - 단타의 "살까?" 판단·시간 규칙은 `_intraday.js`의 `intradayBuySignal`/`dayRulesFor`(데이트레이딩은 `_daytrade.js`의 `daytradeSignal`)에 있고, 분봉 백테스트도 같은 함수를 쓴다.
 - 국내 휴장일은 `market:kr-holidays`(토스 장 운영 달력)로 걸러서 자동매매가 쉰다.
@@ -118,5 +123,7 @@
   - JS 파일: `node --check api/파일명.js`
   - `index.html`의 스크립트는 `<script>` 내용을 따로 떼어 `node --check`로 확인한다.
   - (Node.js가 설치되어 있지 않으면 그 사실을 사용자에게 알린다.)
+- **오류를 고칠 땐 재발하지 않게 고친다**(사용자 요청 2026-12-11): 원인을 증거로 확인 → 같은 실수가 다른 곳에도 있는지 찾기 → 그 오류를 잡는 시험을 `tests/`에 추가하거나 기능 점검표에 등록 → "원인 / 고친 것 / 재발 방지"로 보고.
+- 푸시 전에 `npm test`를 통과해야 한다. 시험을 건너뛰고(`--no-verify`) 올리지 말 것.
 - **푸시 전에는 바뀐 내용을 요약해서 보여준다.**
 - 코드 주석은 기존처럼 한국어로, 왜 그렇게 했는지 위주로 단다.

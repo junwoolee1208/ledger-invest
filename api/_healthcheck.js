@@ -17,6 +17,7 @@ import { FIXED_UNIVERSE } from './_universe.js';
 import { SIGNAL_SCORE_KEY } from './_signalscore.js';
 import { DAILY_KEY } from './_daily.js';
 import { GATE_KEY } from './_gate.js';
+import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf } from './_strategies.js';
 
@@ -53,7 +54,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
+  SIGNALS_KEY, WATCH_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -120,6 +121,7 @@ export function checkStored(got, aiUsage, env, now) {
   if (!gt && last <= NEW_SINCE) add('gate', '정리', '전략 합격 기준표', 'idle', `${md(NEW_SINCE)}에 처음 시작해요`);
   else if (!gt || behind(gt.date) >= 2) add('gate', '정리', '전략 합격 기준표', 'warn', gt ? `${md(gt.date)} 값이에요` : '계산한 기록이 없어요'); // 점검보다 늦게 돌아서 하루 늦은 건 정상
   else add('gate', '정리', '전략 합격 기준표', 'ok', `${md(gt.date)}에 계산했어요`);
+  items.push(matchItem(got[MATCH_KEY], last, behind));
   const evLeft = Math.round((LAST_FIXED_AT - now) / 86400000);
   add('events', '정리', '경제 일정표', evLeft < 0 ? 'bad' : evLeft < 30 ? 'warn' : 'ok', `${iso(LAST_FIXED_AT)}까지 있어요` + (evLeft < 30 ? '. 클로드에게 "경제 일정 채워줘"라고 해 주세요' : ''));
   const okAt = (got[AI_LAST_OK_KEY] || {}).at || 0, err = got[AI_LAST_ERROR_KEY];
@@ -132,6 +134,25 @@ export function checkStored(got, aiUsage, env, now) {
   else add('ai', '뉴스·AI', 'AI 연결', 'ok', `이번 달 ${aiUsage.totalCalls}번, $${usd.toFixed(2)}`);
   add('dart', '뉴스·AI', '회사 공시(DART)', env.dart ? 'ok' : 'idle', env.dart ? '켜져 있어요' : '선택 기능 — Vercel에 DART_API_KEY를 넣으면 켜져요');
   return items;
+}
+
+// 백테스트가 실제 매매와 같은 종목을 사는지(_match.js). 밤 점검보다 늦게 돌아서 하루 늦은 건 정상이에요.
+function matchItem(m, last, behind) {
+  const it = (status, note) => ({ id: 'match', group: '자동매매', name: '실제와 백테스트 비교', status, note, home: true });
+  const day = m && m.days && m.days[0];
+  if (!day && last <= MATCH_SINCE) return it('idle', `${md(MATCH_SINCE)}에 처음 시작해요`);
+  if (!day || behind(day.date) >= 2) return it('warn', day ? `${md(day.date)} 뒤로 비교하지 못했어요` : '비교한 기록이 없어요');
+  const j = judgeMatch(m);
+  return it(j.status === 'wait' ? 'ok' : j.status, j.note);
+}
+// 비교는 밤 점검(22시대)보다 늦게 끝나서, 어긋남을 하루 늦게 알리지 않게 점검표의 이 줄만 바로 고쳐요.
+export async function refreshMatchItem(state) {
+  const got = await kvMGetJson([HEALTH_KEY]), h = got && got[HEALTH_KEY];
+  if (!h || !Array.isArray(h.items)) return false;
+  const item = matchItem(state, state.days[0].date, () => 0);
+  h.items = h.items.filter((x) => x.id !== 'match').concat(item);
+  if (h.log && h.log[0]) ['bad', 'warn'].forEach((s) => { h.log[0][s] = (h.log[0][s] || []).filter((x) => x !== 'match').concat(item.status === s ? ['match'] : []); });
+  return kvSetJson(HEALTH_KEY, h);
 }
 
 /* ---------------- 2) 실제로 불러 보기 ---------------- */

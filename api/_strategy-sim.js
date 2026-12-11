@@ -25,12 +25,13 @@
 
 import { annotateWithFactors, classifyRegimeByDate, scoreForStrategy } from './_backtest-core.js';
 import { DEFAULT_COSTS, planBuy, planSell } from './_costs.js';
-import { BASE_RISK, COMMON_RULES, SWING_MAX_HOLD_DAYS, STRATEGY_NAMES } from './_strategies.js';
+import { COMMON_RULES, STRATEGY_NAMES, weekdaysBetween } from './_strategies.js';
 import { normalizeDaytrade } from './_daytrade.js';
 import { methodOf, levelsOf, firstBuyShare, newPositionFields, applyAdd, describeMethod, methodGrid } from './_methods.js';
 import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
-import { isBearRegime, DIP_NEXTDAY, dipNextDaySignal, INVERSE_RULE, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
-import { dayRulesFor, intradayBuySignal, sizeByVolatility, updateIntradayState } from './_intraday.js';
+import { isBearRegime, DIP_NEXTDAY, dipNextDaySignal, inverseSignal, inverseShouldExit, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
+import { STRATEGY_RULES, maxHoldOf, baseRiskOf, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(자동매매와 공용)
+import { dayRulesFor, intradayBuySignal, SCALP_MIN_CHANGE_PCT, sizeByVolatility, updateIntradayState } from './_intraday.js';
 import { hhmmToMin } from './_daytrade.js';
 import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL } from './_minute-data.js';
 import { ruleSignal, ruleDayRules } from './_rules.js';
@@ -38,6 +39,7 @@ import { ruleSignal, ruleDayRules } from './_rules.js';
 export const SIM_STRATEGY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'momentum', 'evolved',
   'dip-rebound', 'dip-nextday', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
 
+const isoOf = (ymd) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
 const r2 = (v) => Math.round(v * 100) / 100;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -106,7 +108,7 @@ function entrySpec(id, b, ctx) {
       const level = b.open * (1 + dt.minFromOpenPct / 100);
       return chgAt(level) <= dt.maxChangePct ? { level, dir: 'up' } : null;
     }
-    case 'scalp': return { level: pc * 1.005, dir: 'up', allowOpen: true };
+    case 'scalp': return { level: pc * (1 + SCALP_MIN_CHANGE_PCT / 100), dir: 'up', allowOpen: true };
     case 'opening-breakout': {
       const lift = Math.max(1, 0.3 * (b.avgRange || 3));
       const level = b.open * (1 + lift / 100);
@@ -136,12 +138,6 @@ function entrySpec(id, b, ctx) {
       if (typeof b.d1 !== 'number' || b.d1 > DIP_NEXTDAY.maxD1) return null;
       return b.close >= b.open && b.close >= b.low * DIP_NEXTDAY.bounce && chgAt(b.close) >= DIP_NEXTDAY.minChangePct ? { atClose: true } : null;
     }
-    case 'momentum': return { level: pc * 1.01, dir: 'up', allowOpen: true };
-    case 'pullback': return chgAt(b.open) <= 2 ? { level: pc * 1.001, dir: 'up', allowOpen: true, maxPrice: pc * 1.02 } : null;
-    case 'breakout': return { level: pc * 1.04, dir: 'up', allowOpen: true };
-    case 'reversal': return { level: pc * 0.98, dir: 'down', allowOpen: true, minPrice: pc * 0.94 };
-    case 'selective': return { level: pc * 1.025, dir: 'up', allowOpen: true };
-    case 'wideswing': return { level: pc * 1.015, dir: 'up', allowOpen: true };
     case 'baseline': return { atOpen: true };
     case 'evolved': {
       const s = ctx.evolved;
@@ -151,14 +147,22 @@ function entrySpec(id, b, ctx) {
     case 'inverse': {
       // 어제 종가 기준 느린 하락장 판단이 켜져 있으면 시가에 사요(코스피200 일봉이 없으면 예전 시장 상황 분류로 대신).
       const tr = ctx.trendPrev;
-      return (tr ? tr.on : isBearRegime(ctx.regimePrev)) ? { atOpen: true } : null;
+      return (tr ? inverseSignal(tr) : isBearRegime(ctx.regimePrev)) ? { atOpen: true } : null;
     }
-    default: return null;
+    default: {
+      // "어제보다 몇 %일 때"만 보는 스윙 전략: 조건 숫자는 자동매매와 같은 곳(_entryrules.js)에서 가져와요.
+      const r = STRATEGY_RULES[id], band = r && r.band;
+      if (!band) return null;
+      const at = (v) => (v === undefined ? undefined : pc * (1 + v / 100));
+      return band.from === 'down'
+        ? { level: at(band.max), dir: 'down', allowOpen: true, minPrice: at(band.min) }
+        : { level: at(band.min), dir: 'up', allowOpen: true, maxPrice: at(band.max) };
+    }
   }
 }
 
 // 전략별 규칙 묶음(실제 매매 정의와 같은 값)
-function strategyProfile(id, opts) {
+export function strategyProfile(id, opts) {
   const dt = normalizeDaytrade(opts.daytrade);
   // 조립한 전략(_rules.js): 저장된 규칙을 그대로 써요(실제 매매와 같은 값).
   if (opts.rule) {
@@ -169,28 +173,11 @@ function strategyProfile(id, opts) {
       risk: { positionPct: r.risk.positionPct, stopLossPct: r.risk.stopLossPct, takeProfitPct: r.risk.takeProfitPct, maxTradesPerDay: r.risk.maxTradesPerDay }
     };
   }
-  const p = { id, intraday: false, gate: 'up', maxPositions: null, maxHold: null, sizeVol: false, etf: false, noRiskCut: false, candidates: null };
-  const day = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'dip-rebound'];
-  if (day.includes(id)) p.intraday = true;
-  if (['momentum', 'pullback', 'breakout', 'selective', 'wideswing', 'evolved', 'dip-nextday', 'inverse'].includes(id)) p.maxHold = SWING_MAX_HOLD_DAYS;
-  p.gate = { momentum: 'swing', pullback: 'swing', breakout: 'swing', selective: 'swing', wideswing: 'swing', evolved: 'swing',
-    reversal: 'dip', 'staged-dip': 'dip', 'dip-nextday': 'dip', 'dip-rebound': 'bear', inverse: 'none', baseline: 'none' }[id] || 'up';
-  if (id === 'opening-breakout' || id === 'vwap-pullback') { p.sizeVol = true; p.maxPositions = 4; }
-  if (id === 'dip-rebound') { p.sizeVol = true; p.maxPositions = 3; }
-  if (id === 'staged-dip') p.maxPositions = 4;
-  if (id === 'dip-nextday') { p.maxPositions = 5; p.maxHold = DIP_NEXTDAY.maxHoldDays; }
-  if (id === 'inverse') { p.maxPositions = 1; p.maxHold = INVERSE_RULE.maxHoldDays; p.etf = true; p.noRiskCut = true; p.candidates = [INVERSE_ETF.symbol]; }
-  // 위험 규칙
-  let risk;
-  if (id === 'daytrade') risk = { positionPct: dt.positionPct, stopLossPct: dt.stopLossPct, takeProfitPct: dt.takeProfitPct, maxTradesPerDay: dt.maxBuysPerDay };
-  else if (id === 'opening-breakout' || id === 'vwap-pullback') risk = { positionPct: 10, stopLossPct: 2, takeProfitPct: 4, maxTradesPerDay: 6 };
-  else if (id === 'dip-rebound') risk = { positionPct: 10, stopLossPct: 2, takeProfitPct: 3, maxTradesPerDay: 4 };
-  else if (id === 'evolved' && opts.evolved) {
-    const s = opts.evolved, ex = s.exit || {}, sz = s.sizing || {};
-    const stop = ex.type === 'trailing' ? (ex.trailingPct || 8) : (ex.stopLossPct || 5);
-    const take = ex.type === 'trailing' ? stop * 2.5 : (ex.takeProfitPct || 10);
-    risk = { positionPct: clamp(sz.positionPct || 5, 1, 30), stopLossPct: clamp(stop, 1, 30), takeProfitPct: clamp(take, 1, 60), maxTradesPerDay: clamp(sz.maxPositions || 3, 1, 10) };
-  } else risk = Object.assign({}, BASE_RISK[id] || BASE_RISK.baseline);
+  // 기본 전략: 시장 필터·종목 수·보유 기한·금액을 자동매매와 같은 곳(_entryrules.js)에서 가져와요. 여기에 숫자를 따로 적지 말 것.
+  const r = STRATEGY_RULES[id] || {};
+  const p = { id, intraday: !!r.day, gate: r.gate || 'up', maxPositions: r.maxPositions || null, maxHold: maxHoldOf(id), sizeVol: !!r.sizeVol,
+    etf: !!r.etf, noRiskCut: !!r.noRiskCut, candidates: r.etf ? [INVERSE_ETF.symbol] : null };
+  const risk = id === 'evolved' && opts.evolved ? evolvedRiskFrom(opts.evolved) : baseRiskOf(id, opts.daytrade);
   if (opts.riskOverrides && opts.riskOverrides[id]) Object.assign(risk, opts.riskOverrides[id]);
   p.risk = risk;
   p.dtCooldown = dt.cooldownMin;
@@ -283,7 +270,7 @@ const PT_MIN = [0, 1, 3, 4]; // 5분 묶음 안의 가격 4개(시가→…→�
 function barPts(bar, mode) {
   return mode === 'optimistic' && bar.c < bar.o ? [bar.o, bar.h, bar.l, bar.c] : [bar.o, bar.l, bar.h, bar.c];
 }
-const INTRADAY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'dip-rebound'];
+const INTRADAY_IDS = Object.keys(STRATEGY_RULES).filter((id) => STRATEGY_RULES[id].day);
 
 // 체결 현실화
 // 호가 단위(국내 주식, 2023년 개편 기준). ETF·ETN은 5원이에요. "호가 1칸" 모드에서 살 땐 1칸 비싸게, 팔 땐 1칸 싸게 체결돼요.
@@ -487,7 +474,8 @@ function ruleEntryFlat(rule, f, bars, b, idxAt, gateKind, regimePrev) {
 
 // ---- 한 전략을 기간 동안 돌려요 ----
 // data: prepareData 결과(+ data.minute: 분봉 조회기), dates: 시뮬레이션할 날짜(오름차순)
-// opts: { costs, startingCash, method, methods, daytrade, evolved, riskOverrides, keepTrades, pathMode, fill:'pct'|'tick', rule }
+// opts: { costs, startingCash, method, methods, daytrade, evolved, riskOverrides, keepTrades, pathMode, fill:'pct'|'tick', rule,
+//         startState: { cash, positions } — 빈 계좌 대신 이 계좌에서 시작(실제와 맞춰보기용) }
 export function simulateStrategy(id, data, dates, opts) {
   const rule = opts.rule || null;
   if (!rule && id === 'evolved' && !opts.evolved) return { id, skipped: '진화형 탐색 결과가 아직 없어서 계산할 수 없어요.' };
@@ -505,8 +493,8 @@ export function simulateStrategy(id, data, dates, opts) {
   const sellOpts = prof.etf ? { etf: true } : undefined;
   const buyFill = (p) => (tickMode ? p + tickSize(p, prof.etf) : p);
   const sellFill = (side, p) => (tickMode && side !== 'TAKE_PROFIT' && side !== 'PARTIAL_TAKE' ? Math.max(1, p - tickSize(p, prof.etf)) : p);
-  let cash = startCash;
-  const positions = {};
+  let cash = opts.startState ? opts.startState.cash : startCash;
+  const positions = opts.startState ? JSON.parse(JSON.stringify(opts.startState.positions)) : {};
   const trades = [];
   const equity = [];
   let fees = 0, buysCount = 0, minuteDays = 0, curMinute = null;
@@ -611,9 +599,9 @@ export function simulateStrategy(id, data, dates, opts) {
       for (const sym of Object.keys(positions)) {
         const pos = positions[sym], b = data.maps[sym] && data.maps[sym].get(date);
         if (!b) continue;
-        pos.heldDays = (pos.heldDays || 0) + 1;
+        pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
         curMinute = DAY_START_MIN;
-        if (!rule && id === 'inverse' && (trendPrev ? !trendPrev.on : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+        if (!rule && id === 'inverse' && (trendPrev ? inverseShouldExit(trendPrev) : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
         if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
         const day = dayOf(sym), first = day ? day.pts[0] : b.open;
         walk(makeState(sym, pos), b.prevClose || first, first, true);
@@ -689,9 +677,9 @@ export function simulateStrategy(id, data, dates, opts) {
       const pos = positions[sym];
       const b = data.maps[sym] && data.maps[sym].get(date);
       if (!b) continue;
-      pos.heldDays = (pos.heldDays || 0) + 1;
+      pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
       curMinute = DAY_START_MIN;
-      if (!rule && id === 'inverse' && (trendPrev ? !trendPrev.on : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+      if (!rule && id === 'inverse' && (trendPrev ? inverseShouldExit(trendPrev) : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
       if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
       const st = makeState(sym, pos);
       const bars = minuteBarsOf(data, sym, date, b);
