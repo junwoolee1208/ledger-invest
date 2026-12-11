@@ -2305,7 +2305,7 @@ async function handleGateRun(req, res) {
         const d = await api('mode=strategy&ids=' + encodeURIComponent(part.map((s) => s.id).join(',')) + '&start=' + since + '&end=' + today + '&cash=10000000', left);
         ((d && d.results) || []).forEach((r) => {
           const s = part.find((x) => x.id === r.id);
-          if (s && !r.skipped && Array.isArray(r.trades)) s.sim = r.trades.reduce((a, t) => a + (t.pnlAmount || 0), 0) / 10_000_000 * 100; // 실제와 똑같이 "판 것"만 세요
+          if (s && !r.skipped && typeof r.realizedPnl === 'number') s.sim = r.realizedPnl / 10_000_000 * 100; // 실제와 똑같이 "판 것"만 세요
         });
       }
     }

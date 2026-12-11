@@ -937,7 +937,7 @@ async function handleTossStatus(req, res) {
   }
 }
 
-// 기간에 걸친 달의 분봉만 읽어요(단타 전략을 고른 경우에만). 없으면 null → 하루 가격 4개 방식으로 계산해요.
+// 기간에 걸친 달의 분봉만 읽어요. 없으면 null → 하루 가격 4개 방식으로 계산해요.
 async function loadMinuteData(startYmd, endYmd) {
   const index = await kvGetJson(MIN5_INDEX_KEY, null);
   if (!index || !index.months) return null;
@@ -1172,6 +1172,7 @@ async function handleReconcile(req, res) {
       ok: true, date, hasMinutes: !!(data.minute && data.minute.size), rows,
       names: Object.fromEntries(FIXED_UNIVERSE.map((u) => [u.symbol, u.name]).concat([[INVERSE_ETF.symbol, INVERSE_ETF.name]])),
       notes: [
+        ...(date < '2026-12-11' ? ['종목 목록을 12월 11일에 새로 골랐어요. 그전 날짜는 당시엔 없던 종목이 백테스트 쪽에 섞일 수 있어요.'] : []),
         '백테스트는 그날 아침 빈 계좌에서 시작해요. 스윙은 실제 계좌에 이미 들고 있던 종목 수·현금 때문에 산 종목이 다를 수 있어요.',
         '실제 매매는 1분마다 코스피200을 보고, 백테스트는 5분 묶음 분봉과 코스피 분봉으로 판단해서 시각이 몇 분 다를 수 있어요.',
         '그날 분봉은 이 PC의 toss-sync가 장 마감 뒤 올린 다음부터 볼 수 있어요.'

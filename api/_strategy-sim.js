@@ -8,6 +8,9 @@
 //  - 5분 안의 가격 4개 순서만 모르는 거라, 두 계산(보수적·낙관적)의 차이가 아주 작아져요.
 //  - 분봉이 없는 날(토스가 주지 않는 옛날 등)은 아래의 하루 가격 4개 방식으로 계산하고, 결과에 분봉 비율을 표시해요.
 //
+// 스윙도 분봉이 있는 날은 시간 순서대로 계산해요(2026-12-11부터): 5분마다 보유 종목 점검 → 그 순간의 시장 필터 → 조건에 닿은 종목 사기.
+//  예전엔 목록 위쪽 종목부터 하루를 통째로 훑어서, 오후에 닿을 종목이 아침에 닿은 종목보다 먼저 사졌고 시장 필터도 시가만 봤어요.
+//
 // 분봉이 없을 때의 한계(화면에도 "추정치"로 표시해요):
 //  - 하루 가격 4개(시가·고가·저가·종가)로 장중 흐름을 흉내 내요.
 //    하루 안에서 무엇이 먼저였는지 알 수 없어서 두 가지로 계산해 범위로 보여줘요(pathMode).
@@ -26,7 +29,7 @@ import { BASE_RISK, COMMON_RULES, SWING_MAX_HOLD_DAYS, STRATEGY_NAMES } from './
 import { normalizeDaytrade } from './_daytrade.js';
 import { methodOf, levelsOf, firstBuyShare, newPositionFields, applyAdd, describeMethod, methodGrid } from './_methods.js';
 import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
-import { isBearRegime, DIP_NEXTDAY, INVERSE_RULE, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
+import { isBearRegime, DIP_NEXTDAY, dipNextDaySignal, INVERSE_RULE, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
 import { dayRulesFor, intradayBuySignal, sizeByVolatility, updateIntradayState } from './_intraday.js';
 import { hhmmToMin } from './_daytrade.js';
 import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL } from './_minute-data.js';
@@ -295,6 +298,7 @@ export function tickSize(price, etf) {
   return 1000;
 }
 const VOL_CAP = 0.1; // 한 번에 그 5분 동안 거래된 양의 10%까지만 살 수 있다고 봐요(많이 사면 값을 밀어 올리니까)
+const KR_LAST_TRADE_MIN = 15 * 60 + 20; // 실제 자동매매는 동시호가 전(15:20)까지만 움직여요
 const LIMIT_UP = 1.29; // 상한가(+30%) 근처에선 파는 사람이 거의 없어 살 수 없다고 봐요
 
 // 그날 후보의 80% 이상에 분봉이 있어야 분봉으로 계산해요(일부만 있으면 그 종목들만 사는 쏠림이 생겨서).
@@ -332,10 +336,11 @@ function indexQuoteAt(data, date, prevDate) {
   const prevClose = prev[prev.length - 1].c, open = bars[0].o;
   const byT = new Map(bars.map((b) => [b.t, b]));
   let last = bars[0];
-  return (t) => {
+  return (t, atEnd) => { // atEnd: 그 5분이 끝날 때의 지수(기본은 시작할 때 — 아직 모르는 값을 쓰지 않게)
     const b = byT.get(t);
     if (b) last = b;
-    return { price: last.o, open, changePct: (last.o / prevClose - 1) * 100 };
+    const price = atEnd ? last.c : last.o;
+    return { price, open, changePct: (price / prevClose - 1) * 100 };
   };
 }
 
@@ -399,6 +404,41 @@ function daySignals(data, date, c) {
   events.sort((a, b) => a.t - b.t || a.ci - b.ci || a.k - b.k);
   const out = { events, syms };
   cache.set(date, out);
+  return out;
+}
+
+// 스윙: 종목 하루치의 "이 순간 살 만한가, 산다면 얼마에"를 미리 계산해 둬요(방법 찾기처럼 여러 번 돌릴 때 다시 써요).
+// 반환 { bars, pts, slot: 시각→몇 번째 5분, fill: 점마다 살 가격(0=조건 아님), between: 그 가격을 지나가며 샀는지 } 또는 null
+const SLOTS = Math.ceil((DAY_END_MIN - DAY_START_MIN) / BAR_MIN) + 1;
+function swingDay(data, sym, date, b, c) {
+  if (!data._swing) data._swing = new Map();
+  const key = c.key + '|' + sym + '|' + date;
+  if (data._swing.has(key)) return data._swing.get(key);
+  let out = null;
+  const bars = b && b.prevClose ? minuteBarsOf(data, sym, date, b) : null;
+  if (bars) {
+    const n = bars.length * 4, pts = new Float64Array(n), fill = new Float64Array(n), between = new Uint8Array(n), slot = new Int16Array(SLOTS).fill(-1);
+    const spec = c.signal ? null : entrySpec(c.id, b, c.ctx);
+    const qw = c.signal ? quoteWalker(sym, bars[0].o, b.prevClose) : null;
+    const okPrice = (p) => (spec.maxPrice ? p <= spec.maxPrice : true) && (spec.minPrice ? p >= spec.minPrice : true);
+    bars.forEach((bar, bi) => {
+      const s = (bar.t - DAY_START_MIN) / BAR_MIN;
+      if (s >= 0 && s < SLOTS) slot[s] = bi;
+      const p4 = barPts(bar, c.pathMode);
+      for (let k = 0; k < 4; k++) {
+        const i = bi * 4 + k, p = pts[i] = p4[k];
+        if (qw) { if (c.signal(qw.at(bar, k, p), bar.t + PT_MIN[k], b, c.idxAt ? c.idxAt(bar.t) : null)) fill[i] = p; continue; }
+        if (!spec) continue;
+        if (spec.atOpen) { fill[i] = p; continue; }
+        const up = spec.dir === 'up', met = up ? p >= spec.level : p <= spec.level;
+        // 같은 5분 안에서 조건 가격을 지나갔으면 그 가격에, 이미 넘어 있으면 지금 가격에 사요.
+        if (k > 0 && met && (up ? pts[i - 1] < spec.level : pts[i - 1] > spec.level)) { if (okPrice(spec.level)) { fill[i] = spec.level; between[i] = 1; } } else if (met && okPrice(p)) fill[i] = p;
+      }
+      if (qw) qw.endBar(bar);
+    });
+    out = { bars, pts, fill, between, slot };
+  }
+  data._swing.set(key, out);
   return out;
 }
 
@@ -480,6 +520,7 @@ export function simulateStrategy(id, data, dates, opts) {
     const ctx = Object.assign({}, ctxBase, { regimePrev, trendPrev, indexPrev: prevDate ? data.index.get(prevDate) : null });
     let realized = 0;
     curMinute = null;
+    const soldToday = {}; // 오늘 다 판 종목의 마지막 매도(재매수 규칙용)
 
     const sellPos = (sym, pos, side, price, frac) => {
       const qty = frac >= 1 ? pos.qty : Math.max(1, Math.floor(pos.qty * frac));
@@ -489,7 +530,11 @@ export function simulateStrategy(id, data, dates, opts) {
       cash += sell.proceeds; fees += sell.fee; realized += pnl;
       trades.push({ symbol: sym, side, entryDate: pos.entryDate, exitDate: date, entryPrice: r2(pos.firstPrice), exitPrice: r2(price), qty,
         pnlAmount: Math.round(pnl), pnlPct: r2((pnl / basis) * 100), entryT: pos.entryT ?? null, exitT: curMinute, regime: pos.regime || null });
-      if (qty >= pos.qty) { delete positions[sym]; return null; }
+      if (qty >= pos.qty) {
+        soldToday[sym] = { ts: (curMinute ?? DAY_START_MIN) * 60000, side, price, pnlPct: (pnl / basis) * 100 };
+        delete positions[sym];
+        return null;
+      }
       const rest = Object.assign(pos, { qty: pos.qty - qty, costBasis: pos.costBasis - basis });
       if (side === 'PARTIAL_TAKE') { rest.partialDone = true; rest.breakeven = true; }
       return rest;
@@ -536,8 +581,102 @@ export function simulateStrategy(id, data, dates, opts) {
       }
     };
 
-    // A) 어제부터 들고 있는 종목(스윙·기준선) — 분봉이 있으면 장중 흐름대로, 없으면 하루 가격 4개로
-    for (const sym of Object.keys(positions)) {
+    // 스윙 한 번에 살 금액(실제 매매의 capBudget과 같은 한도)
+    const swingBudget = () => {
+      const exposure = Object.values(positions).reduce((s, p) => s + p.costBasis, 0);
+      let budget = cash * (risk.positionPct / 100);
+      if (prof.maxHold) budget = Math.max(0, Math.min(budget, (cash + exposure) * (COMMON_RULES.swingMaxExposurePct / 100) - exposure));
+      return Math.min(budget, cash);
+    };
+
+    // S) 스윙 + 분봉이 있는 날: 5분마다 실제 매매와 같은 순서(보유 종목 점검 → 시장 필터 → 새로 사기)로 계산해요.
+    const swingMinutes = !prof.intraday && minuteDayOk(data, date, candidates);
+    if (swingMinutes) {
+      const idxAt = indexQuoteAt(data, date, prevDate);
+      const c = { key: sigKey + (id === 'evolved' ? JSON.stringify(opts.evolved) : ''), id, pathMode, ctx, idxAt,
+        signal: rule ? (q, minute, b, idxQ) => ruleSignal(rule, q, minute, { d1: b.d1, index: idxQ })
+          : id === 'dip-nextday' ? (q, minute, b) => dipNextDaySignal(q, { d1: b.d1 }, minute) : null };
+      const dayOf = (sym) => swingDay(data, sym, date, data.maps[sym] && data.maps[sym].get(date), c);
+      const lastPx = {};
+      // 어제부터 들고 있던 종목: 장 시작 가격에서 먼저 판단해요(밤사이 급락 포함).
+      for (const sym of Object.keys(positions)) {
+        const pos = positions[sym], b = data.maps[sym] && data.maps[sym].get(date);
+        if (!b) continue;
+        pos.heldDays = (pos.heldDays || 0) + 1;
+        curMinute = DAY_START_MIN;
+        if (!rule && id === 'inverse' && (trendPrev ? !trendPrev.on : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+        if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
+        const day = dayOf(sym), first = day ? day.pts[0] : b.open;
+        walk(makeState(sym, pos), b.prevClose || first, first, true);
+        lastPx[sym] = first;
+        if (!day) { // 이 종목만 분봉이 없으면 하루 가격 4개로
+          const { pts } = pathOf(b, pathMode);
+          for (let i = 0; i < pts.length - 1 && positions[sym]; i++) walk(makeState(sym, positions[sym]), pts[i], pts[i + 1], false);
+          if (positions[sym]) lastPx[sym] = b.close;
+        }
+      }
+      const days = candidates.map((sym) => [sym, dayOf(sym)]).filter((x) => x[1]);
+      const lossLimitS = startCash * (COMMON_RULES.dailyLossLimitPct / 100);
+      const gateFixed = idxAt ? null : gateOk(prof.gate, idx, regimePrev); // 지수 분봉이 없으면 시가만 보고 판단
+      let buysS = 0;
+      for (let t = DAY_START_MIN, s = 0; t < KR_LAST_TRADE_MIN; t += BAR_MIN, s++) {
+        const iq = idxAt ? idxAt(t) : null, iqEnd = idxAt ? idxAt(t, true) : null;
+        for (let k = 0; k < 4; k++) {
+          curMinute = t + PT_MIN[k];
+          const nowIdx = k === 3 ? iqEnd : iq;
+          for (const sym of Object.keys(positions)) {
+            const day = dayOf(sym), bi = day ? day.slot[s] : -1;
+            if (bi < 0) continue;
+            const px = day.pts[bi * 4 + k];
+            if (bi + k > 0 || lastPx[sym] !== px) walk(makeState(sym, positions[sym]), lastPx[sym] ?? px, px, false);
+            lastPx[sym] = px;
+            const pos = positions[sym];
+            if (pos && prof.maxHold && !prof.noRiskCut && nowIdx && curMinute >= COMMON_RULES.riskCutFromMin && nowIdx.changePct <= COMMON_RULES.riskCutIndexPct && pos.cutDate !== date) {
+              const rest = sellPos(sym, pos, 'RISK_CUT', px, 0.5);
+              if (rest) rest.cutDate = date;
+            }
+          }
+          if (buysS >= risk.maxTradesPerDay || realized <= -lossLimitS) continue;
+          if (prof.maxPositions && Object.keys(positions).length >= prof.maxPositions) continue;
+          // 장이 막 열린 순간엔 지수가 시가 그대로라 필터가 늘 통과해요. 실제 매매처럼 지수가 움직인 걸 본 뒤(첫 5분 끝)부터 사요.
+          if (idxAt && prof.gate !== 'none' && t === DAY_START_MIN && k < 3) continue;
+          if (gateFixed === null ? !marketGate(prof.gate, nowIdx, regimePrev).ok : !gateFixed) continue;
+          for (const [sym, day] of days) {
+            if (buysS >= risk.maxTradesPerDay || (prof.maxPositions && Object.keys(positions).length >= prof.maxPositions)) break;
+            if (positions[sym]) continue;
+            const bi = day.slot[s];
+            if (bi < 0) continue;
+            const i = bi * 4 + k, price = day.fill[i];
+            if (!price) continue;
+            const b = data.maps[sym].get(date);
+            if (soldToday[sym]) {
+              // 오늘 판 종목은 "다른 근거"가 있어야 다시 사요. 이때만 저가·평균 체결가가 필요해서 그때 계산해요.
+              const qw = quoteWalker(sym, day.bars[0].o, b.prevClose);
+              let q = null;
+              for (let j = 0; j <= bi; j++) { for (let kk = 0; kk < (j === bi ? k + 1 : 4); kk++) q = qw.at(day.bars[j], kk, day.pts[j * 4 + kk]); if (j < bi) qw.endBar(day.bars[j]); }
+              if (!reentryAllowed(soldToday[sym], q, curMinute * 60000, REENTRY.minGapMin).ok) continue;
+            }
+            if (!openPos(sym, price, swingBudget(), b, day.bars[bi].v)) continue;
+            buysS++;
+            if (day.between[i]) walk(makeState(sym, positions[sym]), price, day.pts[i], false);
+            lastPx[sym] = day.pts[i];
+          }
+        }
+      }
+      curMinute = null;
+      // 지수 분봉이 없는 날의 위험 줄이기는 하루 종가로 판단해요.
+      if (!idxAt && prof.maxHold && !prof.noRiskCut && idx && idx.chg <= COMMON_RULES.riskCutIndexPct) {
+        for (const sym of Object.keys(positions)) {
+          const b = data.maps[sym] && data.maps[sym].get(date);
+          if (!b || positions[sym].cutDate === date || positions[sym].entryDate === date) continue;
+          const rest = sellPos(sym, positions[sym], 'RISK_CUT', b.close, 0.5);
+          if (rest) rest.cutDate = date;
+        }
+      }
+    }
+
+    // A) 분봉이 없는 날: 어제부터 들고 있는 종목(스윙·기준선) — 분봉이 있으면 장중 흐름대로, 없으면 하루 가격 4개로
+    if (!swingMinutes) for (const sym of Object.keys(positions)) {
       const pos = positions[sym];
       const b = data.maps[sym] && data.maps[sym].get(date);
       if (!b) continue;
@@ -633,7 +772,7 @@ export function simulateStrategy(id, data, dates, opts) {
     const ruleIntradayNoMin = prof.intraday && rule;
     const idxAtDay = rule && !prof.intraday ? indexQuoteAt(data, date, prevDate) : null;
     const gateDaily = rule && idxAtDay ? true : gateOk(prof.gate, idx, regimePrev); // 조립한 스윙은 코스피 분봉이 있으면 순간마다 판단
-    if (!useMinutes && !ruleIntradayNoMin && gateDaily) {
+    if (!useMinutes && !swingMinutes && !ruleIntradayNoMin && gateDaily) {
       for (const sym of candidates) {
         if (realized <= -lossLimit) break;
         if (positions[sym]) continue;
@@ -750,7 +889,7 @@ function tradeStats(trades) {
 
 function summarizeRun(id, m, startCash, equity, trades, fees, buys, keepTrades) {
   const final = equity.length ? equity[equity.length - 1].equity : startCash;
-  let peak = -Infinity, mdd = 0;
+  let peak = startCash, mdd = 0; // 첫날 손실도 낙폭에 들어가게 시작 금액부터 재요
   equity.forEach((e) => { peak = Math.max(peak, e.equity); mdd = Math.min(mdd, (e.equity - peak) / peak * 100); });
   const wins = trades.filter((t) => t.pnlAmount > 0), losses = trades.filter((t) => t.pnlAmount <= 0);
   const avg = (arr) => (arr.length ? r2(arr.reduce((s, t) => s + t.pnlPct, 0) / arr.length) : null);
@@ -764,6 +903,7 @@ function summarizeRun(id, m, startCash, equity, trades, fees, buys, keepTrades) 
     avgWinPct: avg(wins), avgLossPct: avg(losses), fees: Math.round(fees), bySide,
     equity: equity.filter((_, i) => i % step === 0 || i === equity.length - 1),
     reliability: INTRADAY_IDS.includes(id) ? 'low' : 'mid',
+    realizedPnl: trades.reduce((s, t) => s + t.pnlAmount, 0), // 확정 손익 전체(아래 trades는 최근 300건만 담겨요)
     ...(keepTrades ? { trades: trades.slice(-300).reverse() } : {})
   };
 }
@@ -877,7 +1017,7 @@ export function walkForward(id, data, dates, opts, foldsIn) {
 
 export const SIM_NOTES = [
   '단타는 토스증권에서 받아 둔 분봉(5분 묶음)이 있는 날엔 실제 장중 흐름대로, 실제 매매와 같은 판단 규칙으로 계산해요(신뢰도 "분봉").',
-  '분봉이 없는 날·스윙은 하루 가격 4개(시가·고가·저가·종가)로 장중 흐름을 흉내 낸 추정치예요.',
+  '분봉이 없는 날은 하루 가격 4개(시가·고가·저가·종가)로 장중 흐름을 흉내 낸 추정치예요.',
   '하루 안에서 무엇이 먼저였는지 알 수 없어서 두 가지 순서로 계산해요. 큰 숫자는 둘 중 나쁜 쪽이고, 옆에 범위를 함께 보여줘요. 실제는 대개 그 범위 안이에요.',
   '단타는 하루 가격만으로 흉내 내기 어려워 범위가 아주 넓을 수 있어요(신뢰도 낮음). 스윙은 비교적 믿을 만해요.',
   '보수적 계산에서 반등을 확인하고 사는 전략은 그날 바닥을 미리 알 수 없어서, 바닥 전 내려오는 길에 산 것으로 계산해요.',
