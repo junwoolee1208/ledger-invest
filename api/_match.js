@@ -4,6 +4,8 @@
 // AI를 쓰지 않고, 매매에도 영향을 주지 않아요. 비교가 나쁘다고 전략을 끄지도 않아요.
 
 import { isSellSide } from './_ledger.js';
+import { gateSince } from './_gate.js';
+import { enabledMapOf } from './_strategies.js';
 
 export const MATCH_KEY = 'match:v1'; // { at, days:[{ date, rows:[{id,name,a,s,both}] }], note }
 // 이날부터의 비교만 판단에 써요. 백테스트 계산을 고쳤으면 고친 다음 거래일로 올려요(고치기 전 기록 때문에 계속 울리지 않게).
@@ -33,6 +35,13 @@ export function compareRow(row, tolerance = MATCH_RULE.toleranceMin) {
     if (i >= 0) { both++; left.splice(i, 1); }
   });
   return { id: row.id, name: row.name, a: row.actual.buys.length, s: row.sim.buys.length, both };
+}
+
+// 그날 하루 종일 같은 설정으로 돈 전략만 비교해요. 백테스트는 "지금 설정"으로 하루를 통째로 돌리기 때문에,
+// 그날 켜거나 끄거나 숫자를 바꾼 전략, 꺼져서 정리만 한 전략은 멀쩡해도 어긋나 보여요.
+export function comparableRows(rows, date, cfg, changes, customs) {
+  const on = enabledMapOf(cfg || {}), mine = new Set((customs || []).filter((c) => c.enabled !== false).map((c) => c.id));
+  return rows.filter((r) => (on[r.id] || mine.has(r.id)) && gateSince(r.id, changes).since <= date);
 }
 
 const rateOf = (t) => (t.a + t.s ? (2 * t.both) / (t.a + t.s) : null); // 한쪽만 많이 산 것도 나쁘게 나와요

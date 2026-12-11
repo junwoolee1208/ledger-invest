@@ -53,7 +53,7 @@ import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
 import { clipRisk } from './_entryrules.js';
-import { MATCH_KEY, addMatchDay, compareRow, judgeMatch } from './_match.js'; // 실제와 백테스트 비교(매일 밤)
+import { MATCH_KEY, addMatchDay, comparableRows, compareRow, judgeMatch } from './_match.js'; // 실제와 백테스트 비교(매일 밤)
 import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
 } from './_universe.js';
@@ -2280,7 +2280,7 @@ async function prepareBars(t0, limitMs) {
 async function handleMatchRun(req, res) {
   try {
     if (!(await holdRun('match', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
-    const t0 = Date.now(), got = await kvMGetJson([KR_HOLIDAYS_KEY, MATCH_KEY, CONFIG_KEY]);
+    const t0 = Date.now(), got = await kvMGetJson([KR_HOLIDAYS_KEY, MATCH_KEY, CONFIG_KEY, CHANGES_KEY, CUSTOM_KEY]);
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
     if (!(got[CONFIG_KEY] || {}).enabled) { res.status(200).json({ ok: true, skipped: 'off', message: '자동매매가 꺼져 있어요.' }); return; }
     const date = lastClosedDay(t0, tradingDayFn((got[KR_HOLIDAYS_KEY] || {}).dates));
@@ -2289,7 +2289,7 @@ async function handleMatchRun(req, res) {
     if (!d || !d.ok) { res.status(503).json({ error: '백테스트를 돌리지 못했어요.' }); return; }
     // 분봉이 없으면 산 시각을 비교할 수 없어요. 계좌를 되돌리지 못했을 때도 멀쩡한데 어긋나 보여서 저장하지 않아요.
     if (!d.hasMinutes || !d.fromAccount) { res.status(200).json({ ok: true, skipped: d.hasMinutes ? 'account' : 'minutes', date }); return; }
-    const state = addMatchDay(got[MATCH_KEY], date, d.rows.map((r) => compareRow(r)), Date.now());
+    const state = addMatchDay(got[MATCH_KEY], date, comparableRows(d.rows, date, got[CONFIG_KEY], got[CHANGES_KEY], got[CUSTOM_KEY]).map((r) => compareRow(r)), Date.now());
     if (!(await kvSetJson(MATCH_KEY, state))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
     await refreshMatchItem(state);
     res.status(200).json({ ok: true, date, ms: Date.now() - t0, rows: state.days[0].rows, judge: judgeMatch(state) });

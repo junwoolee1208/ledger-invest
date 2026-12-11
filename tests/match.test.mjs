@@ -1,7 +1,7 @@
 // 매일 밤 "실제와 백테스트 비교"가 어긋남을 제대로 잡는지 확인해요.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MATCH_SINCE, addMatchDay, compareRow, judgeMatch, startOfDay } from '../api/_match.js';
+import { MATCH_SINCE, addMatchDay, comparableRows, compareRow, judgeMatch, startOfDay } from '../api/_match.js';
 
 const buy = (symbol, time) => ({ symbol, time });
 const row = (a, s, id = 'selective') => compareRow({ id, name: id, actual: { buys: a }, sim: { buys: s } });
@@ -32,6 +32,14 @@ test('한 전략만 어긋나도, 한쪽만 많이 사도, 하루가 전부 달�
 test('고치기 전 날짜와 진화형은 판단에서 뺀다', () => {
   assert.equal(judgeMatch(addMatchDay(null, '2026-12-10', [{ id: 'selective', name: '', a: 9, s: 9, both: 0 }], 1)).status, 'wait');
   assert.equal(judgeMatch(stateOf([[{ id: 'evolved', name: '', a: 9, s: 9, both: 0 }]])).status, 'wait');
+});
+test('그날 켜거나 끄거나 바꾼 전략은 비교하지 않는다', () => {
+  const rows = [{ id: 'selective' }, { id: 'momentum' }, { id: 'breakout' }, { id: 'custom-1' }], at = (d) => Date.parse(d + 'T20:00:00+09:00');
+  const cfg = { strategies: { selective: true, momentum: true, breakout: false }, lineup: 3 };
+  const changes = [{ id: 'x-toggle-momentum', ts: at('2026-12-15'), strategyId: 'momentum' }];
+  const ids = (date) => comparableRows(rows, date, cfg, changes, [{ id: 'custom-1' }]).map((r) => r.id);
+  assert.deepEqual(ids('2026-12-15'), ['selective', 'custom-1']); // 장이 끝난 뒤 켠 날
+  assert.deepEqual(ids('2026-12-16'), ['selective', 'momentum', 'custom-1']);
 });
 test('그날 아침 계좌를 되돌린다', () => {
   const D = '2026-12-15', P = '2026-12-14';
