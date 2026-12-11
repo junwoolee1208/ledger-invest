@@ -211,12 +211,17 @@ async function telegram(method, body) {
     return null; // 주소에 열쇠가 들어 있어서 오류 내용은 기록하지 않아요
   }
 }
-export async function sendWatchAlerts(alerts) {
-  if (!alerts.length || !process.env.TELEGRAM_BOT_TOKEN) return false;
+// 연결된 대화방에 글 하나를 보내요(하루 요약도 같이 써요). 연결 전이면 조용히 넘어가요.
+export async function sendTelegramText(text) {
+  if (!text || !process.env.TELEGRAM_BOT_TOKEN) return false;
   const link = await kvGetJson(TELEGRAM_KEY, null);
   if (!link || !link.chatId) return false;
+  return !!(await telegram('sendMessage', { chat_id: link.chatId, text: text.slice(0, 3500), disable_web_page_preview: true }));
+}
+export async function sendWatchAlerts(alerts) {
+  if (!alerts.length) return false;
   const icon = { new: '🔔', confirm: '✅', fade: '⚠️' };
-  return !!(await telegram('sendMessage', { chat_id: link.chatId, text: alerts.map((a) => `${icon[a.kind] || '🔔'} ${a.title}\n${a.text}`).join('\n\n').slice(0, 3500), disable_web_page_preview: true }));
+  return sendTelegramText(alerts.map((a) => `${icon[a.kind] || '🔔'} ${a.title}\n${a.text}`).join('\n\n'));
 }
 // 화면에 뜬 숫자를 봇에게 보낸 대화방을 찾아 연결해요(다른 사람이 봇에 말을 걸어도 숫자가 달라 연결되지 않아요).
 export async function linkTelegram(code) {
@@ -227,7 +232,7 @@ export async function linkTelegram(code) {
   const hit = list.map((u) => u.message).filter((m) => m && m.chat && m.chat.type === 'private' && String(m.text || '').trim() === String(code)).pop();
   if (!hit) return { error: '아직 숫자가 오지 않았어요. 봇 대화방에 숫자를 보낸 뒤 다시 눌러 주세요.' };
   if (!(await kvSetJson(TELEGRAM_KEY, { chatId: hit.chat.id, at: Date.now() }))) return { error: '저장하지 못했어요. 잠시 뒤 다시 해 주세요.' };
-  await telegram('sendMessage', { chat_id: hit.chat.id, text: '🔔 연결됐어요. 앞으로 뉴스 관찰 알림을 여기로 보내드려요.' });
+  await telegram('sendMessage', { chat_id: hit.chat.id, text: '🔔 연결됐어요. 앞으로 뉴스 관찰 알림과 하루 요약을 여기로 보내드려요.' });
   return { ok: true };
 }
 export async function unlinkTelegram() {

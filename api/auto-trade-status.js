@@ -29,7 +29,7 @@
 //   action=avoid-list,      GET  : "피해야 할 전략" 목록 / POST(로그인): { items } 저장 또는 { reset:true } 처음 목록으로
 
 import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
-import { kvGetJson, kvSetJson, kvCommand, kvMGetJson, kvReady } from './_kv.js';
+import { kvGetJson, kvSetJson, kvCommand, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
 import {
   COST_CONFIG_KEY, REALIZED_KEY_PREFIX, DEFAULT_COSTS, normalizeCosts, loadCosts,
   planSell, positionCostBasis, estimateOverseasTax
@@ -40,9 +40,13 @@ import {
   BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
 import { BEAR_TREND_KEY } from './_bear.js';
-import { WATCH_KEY, TELEGRAM_KEY, watchScore, linkTelegram, unlinkTelegram } from './_newswatch.js';
-import { HEALTH_KEY, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
+import { WATCH_KEY, TELEGRAM_KEY, watchScore, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
+import { HEALTH_KEY, tradingDayFn, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
 import { fetchIndexDaily } from './_bear.js';
+import { JOURNAL_KEY, SIGNAL_SCORE_KEY, recordDay, gradeDays, scoreJournal } from './_signalscore.js'; // 시그널 성적표
+import { GATE_KEY, GATE_FROM, GATE_RULE, gateSince, realizedSince, indexSince, judgeGate } from './_gate.js'; // 전략 합격 기준표
+import { upcoming, EARNINGS_WATCH } from './_events.js'; // 경제 일정
+import { DAILY_KEY, buildSummary, summaryText } from './_daily.js'; // 하루 요약
 import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
@@ -1716,7 +1720,7 @@ async function handleHome(req, res) {
     const dailyKeys = [];
     for (let m = losingFrom.slice(0, 7); m <= now.date.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) dailyKeys.push(DAILY_KEY_PREFIX + m);
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, WATCH_KEY, HEALTH_KEY].concat(dailyKeys)),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, WATCH_KEY, HEALTH_KEY, DAILY_KEY, GATE_KEY].concat(dailyKeys)),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1816,6 +1820,15 @@ async function handleHome(req, res) {
     const watch = snap[WATCH_KEY];
     if (watch && Array.isArray(watch.alerts)) watch.alerts.filter((a) => a.day === now.date).slice(0, 3).forEach((a) => {
       add('suggest', a.kind === 'fade' ? '⚠️' : a.kind === 'confirm' ? '✅' : '🔔', a.title, a.text + ' · ' + agoText(a.at), 'watch', 'watch:' + a.id, null);
+    });
+
+    // 5-2-1) 경제 일정: 발표 전날부터(40시간 안) 가까운 2개
+    upcoming((snap[DAILY_KEY] || {}).earnings, Date.now(), Date.now() + 40 * 3600 * 1000).slice(0, 2).forEach((e) => {
+      add('info', '📅', e.when + ' ' + e.name, e.why + '.', null, 'event:' + e.id, null);
+    });
+    // 5-2-2) 합격 기준을 모두 통과한 전략
+    ((snap[GATE_KEY] || {}).rows || []).filter((r) => r.verdict === 'pass' && isOnNow(r.id)).forEach((r) => {
+      add('suggest', '🏅', r.name + ' 전략이 합격 기준을 통과했어요', r.sells + '번 팔아 다섯 가지 기준을 모두 넘었어요.', 'scorecard', 'gate:' + r.id, r.since);
     });
 
     // 5-3) 기능 점검: 고장 난 기능과 월간 점검할 때
@@ -2060,7 +2073,7 @@ async function handleChanges(req, res) {
    자동매매가 30분마다 모아 둔 값을 읽기만 해서 AI 비용이 들지 않아요. */
 async function handleSignals(req, res) {
   try {
-    const got = (await kvMGetJson([SIGNALS_KEY, CONFIG_KEY, LOG_KEY])) || {};
+    const got = (await kvMGetJson([SIGNALS_KEY, CONFIG_KEY, LOG_KEY, SIGNAL_SCORE_KEY])) || {};
     const st = got[SIGNALS_KEY] || {};
     const cfg = got[CONFIG_KEY] || {};
     const log = Array.isArray(got[LOG_KEY]) ? got[LOG_KEY] : [];
@@ -2090,7 +2103,7 @@ async function handleSignals(req, res) {
     const wouldSkipBuys = log.filter((e) => e.newsWouldSkip).length;
     res.status(200).json({
       updatedAt: st.updatedAt || null, mode: newsModeOf(cfg), count: rows.length,
-      good, bad, compare: { wouldSkipBuys, bad: grp(badSells), other: grp(otherSells) }
+      good, bad, score: got[SIGNAL_SCORE_KEY] || null, compare: { wouldSkipBuys, bad: grp(badSells), other: grp(otherSells) }
     });
   } catch (e) {
     console.error('auto-trade-status.js(signals) error:', e);
@@ -2177,6 +2190,139 @@ async function handleUsage(req, res) {
   }
 }
 
+/* ==================== action=daily-close / daily / gate-run / gate ====================
+   daily-close GET : 장 마감 뒤 하루 한 번(vercel.json 크론, 오후 4시대) — 시그널 채점 + 하루 요약 + 텔레그램
+   daily       GET : 마지막 하루 요약과 2주 안의 경제 일정
+   gate-run    GET : 밤에 한 번(분봉이 채워진 뒤) — 켜진 전략의 합격 기준 계산
+   gate        GET : 합격 기준표
+   모두 AI를 부르지 않고, 매매에도 영향을 주지 않아요. */
+async function holdRun(name, sec) { return (await kvCommand(['SET', 'lock:' + name, '1', 'NX', 'EX', String(sec)])) === 'OK'; }
+async function handleDailyClose(req, res) {
+  try {
+    const now = kstNowParts(), ymd = now.date.replace(/-/g, '');
+    if (!(await holdRun('daily-close', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    const got = await kvMGetJson([CONFIG_KEY, KR_HOLIDAYS_KEY, SIGNALS_KEY, JOURNAL_KEY, WATCH_KEY, HEALTH_KEY, DAILY_KEY, COST_CONFIG_KEY, TRADES_KEY_PREFIX + now.date]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; } // 빈 일지로 덮어쓰지 않게 멈춰요
+    const token = await getKisToken();
+    const from = isoAddDays(now.date, -40).replace(/-/g, '');
+    const indexRows = await fetchIndexDaily(token, from, ymd);
+    // 장이 끝나기 전이거나 쉬는 날이면 오늘 종가가 없어서 하지 않아요.
+    const closed = now.min >= 15 * 60 + 30 && indexRows.some((r) => r.date === ymd) && !((got[KR_HOLIDAYS_KEY] || {}).dates || []).includes(now.date);
+    if (!closed) { res.status(200).json({ ok: true, skipped: 'market', message: '장이 끝난 거래일에만 정리해요.' }); return; }
+
+    // 1) 시그널 채점: 50종목 일봉을 한 번씩 받아요
+    const syms = FIXED_UNIVERSE.map((u) => u.symbol), bars = {};
+    for (let i = 0; i < syms.length; i += 8) {
+      await Promise.all(syms.slice(i, i + 8).map(async (s) => { try { const rows = await fetchSymbolHistory(token, s, 40); if (rows.length) bars[s] = rows; } catch (e) { /* 못 받은 종목은 다음 날 채워요 */ } }));
+    }
+    let score = null;
+    const writes = {};
+    const signalsOn = newsModeOf(got[CONFIG_KEY] || {}) !== 'off';
+    const journal = signalsOn ? recordDay(got[JOURNAL_KEY], (got[SIGNALS_KEY] || {}).bySymbol, syms, now.date) : { days: (got[JOURNAL_KEY] || {}).days || {} };
+    if (Object.keys(journal.days).length) {
+      gradeDays(journal, bars);
+      score = scoreJournal(journal, Date.now());
+      writes[JOURNAL_KEY] = journal;
+      writes[SIGNAL_SCORE_KEY] = score;
+    }
+
+    // 2) 미국 주요 기업 실적일(30일) — 못 받으면 지난번 것을 그대로 써요
+    const prev = got[DAILY_KEY] || {};
+    let earnings = prev.earnings || [];
+    if (process.env.FINNHUB_API_KEY) {
+      try {
+        const r = await fetch('https://finnhub.io/api/v1/calendar/earnings?from=' + isoAddDays(now.date, -1) + '&to=' + isoAddDays(now.date, 30) + '&token=' + process.env.FINNHUB_API_KEY, { signal: AbortSignal.timeout(8000) });
+        const d = r.ok ? await r.json() : null;
+        if (d && Array.isArray(d.earningsCalendar)) earnings = d.earningsCalendar.filter((e) => EARNINGS_WATCH[e.symbol]).map((e) => ({ symbol: e.symbol, date: e.date, hour: e.hour || null }));
+      } catch (e) { /* 주소에 열쇠가 있어서 오류 내용은 기록하지 않아요 */ }
+    }
+
+    // 3) 들고 있는 주식(켜진 전략)과 하루 요약
+    const customs = await kvGetJson(CUSTOM_KEY, []);
+    const onMap = enabledMapOf(got[CONFIG_KEY] || {});
+    const ids = STRATEGY_IDS.filter((id) => onMap[id] && !RETIRED_IDS.includes(id)).concat(customs.filter((c) => c.enabled !== false).map((c) => c.id));
+    const loaded = await loadAccounts(ids), held = [];
+    if (loaded) {
+      try { await attachLivePrices(loaded.accounts, token, normalizeCosts(got[COST_CONFIG_KEY] || null)); } catch (e) { /* 시세가 없으면 개수만 보여줘요 */ }
+      Object.values(loaded.accounts).forEach((a) => Object.values(a.kr.positions || {}).forEach((p) => held.push({ name: p.name, pnl: p.unrealizedPnlAmount || 0 })));
+    }
+    const names = Object.assign({}, STRATEGY_NAMES);
+    customs.forEach((c) => { names[c.id] = c.name; });
+    const isTrading = tradingDayFn((got[KR_HOLIDAYS_KEY] || {}).dates);
+    let next = isoAddDays(now.date, 1);
+    while (!isTrading(next)) next = isoAddDays(next, 1);
+    const summary = buildSummary({
+      date: now.date, now: Date.now(), trades: got[TRADES_KEY_PREFIX + now.date], isSell: isSellSide, names, held, indexRows, watch: got[WATCH_KEY], score, health: got[HEALTH_KEY],
+      events: upcoming(earnings, Date.now(), Date.parse(next + 'T23:59:00+09:00'))
+    });
+    const sentBefore = prev.sentDay === now.date;
+    writes[DAILY_KEY] = { last: summary, earnings, sentDay: now.date, list: [summary].concat((prev.list || []).filter((x) => x.date !== now.date)).slice(0, 10) };
+    if (!(await kvMSetJson(writes))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+    const sent = sentBefore ? false : await sendTelegramText(summaryText(summary)); // 저장된 뒤에 하루 한 번만 보내요
+    res.status(200).json({ ok: true, date: now.date, bars: Object.keys(bars).length, journalDays: Object.keys(journal.days).length, sent, summary });
+  } catch (e) {
+    console.error('auto-trade-status.js(daily-close) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+async function handleDaily(req, res) {
+  const got = await kvMGetJson([DAILY_KEY]);
+  if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+  const d = got[DAILY_KEY] || {};
+  res.status(200).json({ ok: true, last: d.last || null, events: upcoming(d.earnings, Date.now(), Date.now() + 35 * 86400000).slice(0, 8) });
+}
+async function handleGateRun(req, res) {
+  try {
+    if (!(await holdRun('gate', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    const t0 = Date.now(), today = todayKST();
+    const monthKeys = [];
+    for (let m = GATE_FROM.slice(0, 7); m <= today.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) monthKeys.push(DAILY_KEY_PREFIX + m);
+    const got = await kvMGetJson([CONFIG_KEY, CUSTOM_KEY, CHANGES_KEY, GATE_KEY].concat(monthKeys));
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    const customs = (got[CUSTOM_KEY] || []).filter((c) => c.enabled !== false), onMap = enabledMapOf(got[CONFIG_KEY] || {});
+    const ids = STRATEGY_IDS.filter((id) => onMap[id] && !RETIRED_IDS.includes(id)).concat(customs.map((c) => c.id));
+    const names = Object.assign({}, STRATEGY_NAMES);
+    customs.forEach((c) => { names[c.id] = c.name; });
+    const months = Object.fromEntries(monthKeys.map((k) => [k, got[k]]));
+    const indexRows = await fetchIndexDaily(await getKisToken(), isoAddDays(GATE_FROM, -10).replace(/-/g, ''), today.replace(/-/g, ''));
+    const list = ids.map((id) => Object.assign({ id, name: names[id] || id }, gateSince(id, got[CHANGES_KEY])));
+    list.forEach((s) => { s.real = realizedSince(months, s.id, s.since); s.market = indexSince(indexRows, s.since); s.sim = null; });
+
+    // 같은 기간 백테스트: 과거 가격을 오늘 것까지 준비한 뒤, 시작일이 같은 전략끼리 한 번에 계산해요.
+    const api = async (path, ms) => { try { const r = await fetch(SITE_URL + '/api/backtest?' + path, { signal: AbortSignal.timeout(ms) }); return r.ok ? await r.json() : null; } catch (e) { return null; } };
+    let ready = true;
+    for (let b = 0, n = 1; b < n && b < 12; b++) {
+      const d = Date.now() - t0 < 30_000 ? await api('mode=strategy-prep&batch=' + b, 20_000) : null;
+      if (!d || !d.ok) { ready = false; break; }
+      n = d.batches;
+    }
+    if (ready) {
+      const groups = {};
+      list.filter((s) => s.real.sells > 0).forEach((s) => { (groups[s.since] = groups[s.since] || []).push(s); });
+      for (const since of Object.keys(groups)) for (let i = 0; i < groups[since].length; i += 4) {
+        const part = groups[since].slice(i, i + 4), left = 54_000 - (Date.now() - t0);
+        if (left < 5000) break;
+        const d = await api('mode=strategy&ids=' + encodeURIComponent(part.map((s) => s.id).join(',')) + '&start=' + since + '&end=' + today + '&cash=10000000', left);
+        ((d && d.results) || []).forEach((r) => {
+          const s = part.find((x) => x.id === r.id);
+          if (s && !r.skipped && Array.isArray(r.trades)) s.sim = r.trades.reduce((a, t) => a + (t.pnlAmount || 0), 0) / 10_000_000 * 100; // 실제와 똑같이 "판 것"만 세요
+        });
+      }
+    }
+    const doc = { at: Date.now(), date: today, rule: GATE_RULE, rows: list.map(judgeGate) };
+    if (!(await kvSetJson(GATE_KEY, doc))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+    res.status(200).json(Object.assign({ ok: true, simReady: ready, ms: Date.now() - t0 }, doc));
+  } catch (e) {
+    console.error('auto-trade-status.js(gate-run) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+async function handleGate(req, res) {
+  const got = await kvMGetJson([GATE_KEY]);
+  if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+  res.status(200).json(Object.assign({ ok: true, rule: GATE_RULE, rows: [] }, got[GATE_KEY] || {}));
+}
+
 /* ==================== 진입점 ==================== */
 
 export default async function handler(req, res) {
@@ -2218,5 +2364,9 @@ export default async function handler(req, res) {
   if (action === 'health') return handleHealth(req, res);
   if (action === 'health-run') return handleHealthRun(req, res);
   if (action === 'usage') return handleUsage(req, res);
+  if (action === 'daily-close') return handleDailyClose(req, res);
+  if (action === 'daily') return handleDaily(req, res);
+  if (action === 'gate-run') return handleGateRun(req, res);
+  if (action === 'gate') return handleGate(req, res);
   return handleConfig(req, res);
 }

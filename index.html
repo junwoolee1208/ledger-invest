@@ -101,6 +101,9 @@
   }
   .rail-card{ padding:16px 16px 12px; }
   .rail-title{ margin:0 0 6px; font-size:16px !important; }
+  .dd-row{ display:flex; justify-content:space-between; gap:10px; padding:3px 0; color:var(--ink); }
+  .dd-row > span:first-child{ min-width:0; overflow-wrap:anywhere; }
+  .sig-tbl{ width:100%; font-size:12px; } .sig-tbl th, .sig-tbl td{ padding:4px 3px; } .sig-tbl th{ text-align:right; } .sig-tbl td{ white-space:nowrap; }
   .hc-row{ display:grid; grid-template-columns:22px minmax(0,170px) minmax(0,1fr); gap:8px; align-items:baseline; padding:7px 0; border-top:1px solid var(--line); font-size:13.5px; }
   .hc-row span:last-child{ color:var(--muted); font-size:12.5px; overflow-wrap:anywhere; }
   @media (max-width:560px){ .hc-row{ grid-template-columns:22px minmax(0,1fr); } .hc-row span:last-child{ grid-column:2; } }
@@ -393,7 +396,7 @@
   .auth-box label{ margin-top:12px; }
   .auth-box input{ width:100%; }
   .auth-box .btn{ width:100%; margin-top:18px; }
-  .auth-box .switch{ text-align:center; margin-top:14px; font-size:13px; color:var(--muted); }
+  .auth-box .switch{ display:block; width:auto; height:auto; text-align:center; margin-top:14px; font-size:13px; color:var(--muted); }
   .auth-box .switch a{ color:var(--brand); cursor:pointer; text-decoration:underline; }
   .auth-box .err{ color:var(--up); font-size:12.5px; margin-top:10px; min-height:14px; }
   .auth-box .status-line{ text-align:center; color:var(--muted-2); font-size:12px; margin-top:14px; }
@@ -726,6 +729,7 @@
       <div class="panel pad" style="flex:1; min-width:220px;">
         <div style="font-size:12px; color:var(--muted-2); margin-bottom:6px;">오늘의 자동매매 요약</div>
         <div id="dashTodaySummary" style="font-size:14px;">—</div>
+        <div id="dashDaily"></div>
       </div>
       <div class="panel pad" style="min-width:160px;">
         <div style="font-size:12px; color:var(--muted-2); margin-bottom:6px;">원/달러 환율</div>
@@ -774,6 +778,7 @@
       <div class="panel rail-card" id="homeSigPanel" style="margin-top:16px;">
         <h3 class="rail-title">오늘 시그널</h3>
         <div id="homeSig" style="color:var(--muted); font-size:13px;">불러오는 중…</div>
+        <div id="homeSigScore"></div>
       </div>
     </aside>
     </div>
@@ -1259,6 +1264,18 @@
         <p><b>가중치</b>: 어떤 부문을 더 중요하게 볼지 정할 수 있어요. 예를 들어 손해를 싫어하면 "안정성"을 2로 올리세요.</p>
         <p><b>상세 보기</b>: 카드의 [상세 보기]를 누르면 기간(1주·30일·90일·전체)을 골라, 부문마다 세부 지표를 보고, 개선 가이드(원인이 된 거래 목록 포함)와 시장 상황·월·주·종목·시각별 성적을 볼 수 있어요.</p>
         <p><b>새 부문</b>: 📆 꾸준함(번 주의 비율)과 🌦️ 시장 적응력(상승장·하락장·횡보장별 성적)이 생겼어요. 시장 적응력은 이번 업데이트부터 매매마다 시장 상황을 기록하기 시작해서, 기록이 쌓일 때까지 "근거 부족"으로 보여요.</p>
+      </div></details>
+    </div>
+
+    <div class="panel pad" id="gatePanel" style="margin-bottom:20px;">
+      <h3 style="margin-top:0; font-size:15px;">전략 합격 기준</h3>
+      <div id="gateBody" style="font-size:13px; color:var(--muted);">불러오는 중…</div>
+      <details class="more" style="margin:10px 0 0;"><summary>자세히 보기</summary><div class="more-body">
+        <p>다섯 가지를 모두 넘어야 합격이에요. 미리 정해 둔 기준이라 며칠 성적에 흔들리지 않아요.</p>
+        <p><b>판 횟수</b> 30번 이상 · <b>번 돈</b> 본전보다 위 · <b>시장보다</b> 코스피200보다 나음 · <b>크게 빠진 폭</b> 10% 이내 · <b>백테스트와 차이</b> 3%p 이내</p>
+        <p>판 것만 세요(들고 있는 주식은 빠져요). 30번이 되기 전에는 "시험 중"이에요. 다만 10% 넘게 빠지면 바로 불합격이에요.</p>
+        <p>전략을 켜거나 숫자를 바꾸면 다른 전략이 된 셈이라 다음 날부터 새로 세요. 평일 밤마다 계산해요.</p>
+        <p>합격해도 실제 돈으로 바뀌지 않아요.</p>
       </div></details>
     </div>
 
@@ -2389,9 +2406,11 @@
     }
     if(btn.dataset.view === 'scorecard'){
       loadScorecard(false);
+      loadGate();
     }
     if(btn.dataset.view === 'dashboard'){
       loadTodaySummary();
+      loadDaily();
       loadFxRate();
     }
     if(btn.dataset.view === 'calendar'){
@@ -2630,6 +2649,7 @@
   function homeGo(go){
     if(go === 'data') return goLab('data');
     if(go === 'health') return openGroup('settings');
+    if(go === 'scorecard'){ openGroup('auto'); tabs.querySelector('button[data-view="scorecard"]').click(); return; }
     if(go === 'watch'){ var wp = document.getElementById('homeWatchPanel'); if(wp) wp.scrollIntoView({ behavior:'smooth', block:'center' }); return; }
     if(go === 'auto') return openGroup('auto');
     if(go.indexOf('lab:') === 0) return goLab(go.slice(4));
@@ -2714,6 +2734,20 @@
     homeGo('trades:' + id);
   });
   /* ---------------- 홈 "오늘 시그널": 50종목 중 뉴스·공시로 호재/악재가 뚜렷한 종목과 이유 ---------------- */
+  // 시그널 성적표: 50종목 전부를 1·3·5거래일 뒤 종가로 채점한 결과. 겉에는 한 줄만, 표는 펼쳤을 때만 보여줘요.
+  function drawSigScore(s){
+    var box = document.getElementById('homeSigScore');
+    if(!s || !s.groups){ box.innerHTML = ''; return; }
+    var g = s.groups, m = g.good.by[1], b = g.bad.by[1], n = m.n + b.n, hit = m.hit + b.hit;
+    var say = { counting:'아직 모으는 중', good:'맞는 편', opposite:'반대로 감', luck:'우연과 비슷' };
+    var row = function(name, x){
+      return '<tr><td>'+name+'<div style="color:var(--muted-2); font-size:11px;">'+x.by[1].n+'번 · '+say[x.verdict]+'</div></td>'+x.by.map(function(h){ return '<td style="text-align:right;" title="'+(h.n ? h.n+'번 중 '+h.hit+'번 맞음 · 평균 '+(h.raw>=0?'+':'')+fmt(h.raw,1)+'%, 50종목 평균보다 '+(h.vsAvg>=0?'+':'')+fmt(h.vsAvg,1)+'%p' : '아직 날이 안 지났어요')+'">'+(h.n ? Math.round(h.hit/h.n*100)+'%' : '—')+'</td>'; }).join('')+'</tr>';
+    };
+    box.innerHTML = '<details class="more" style="margin:8px 0 0;"><summary>'+(n ? 'AI 판단 '+n+'번 중 '+hit+'번 맞음(3일 뒤)' : '판단 성적 모으는 중')+'</summary><div class="more-body">' +
+      '<div style="overflow-x:auto;"><table class="sig-tbl"><thead><tr><th></th><th>1일</th><th>3일</th><th>5일</th></tr></thead><tbody>' +
+      row('호재', g.good) + row('악재', g.bad) + row('외국인·기관 매수', g.buy) + row('외국인·기관 매도', g.sell) + '</tbody></table></div>' +
+      '<p style="margin-top:8px;">맞은 비율이에요(50%면 동전 던지기와 같아요). 50종목 평균보다 더 오르면 호재가, 덜 오르면 악재가 맞은 거예요. '+s.minN+'번이 쌓이기 전에는 맞는지 말하지 않아요.</p></div></details>';
+  }
   function loadHomeSignals(){
     var box = document.getElementById('homeSig');
     if(!box) return;
@@ -2734,6 +2768,7 @@
       if(!h) h = '<div style="color:var(--muted-2);">'+(d.count ? '지금은 눈에 띄는 호재·악재가 없어요.' : '아직 모은 소식이 없어요(장중에 30분마다 모아요).')+'</div>';
       if(d.updatedAt) h += '<div style="color:var(--muted-2); font-size:11px; margin-top:6px;" title="자동매매 50종목의 뉴스·공시를 AI가 읽고 매긴 판단이에요. 투자 권유가 아니에요.">'+new Date(d.updatedAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit'})+' 기준</div>';
       box.innerHTML = h;
+      drawSigScore(d.score);
     }).catch(function(){ box.textContent = '불러오지 못했어요.'; });
   }
   /* ---------------- 홈 "뉴스 관찰": 큰 뉴스와 관련 종목을 지켜보고 알림(매매는 안 해요) ---------------- */
@@ -2815,6 +2850,7 @@
   loadHomeSignals();
   nwDrawBell();
   loadHomeWatch();
+  loadDaily();
   // 알림은 다른 화면·다른 창을 보고 있어도 떠야 해서, 알림을 켰으면 장중엔 1분마다 확인해요. 꺼져 있으면 홈을 볼 때 5분마다만요.
   setInterval(function(){
     var k = new Date(Date.now() + 9*3600*1000), m = k.getUTCHours()*60 + k.getUTCMinutes(), wd = k.getUTCDay();
@@ -3114,6 +3150,30 @@
     }).catch(function(){ el.textContent = '조회 실패'; });
   }
 
+  // 하루 요약(장 마감 뒤 오후 4시대에 만들어져요): 겉에는 한 줄, 나머지는 펼치면 보여요.
+  function loadDaily(){
+    var box = document.getElementById('dashDaily');
+    fetch('/api/auto-trade-status?action=daily').then(function(r){ return r.json(); }).then(function(d){
+      if(!d || d.error) return;
+      var won = function(v){ return '<span class="'+(v>0?'up':v<0?'down':'')+'">'+(v>=0?'+':'')+Math.round(v).toLocaleString()+'원</span>'; };
+      var s = d.last, ev = d.events || [], line = [], more = '';
+      var day = s ? Number(s.date.slice(5,7))+'/'+Number(s.date.slice(8)) : '';
+      if(s){
+        line.push(day+' 정리');
+        if(s.index !== null) line.push('코스피200 <span class="'+(s.index>0?'up':s.index<0?'down':'')+'">'+(s.index>=0?'+':'')+fmt(s.index,1)+'%</span>');
+        if(s.held.n) line.push('보유 '+s.held.n+'개 '+won(s.held.pnl));
+        more += '<p><b>'+day+' 손익 '+won(s.pnl)+'</b> · 산 것 '+s.buys+'번 · 판 것 '+s.sells+'번(이익 '+s.wins+'번)</p>';
+        s.strategies.filter(function(x){ return x.sells; }).forEach(function(x){ more += '<div class="dd-row"><span>'+escapeHtml(x.name)+'</span><span class="mono">'+won(x.pnl)+'</span></div>'; });
+        if(s.news.length) more += '<p style="margin-top:8px;"><b>뉴스 관찰</b></p>' + s.news.map(function(n){ return '<div class="dd-row"><span>'+escapeHtml(n.title)+'</span></div>'; }).join('');
+        if(s.broken.length) more += '<p style="margin-top:8px;">🔴 고장: '+escapeHtml(s.broken.join(', '))+'</p>';
+      }
+      if(ev.length){
+        if(!s) line.push('다음 일정 '+escapeHtml(ev[0].when+' '+ev[0].name));
+        more += '<p style="margin-top:8px;"><b>다가오는 일정</b></p>' + ev.map(function(e){ return '<div class="dd-row" title="'+escapeHtml(e.why)+'"><span>📅 '+escapeHtml(e.name)+'</span><span style="color:var(--muted); white-space:nowrap;">'+escapeHtml(e.when)+'</span></div>'; }).join('');
+      }
+      box.innerHTML = line.length ? '<details class="more" style="margin:6px 0 0;"><summary>'+line.join(' · ')+'</summary><div class="more-body">'+more+'</div></details>' : '';
+    }).catch(function(){ box.innerHTML = ''; });
+  }
   function loadTodaySummary(){
     var el = document.getElementById('dashTodaySummary');
     fetchAtLog().then(function(data){
@@ -5443,6 +5503,20 @@
   var SCD_GRADE_COLOR = { A:'#1D9E75', B:'#378ADD', C:'#BA7517', D:'#D85A30', F:'#E24B4A' };
   var SCD_REC_TEXT = { keep:'유지', tune:'실험 계속', pause:'잠시 끄기 권장', investigate:'사는 조건 점검' };
 
+  /* ---------------- 전략 합격 기준표 ---------------- */
+  function loadGate(){
+    var box = document.getElementById('gateBody');
+    fetch('/api/auto-trade-status?action=gate').then(function(r){ return r.json(); }).then(function(d){
+      if(!d || d.error) throw new Error((d && d.error) || '불러오지 못했어요.');
+      if(!d.rows.length){ box.textContent = '평일 밤에 처음 계산돼요.'; return; }
+      var V = { pass:'🏅 합격', fail:'❌ 불합격', testing:'⏳ 시험 중' };
+      box.innerHTML = '<div style="overflow-x:auto;"><table style="min-width:640px;"><thead><tr><th>전략</th><th>결과</th>'+d.rows[0].checks.map(function(c){ return '<th>'+escapeHtml(c.label)+'</th>'; }).join('')+'</tr></thead><tbody>' +
+        d.rows.map(function(r){
+          return '<tr><td title="'+Number(r.since.slice(5,7))+'/'+Number(r.since.slice(8))+'부터 세요'+(r.changed ? '(켜거나 숫자를 바꿔서 새로 시작)' : '')+'">'+escapeHtml(r.name)+'</td><td style="white-space:nowrap;"><b>'+V[r.verdict]+'</b></td>' +
+            r.checks.map(function(c){ return '<td style="white-space:nowrap;">'+(c.ok === true ? '✅ ' : c.ok === false ? '❌ ' : '')+escapeHtml(c.text)+'</td>'; }).join('')+'</tr>';
+        }).join('') + '</tbody></table></div><div style="color:var(--muted-2); font-size:12px; margin-top:6px;">'+atFmtDate(d.at)+' 계산</div>';
+    }).catch(function(e){ box.textContent = errMsg(e); });
+  }
   function loadScorecard(refresh){
     var box = document.getElementById('scdCards');
     if(!scdData || refresh) box.innerHTML = '<div style="color:var(--muted); font-size:13px;"><span class="spinner"></span>&nbsp; 채점하는 중… (처음엔 10~20초 걸릴 수 있어요)</div>';

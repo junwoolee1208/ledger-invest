@@ -14,6 +14,10 @@ import { WATCH_KEY, watchScore } from './_newswatch.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { DAILY_KEY_PREFIX } from './_ledger.js';
 import { FIXED_UNIVERSE } from './_universe.js';
+import { SIGNAL_SCORE_KEY } from './_signalscore.js';
+import { DAILY_KEY } from './_daily.js';
+import { GATE_KEY } from './_gate.js';
+import { LAST_FIXED_AT } from './_events.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf } from './_strategies.js';
 
 export const HEALTH_KEY = 'health:v1'; // { at, date, items, log:[{date,bad,warn}], index, reviewedAt }
@@ -21,6 +25,7 @@ export const USAGE_PREFIX = 'usage:'; // + YYYY-MM (Redis 해시: 화면 이름 
 export const REVIEW_DAYS = 30; // 이만큼 지나면 월간 점검을 알려요
 export const FIRST_REVIEW_FROM = Date.parse('2026-12-11T18:00:00+09:00'); // 기능을 처음 훑어본 날
 const WATCH_SINCE = '2026-12-14'; // 뉴스 관찰이 처음 도는 거래일
+const NEW_SINCE = '2026-12-14'; // 하루 요약·합격 기준표가 처음 도는 거래일
 const TRACK_DAYS = 28; // 화면 여는 횟수를 이만큼은 세야 "안 쓴다"고 말할 수 있어요
 const CASH = 10_000_000; // 전략마다 가짜 계좌에 넣은 원화
 
@@ -48,7 +53,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, BEAR_TREND_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
+  SIGNALS_KEY, WATCH_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -108,6 +113,15 @@ export function checkStored(got, aiUsage, env, now) {
   else if (last < WATCH_SINCE) add('watch', '뉴스·AI', '뉴스 관찰', 'idle', `${md(WATCH_SINCE)}에 처음 시작해요`);
   else if (!w || !w.scannedAt || behind(iso(w.scannedAt))) add('watch', '뉴스·AI', '뉴스 관찰', 'bad', '마지막 거래일에 뉴스를 찾지 못했어요');
   else add('watch', '뉴스·AI', '뉴스 관찰', 'ok', `지금 뉴스 ${(w.events || []).length}개를 지켜보고 있어요`);
+  const dl = (got[DAILY_KEY] || {}).last, gt = got[GATE_KEY], sc = got[SIGNAL_SCORE_KEY];
+  if (!dl && last < NEW_SINCE) add('daily', '정리', '하루 요약·시그널 채점', 'idle', `${md(NEW_SINCE)}에 처음 시작해요`);
+  else if (!dl || behind(dl.date)) add('daily', '정리', '하루 요약·시그널 채점', 'bad', dl ? `${md(dl.date)} 뒤로 정리하지 못했어요` : '정리한 기록이 없어요');
+  else add('daily', '정리', '하루 요약·시그널 채점', 'ok', `${md(dl.date)}까지 정리했어요` + (sc ? `(판단 ${sc.days}일치)` : ''));
+  if (!gt && last <= NEW_SINCE) add('gate', '정리', '전략 합격 기준표', 'idle', `${md(NEW_SINCE)}에 처음 시작해요`);
+  else if (!gt || behind(gt.date) >= 2) add('gate', '정리', '전략 합격 기준표', 'warn', gt ? `${md(gt.date)} 값이에요` : '계산한 기록이 없어요'); // 점검보다 늦게 돌아서 하루 늦은 건 정상
+  else add('gate', '정리', '전략 합격 기준표', 'ok', `${md(gt.date)}에 계산했어요`);
+  const evLeft = Math.round((LAST_FIXED_AT - now) / 86400000);
+  add('events', '정리', '경제 일정표', evLeft < 0 ? 'bad' : evLeft < 30 ? 'warn' : 'ok', `${iso(LAST_FIXED_AT)}까지 있어요` + (evLeft < 30 ? '. 클로드에게 "경제 일정 채워줘"라고 해 주세요' : ''));
   const okAt = (got[AI_LAST_OK_KEY] || {}).at || 0, err = got[AI_LAST_ERROR_KEY];
   const budget = normalizeAiConfig(got[AI_CONFIG_KEY]).monthlyBudgetUsd, usd = aiUsage.totalUsd;
   const fails = Object.values(aiUsage.byFeature).reduce((s, f) => s + (f.fails || 0), 0);
@@ -241,7 +255,7 @@ export async function loadHealth(now = Date.now()) {
   const today = iso(now), thisM = today.slice(0, 7), prevM = addDays(thisM + '-01', -1).slice(0, 7);
   const months = monthsFrom(LINEUP_DATE > addDays(today, -365) ? LINEUP_DATE : addDays(today, -365), today).map((m) => DAILY_KEY_PREFIX + m);
   const [got, u1, u2, a1, a2] = await Promise.all([
-    kvMGetJson([HEALTH_KEY, 'autotrade:config', WATCH_KEY, USAGE_PREFIX + 'since'].concat(months)), loadUsage(thisM), loadUsage(prevM), loadAiUsage(thisM), loadAiUsage(prevM)
+    kvMGetJson([HEALTH_KEY, 'autotrade:config', WATCH_KEY, SIGNAL_SCORE_KEY, USAGE_PREFIX + 'since'].concat(months)), loadUsage(thisM), loadUsage(prevM), loadAiUsage(thisM), loadAiUsage(prevM)
   ]);
   if (!got) return null;
   const h = got[HEALTH_KEY] || {};
@@ -254,6 +268,7 @@ export async function loadHealth(now = Date.now()) {
   months.forEach((k) => { monthsDoc[k] = got[k]; });
   const ws = watchScore((got[WATCH_KEY] || {}).past);
   const from = h.reviewedAt || FIRST_REVIEW_FROM;
+  const sg = ((got[SIGNAL_SCORE_KEY] || {}).groups || {}).good, sgm = sg ? sg.by[1] : null;
   return {
     at: h.at || null, items: h.items || [], log: (h.log || []).slice(0, 30), index: h.index || null,
     review: {
@@ -261,7 +276,8 @@ export async function loadHealth(now = Date.now()) {
       uses: USE_LIST.map((u) => judgeUse(u, opened, aiCalls, tracked)),
       strategies: strategyResults(monthsDoc, got['autotrade:config'], h.index),
       news: [
-        { id: 'watch', name: '뉴스 관찰', verdict: ws.n < 30 ? 'counting' : ws.hit / ws.n >= 0.55 ? 'used' : 'behind', note: ws.n ? `${ws.n}종목 중 ${ws.hit}종목이 뉴스대로 · $${aiCost['news-watch'].toFixed(2)}` : '아직 끝난 관찰이 없어요' }
+        { id: 'watch', name: '뉴스 관찰', verdict: ws.n < 30 ? 'counting' : ws.hit / ws.n >= 0.55 ? 'used' : 'behind', note: ws.n ? `${ws.n}종목 중 ${ws.hit}종목이 뉴스대로 · $${aiCost['news-watch'].toFixed(2)}` : '아직 끝난 관찰이 없어요' },
+        { id: 'signals', name: '오늘 시그널(호재 판단)', verdict: !sg || sg.verdict === 'counting' ? 'counting' : sg.verdict === 'good' ? 'used' : 'behind', note: sgm && sgm.n ? `3일 뒤 ${sgm.n}번 중 ${sgm.hit}번 맞음 · $${aiCost['news-signal'].toFixed(2)}` : '아직 채점한 판단이 없어요' }
       ]
     }
   };
