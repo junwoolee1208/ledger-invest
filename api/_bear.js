@@ -33,11 +33,18 @@ export async function fetchIndexQuote(token) {
 //   swing : 위 조건 + 하락장(20일 흐름)에서는 며칠씩 들고 갈 종목을 새로 사지 않아요
 //   dip   : 떨어진 종목을 사는 전략 — 시장 전체가 -2% 넘게 무너지는 날만 쉬어요
 //   bear  : 하락장 전략 — 하락장이거나 오늘 시장이 -1% 넘게 빠질 때만 움직여요
+//   solo  : 혼자 급락 매수 — 시장은 버티는 날(-1% 위)만. 시장이 어떤지 모르면 사지 않아요
+//   crash : 급락장 반등 — 시장 전체가 -3% 넘게 무너진 날만. 시장이 어떤지 모르면 사지 않아요
 //   none  : 기준선(대조군) — 비교를 위해 아무 조건 없이 사요
 export function marketGate(kind, idx, regime) {
   const known = idx && typeof idx.changePct === 'number';
   const belowOpen = known && idx.open ? idx.price < idx.open : false;
   if (kind === 'none') return { ok: true };
+  if (kind === 'solo' || kind === 'crash') { // 시장 등락률이 이 전략들의 핵심 조건이라, 값을 모르면 쉬어요
+    if (!known) return { ok: false, why: '코스피200 값을 몰라서 쉬어요' };
+    const ok = kind === 'solo' ? idx.changePct > DIP_CLOSE.soloMinIndexPct : idx.changePct <= DIP_CLOSE.crashMaxIndexPct;
+    return { ok, why: ok ? null : kind === 'solo' ? '시장도 같이 빠지는 날이라 쉬어요' : '시장 전체가 급락한 날이 아니라 쉬어요' };
+  }
   if (kind === 'bear') {
     const ok = isBearRegime(regime) || (known && idx.changePct <= -1);
     return { ok, why: ok ? null : '하락장이 아니라 쉬어요' };
@@ -78,6 +85,16 @@ export function dipNextDaySignal(q, daily, minutes) {
   if (!daily || typeof daily.d1 !== 'number' || !q.open || !q.low || q.changePct === null) return false;
   if (minutes < DIP_NEXTDAY.startMin || daily.d1 > DIP_NEXTDAY.maxD1) return false;
   return q.price >= q.open && q.price >= q.low * DIP_NEXTDAY.bounce && q.changePct >= DIP_NEXTDAY.minChangePct;
+}
+
+// 오후 급락 매수 두 가지(혼자 급락 매수·급락장 반등, 2026-12-11 사용자 요청): 오늘 -5% 넘게 빠진 종목을 장 마감 전에 사서 다음 날 반등에 팔아요.
+// 둘은 종목 조건이 같고 시장 조건만 달라요(marketGate의 solo·crash).
+// 과거 시험(2025-09~2026-12, 분봉): 혼자 급락은 앞뒤 기간 모두 이익(우연일 수 있는 수준), 급락장 반등은 최근 7개월 손해 → 가상계좌로 지켜보는 중.
+// maxHoldDays 2: 다음 날 하루를 지켜보고, 그때까지 안 팔렸으면 그다음 평일 아침에 팔아요.
+export const DIP_CLOSE = { startMin: 15 * 60, endMin: 15 * 60 + 15, maxChangePct: -5, soloMinIndexPct: -1, crashMaxIndexPct: -3, maxHoldDays: 2 };
+export function dipCloseSignal(q, minutes) {
+  if (q.changePct === null || q.changePct === undefined || !(minutes >= DIP_CLOSE.startMin && minutes < DIP_CLOSE.endMin)) return false;
+  return q.changePct <= DIP_CLOSE.maxChangePct;
 }
 
 // ---- 느린 하락장 판단(인버스용, 2026-12-03) ----

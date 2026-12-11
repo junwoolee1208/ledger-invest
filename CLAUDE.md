@@ -86,6 +86,8 @@
 - 자동매매 종목은 **고정 50종목**(`_universe.js`)이다. 관심종목은 자동매매에 쓰지 않는다. 목록은 자동으로 바꾸지 않고 월 1회 점검만 한다.
 - 켜진 전략 구성은 `LINEUP_VERSION`/`LINEUP_DEFAULTS`(`_strategies.js`)를 따른다. 켜짐 확인은 `strategyEnabled`/`enabledMapOf`로 한다(`cfg.strategies` 직접 읽지 말 것).
   구성 3(2026-12-03): 신중한 선별(손절 4·익절 15)·강한 돌파(손절 3·익절 15)·인버스만 켬. 두 스윙은 `NO_AUTO_ADJUST_IDS`라 AI 자동조정이 숫자를 안 바꾼다.
+  2026-12-11 사용자 요청으로 `dip-solo`(혼자 급락 매수: 시장은 -1% 위인데 종목만 -5%)와 `crash-rebound`(급락장 반등: 시장 -3% 아래)를 더했다. 둘 다 15:00~15:15에 사고 ±5%나 이틀 뒤 아침에 판다(숫자는 `_bear.js` `DIP_CLOSE`). `crash-rebound`만 "위험 줄이기"를 뺀다(`noRiskCut`). 코스피200 값을 모르면 둘 다 쉰다.
+  나중에 전략을 더하면 `STRATEGY_SINCE`(`_strategies.js`)에 처음 매매하는 날을 적는다(합격 기준표·밤 비교가 그날부터 세게).
   구성 번호를 올리면 엔진 첫 실행이 예전 자동조정 값·실험을 정리(`migrateLineupOnce`)하고, 꺼진 전략의 보유 주식을 정리한다(`CLOSE_PENDING_KEY`, 끄기 버튼도 이 목록에 더함).
 - 인버스는 느린 하락장 판단(`_bear.js` `bearTrendOf`: 코스피200 어제 종가가 60일 평균 아래 + 20일 -5% 이하)으로 사고, 풀리면 판다. 엔진은 하루 한 번 계산해 `BEAR_TREND_KEY`에 두고, 백테스트도 같은 함수(`bearTrendSeries`)를 쓴다.
   장중에 빠질 때 바로 사는 빠른 판단은 과거 시험에서 손해였다("피해야 할 전략" 목록 참고).

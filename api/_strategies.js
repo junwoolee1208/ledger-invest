@@ -6,7 +6,7 @@
 
 // 화면에 보여줄 순서 그대로입니다.
 export const STRATEGY_IDS = ['momentum', 'pullback', 'breakout', 'reversal', 'scalp', 'selective', 'wideswing', 'baseline', 'daytrade', 'evolved', 'regime-adaptive', 'opening-breakout', 'vwap-pullback', 'longterm',
-  'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse'];
+  'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse', 'dip-solo', 'crash-rebound'];
 
 export const STRATEGY_NAMES = {
   momentum: '모멘텀(추세 추종)', pullback: '눌림목(과열 회피)', breakout: '강한 돌파',
@@ -14,11 +14,12 @@ export const STRATEGY_NAMES = {
   wideswing: '광폭 스윙(길게 보유)', baseline: '기준선(대조군)', daytrade: '데이트레이딩(당일 청산)',
   evolved: '진화형(자동탐색)', 'regime-adaptive': '시장적응형(구간별 자동전환)',
   'opening-breakout': '장 초반 돌파', 'vwap-pullback': '강한 종목 눌림', longterm: '장기 분산(시가총액 상위)',
-  'staged-dip': '단계별 저점 매수', 'dip-rebound': '급락 반등 단타', 'dip-nextday': '급락 다음날 매수', inverse: '인버스 ETF(하락장)'
+  'staged-dip': '단계별 저점 매수', 'dip-rebound': '급락 반등 단타', 'dip-nextday': '급락 다음날 매수', inverse: '인버스 ETF(하락장)',
+  'dip-solo': '혼자 급락 매수', 'crash-rebound': '급락장 반등'
 };
 
 // 하락장 전략: 하락장이거나 시장이 크게 빠지는 날 움직여요. 화면에서는 "하락장" 묶음으로 따로 보여줘요.
-export const BEAR_IDS = ['dip-rebound', 'dip-nextday', 'inverse'];
+export const BEAR_IDS = ['dip-rebound', 'dip-nextday', 'inverse', 'crash-rebound'];
 
 // 전략 구성(2026-11-08, 고정 50종목 전환). 저장된 설정의 lineup이 이 번호가 아니면 아래 기본 켜짐/꺼짐을 써요.
 // 예전 켜짐 값을 그대로 쓰면 14개가 다시 다 켜지므로, 번호로 "새 구성"인지 구분해요. 카드에서 스위치를 누르면 그때부터 저장된 값을 따라요.
@@ -33,11 +34,14 @@ export const LINEUP_VERSION = 3;
 export const LINEUP_DATE = '2026-12-03';
 export const LINEUP_DEFAULTS = {
   selective: true, breakout: true, inverse: true,
+  'dip-solo': true, 'crash-rebound': true, // 2026-12-11 사용자 요청으로 추가(가상계좌로 지켜보는 중)
   daytrade: false, scalp: false, 'vwap-pullback': false, 'opening-breakout': false, 'staged-dip': false,
   momentum: false, evolved: false, 'dip-rebound': false, 'dip-nextday': false,
   baseline: false,
   pullback: false, reversal: false, wideswing: false, 'regime-adaptive': false, longterm: false
 };
+// 나중에 더한 전략이 처음 매매할 수 있는 날. 합격 기준표·밤 비교가 있지도 않던 날을 "안 샀다"고 세지 않게 해요.
+export const STRATEGY_SINCE = { 'dip-solo': '2026-12-14', 'crash-rebound': '2026-12-14' };
 // 꺼진 전략이 들고 있던 주식을 정리해야 하는 목록 { lineup, ids } — 엔진(auto-trade-check.js)이 정리하고, 끄기 버튼이 더해요.
 export const CLOSE_PENDING_KEY = 'autotrade:close-pending';
 export function enabledMapOf(cfg) {
@@ -56,7 +60,8 @@ const BUILTIN_HORIZON = {
   daytrade: 'day', scalp: 'day', 'opening-breakout': 'day', 'vwap-pullback': 'day',
   momentum: 'swing', pullback: 'swing', breakout: 'swing', reversal: 'swing', selective: 'swing', wideswing: 'swing',
   evolved: 'swing', 'regime-adaptive': 'swing', longterm: 'long', baseline: 'base',
-  'staged-dip': 'day', 'dip-rebound': 'day', 'dip-nextday': 'swing', inverse: 'swing'
+  'staged-dip': 'day', 'dip-rebound': 'day', 'dip-nextday': 'swing', inverse: 'swing',
+  'dip-solo': 'swing', 'crash-rebound': 'swing'
 };
 export function normalizeHorizon(v) {
   return HORIZONS.includes(v) ? v : 'swing'; // 갈래를 고르기 전에 저장한 내 전략은 며칠씩 들고 가던 대로 스윙이에요
@@ -87,7 +92,7 @@ export const WEIGHT_BASED_IDS = ['evolved', 'regime-adaptive'];
 // 규칙이 코드에 고정된 전략 — 표본이 쌓이기 전에 숫자가 바뀌면 효과를 판단할 수 없어서, 수동 수정·AI 자동조정 대상에서 빼요
 // 시험한 숫자(손절·익절) 그대로 지켜봐야 하는 전략 — AI 자동조정(학습 순환)이 숫자를 바꾸지 않아요. 직접 수정은 돼요.
 export const NO_AUTO_ADJUST_IDS = ['selective', 'breakout'];
-export const FIXED_RULE_IDS = ['opening-breakout', 'vwap-pullback', 'longterm', 'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse'];
+export const FIXED_RULE_IDS = ['opening-breakout', 'vwap-pullback', 'longterm', 'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse', 'dip-solo', 'crash-rebound'];
 export const OWN_SETTINGS_IDS = ['daytrade', ...FIXED_RULE_IDS];
 
 // 고정 규칙 전략들의 기본값. momentum은 자동매매 설정(cfg.risk)을 기본으로 쓰고, 없을 때만 아래 값을 씁니다.
@@ -104,6 +109,8 @@ export const BASE_RISK = {
   // 새 전략(규칙 고정). 단계별 저점 매수의 비중은 세 번 나눠 사는 "전체" 금액이에요.
   'staged-dip': { positionPct: 15, stopLossPct: 3, takeProfitPct: 3, maxTradesPerDay: 4 },
   'dip-nextday': { positionPct: 10, stopLossPct: 4, takeProfitPct: 8, maxTradesPerDay: 3 },
+  'dip-solo': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
+  'crash-rebound': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
   inverse: { positionPct: 30, stopLossPct: 3, takeProfitPct: 15, maxTradesPerDay: 1 }
 };
 

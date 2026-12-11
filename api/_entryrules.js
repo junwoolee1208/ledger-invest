@@ -7,11 +7,12 @@
 import { BASE_RISK, SWING_MAX_HOLD_DAYS } from './_strategies.js';
 import { normalizeDaytrade } from './_daytrade.js';
 import { INTRADAY_RULES } from './_intraday.js';
-import { DIP_NEXTDAY, INVERSE_RULE, dipNextDaySignal, inverseSignal } from './_bear.js';
+import { DIP_NEXTDAY, DIP_CLOSE, INVERSE_RULE, dipNextDaySignal, dipCloseSignal, inverseSignal } from './_bear.js';
 
 const VOL_SIZED_RISK = { positionPct: 10, stopLossPct: 2, takeProfitPct: 4, maxTradesPerDay: INTRADAY_RULES.maxBuysPerDay }; // 손절·금액은 종목마다 정하고(sizeByVolatility) 이건 예비값
 
 // band: 어제 종가보다 몇 %일 때 사는지(min~max). from:'down'이면 내려오면서 닿는 전략이에요.
+// moment: 등락률만이 아니라 시각·저가 등 "그 순간"을 봐야 하는 전략(백테스트가 분봉을 따라가며 swingBuySignal을 불러요).
 // gate: 시장 필터 종류(_bear.js marketGate), maxPositions: 동시에 들 수 있는 종목 수, maxHoldDays: 최대 보유 평일 수
 export const STRATEGY_RULES = {
   momentum: { swing: true, gate: 'swing', band: { min: 1 } },
@@ -22,7 +23,10 @@ export const STRATEGY_RULES = {
   wideswing: { swing: true, gate: 'swing', band: { min: 1.5 } },
   evolved: { swing: true, gate: 'swing' },
   baseline: { gate: 'none' },
-  'dip-nextday': { swing: true, gate: 'dip', maxPositions: 5, maxHoldDays: DIP_NEXTDAY.maxHoldDays },
+  'dip-nextday': { swing: true, moment: true, gate: 'dip', maxPositions: 5, maxHoldDays: DIP_NEXTDAY.maxHoldDays },
+  'dip-solo': { swing: true, moment: true, gate: 'solo', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays },
+  // 급락한 날 15시에 사는 전략이라, 같은 시각에 절반을 파는 "위험 줄이기"를 켜 두면 사자마자 팔려요. 이 전략만 빼요.
+  'crash-rebound': { swing: true, moment: true, gate: 'crash', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays, noRiskCut: true },
   inverse: { swing: true, gate: 'none', maxPositions: 1, maxHoldDays: INVERSE_RULE.maxHoldDays, etf: true, noRiskCut: true },
   daytrade: { day: true, gate: 'up' },
   scalp: { day: true, gate: 'up' },
@@ -55,6 +59,7 @@ export const inBand = (band, changePct) => changePct !== null && changePct !== u
 export function swingBuySignal(id, q, { daily, minutes, trend } = {}) {
   if (id === 'baseline') return true;
   if (id === 'dip-nextday') return dipNextDaySignal(q, daily, minutes);
+  if (id === 'dip-solo' || id === 'crash-rebound') return dipCloseSignal(q, minutes);
   if (id === 'inverse') return inverseSignal(trend);
   const r = STRATEGY_RULES[id];
   return !!(r && r.band && inBand(r.band, q.changePct));

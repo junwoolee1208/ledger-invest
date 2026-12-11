@@ -4155,6 +4155,14 @@
       easy:'어제 크게 떨어진 종목이 오늘 버티면 사서 며칠 들고 가요.',
       rules:'어제 -5% 넘게 하락한 종목 · 손절 4% · 최대 5거래일',
       detail:'하루 단위로만 보지 않는 전략이에요. 어제 -5% 넘게 빠진 종목이 오늘 09:30 뒤에 시가 위에 있고, 오늘 가장 낮았던 가격보다 1% 위에서 버티면 사요. 떨어진 다음에 사니까, 사기 전 밤사이 급락은 피해요. 반등하면 반을 팔고 나머지는 가장 높았던 가격에서 3% 밀리면 팔아요. 최대 5거래일 갖고 있어요.' },
+    { id:'dip-solo', horizon:'swing', name:'혼자 급락 매수', tag:'스윙',
+      easy:'시장은 괜찮은데 혼자 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요.',
+      rules:'오늘 -5% 넘게 하락 + 코스피200 -1% 위 · 손절 5% · 익절 5% · 비중 6%',
+      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -1% 아래면 쉬어요. 5% 오르거나 내리면 팔고, 다음 날까지 안 팔리면 그다음 날 아침에 팔아요. 백테스트(2025-09~2026-12)에서 +6.7%였지만 아직 우연일 수 있고, 조금 늦게 종가에 사면 -2.2%로 손해였어요.' },
+    { id:'crash-rebound', horizon:'swing', bear:true, name:'급락장 반등', tag:'하락장',
+      easy:'시장 전체가 무너진 날 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요.',
+      rules:'오늘 -5% 넘게 하락 + 코스피200 -3% 아래 · 손절 5% · 익절 5% · 비중 6%',
+      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -3%보다 덜 빠진 날은 쉬어요. 파는 방법은 "혼자 급락 매수"와 같아요. 급락한 날 15시에 절반을 미리 파는 공통 안전장치는 이 전략에서만 꺼 뒀어요. 백테스트에서 앞 8개월은 +4.5%, 최근 7개월은 -5.3%였어요.' },
     { id:'inverse', horizon:'swing', bear:true, name:'인버스 ETF(하락장)', tag:'하락장',
       easy:'하락장이 확인되면 시장이 떨어질수록 오르는 상품을 사요. 하락장이 풀리면 팔아요.',
       rules:'KODEX 인버스 · 하락장 확인될 때만 · 손절 3% · 익절 15%',
@@ -6301,8 +6309,8 @@
 
 
   /* ---------------- 전략 기간 백테스트 · 방법 찾기 (고정 50종목, backtest.js mode=strategy / method-search) ---------------- */
-  var SB_IDS = ['daytrade','scalp','vwap-pullback','opening-breakout','staged-dip','momentum','evolved','dip-rebound','dip-nextday','inverse','pullback','breakout','reversal','selective','wideswing'];
-  var SB_DEFAULT_ON = ['selective','breakout','inverse']; // 지금 켜진 전략 구성(_strategies.js LINEUP_DEFAULTS)과 같게
+  var SB_IDS = ['daytrade','scalp','vwap-pullback','opening-breakout','staged-dip','momentum','evolved','dip-rebound','dip-nextday','dip-solo','crash-rebound','inverse','pullback','breakout','reversal','selective','wideswing'];
+  var SB_DEFAULT_ON = ['selective','breakout','inverse','dip-solo','crash-rebound']; // 지금 켜진 전략 구성(_strategies.js LINEUP_DEFAULTS)과 같게
   var sbChart = null;
   function sbYmd(d){ return d.toISOString().slice(0,10); }
   function sbDaysAgo(n){ return sbYmd(new Date(Date.now() + 9*3600*1000 - n*86400000)); }

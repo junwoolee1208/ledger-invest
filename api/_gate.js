@@ -3,6 +3,8 @@
 // _로 시작해서 Vercel 함수 개수에 안 잡혀요. 여기는 계산만 하고, 자료 모으기는 auto-trade-status.js(action=gate-run)가 해요.
 // 합격해도 실제 주문으로 바뀌지 않아요. 매매 코드는 이 값을 읽지 않아요.
 
+import { STRATEGY_SINCE } from './_strategies.js';
+
 export const GATE_KEY = 'gate:v1'; // { at, date, rows, index }
 export const GATE_FROM = '2026-12-04'; // 지금 구성·숫자로 처음 매매한 날
 export const GATE_RULE = { minSells: 30, maxDropPct: 10, maxGapPct: 3 };
@@ -14,7 +16,7 @@ const pct = (v) => (v >= 0 ? '+' : '') + r1(v).toFixed(1) + '%';
 
 // 언제부터 셀지: 켜거나 숫자·방법을 바꾸면 다른 전략이 된 셈이라, 바꾼 다음 날부터 새로 세요.
 export function gateSince(id, changes) {
-  let since = GATE_FROM, changed = false;
+  let since = STRATEGY_SINCE[id] > GATE_FROM ? STRATEGY_SINCE[id] : GATE_FROM, changed = false;
   (changes || []).forEach((c) => {
     if (!c || !c.ts || /-lineup-/.test(String(c.id))) return;
     if (c.strategyId !== id && !(c.strategyId === 'all' && /reset/.test(String(c.id)))) return;

@@ -29,15 +29,15 @@ import { COMMON_RULES, STRATEGY_NAMES, weekdaysBetween } from './_strategies.js'
 import { normalizeDaytrade } from './_daytrade.js';
 import { methodOf, levelsOf, firstBuyShare, newPositionFields, applyAdd, describeMethod, methodGrid } from './_methods.js';
 import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
-import { isBearRegime, DIP_NEXTDAY, dipNextDaySignal, inverseSignal, inverseShouldExit, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
-import { STRATEGY_RULES, maxHoldOf, baseRiskOf, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(자동매매와 공용)
+import { isBearRegime, DIP_NEXTDAY, DIP_CLOSE, inverseSignal, inverseShouldExit, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
+import { STRATEGY_RULES, maxHoldOf, baseRiskOf, evolvedRiskFrom, swingBuySignal } from './_entryrules.js'; // 전략 규칙 한 곳(자동매매와 공용)
 import { dayRulesFor, intradayBuySignal, SCALP_MIN_CHANGE_PCT, sizeByVolatility, updateIntradayState } from './_intraday.js';
 import { hhmmToMin } from './_daytrade.js';
 import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL } from './_minute-data.js';
 import { ruleSignal, ruleDayRules } from './_rules.js';
 
 export const SIM_STRATEGY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'momentum', 'evolved',
-  'dip-rebound', 'dip-nextday', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
+  'dip-rebound', 'dip-nextday', 'dip-solo', 'crash-rebound', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
 
 const isoOf = (ymd) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -138,6 +138,9 @@ function entrySpec(id, b, ctx) {
       if (typeof b.d1 !== 'number' || b.d1 > DIP_NEXTDAY.maxD1) return null;
       return b.close >= b.open && b.close >= b.low * DIP_NEXTDAY.bounce && chgAt(b.close) >= DIP_NEXTDAY.minChangePct ? { atClose: true } : null;
     }
+    case 'dip-solo':
+    case 'crash-rebound': // 분봉이 없는 날: 장 마감 전 가격 대신 종가로 판단하고 종가에 사요
+      return chgAt(b.close) <= DIP_CLOSE.maxChangePct ? { atClose: true } : null;
     case 'baseline': return { atOpen: true };
     case 'evolved': {
       const s = ctx.evolved;
@@ -186,6 +189,7 @@ export function strategyProfile(id, opts) {
 
 function gateOk(kind, idx, regimePrev) {
   if (kind === 'none') return true;
+  if (kind === 'solo' || kind === 'crash') return !!idx && marketGate(kind, { changePct: idx.chg }).ok; // 장 마감 무렵에 사는 전략이라 시가가 아니라 종가 등락률로
   const gap = idx && typeof idx.gap === 'number' ? idx.gap : 0;
   if (kind === 'bear') return isBearRegime(regimePrev) || gap <= -1;
   if (kind === 'dip') return gap > -2;
@@ -592,7 +596,7 @@ export function simulateStrategy(id, data, dates, opts) {
       const idxAt = indexQuoteAt(data, date, prevDate);
       const c = { key: sigKey + (id === 'evolved' ? JSON.stringify(opts.evolved) : ''), id, pathMode, ctx, idxAt,
         signal: rule ? (q, minute, b, idxQ) => ruleSignal(rule, q, minute, { d1: b.d1, index: idxQ })
-          : id === 'dip-nextday' ? (q, minute, b) => dipNextDaySignal(q, { d1: b.d1 }, minute) : null };
+          : STRATEGY_RULES[id] && STRATEGY_RULES[id].moment ? (q, minute, b) => swingBuySignal(id, q, { daily: { d1: b.d1 }, minutes: minute }) : null };
       const dayOf = (sym) => swingDay(data, sym, date, data.maps[sym] && data.maps[sym].get(date), c);
       const lastPx = {};
       // 어제부터 들고 있던 종목: 장 시작 가격에서 먼저 판단해요(밤사이 급락 포함).

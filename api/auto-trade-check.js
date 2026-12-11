@@ -124,6 +124,9 @@ const STRATEGY_DEFS = [
   { id: 'dip-rebound', name: '급락 반등 단타', ...DAY },
   // 하락장 전략: 어제 크게 빠진 종목이 오늘 버티면 사서 2~5일 들고 가요. 떨어진 "다음에" 사니까 사기 전 밤사이 급락은 피해요.
   { id: 'dip-nextday', name: '급락 다음날 매수', horizon: 'swing', ownRules: true, krOnly: true, usesDaily: true },
+  // 오늘 크게 빠진 종목을 15시에 사서 다음 날 반등에 팔아요. 시장은 버티는데 혼자 빠진 날 / 시장 전체가 무너진 날로 나눠 따로 지켜봐요.
+  { id: 'dip-solo', name: '혼자 급락 매수', horizon: 'swing', ownRules: true, krOnly: true },
+  { id: 'crash-rebound', name: '급락장 반등', horizon: 'swing', ownRules: true, krOnly: true },
   {
     // 하락장 전략: 시장이 떨어질수록 오르는 상품을 사요. 느린 하락장 판단(_bear.js bearTrendOf)으로 사고팔아요.
     // 50종목 밖의 예외 상품이라 후보를 따로 줘요. 시장이 빠질수록 버는 상품이라 "위험 줄이기(절반 매도)"는 하지 않아요.
@@ -1332,7 +1335,7 @@ export default async function handler(req, res) {
 
     // 홈 "지금 할 일"이 "자동매매가 멈췄는지"를 알 수 있게 장중 10분마다 한 번 시각을 남겨요(매번 쓰면 저장소 한도를 써서).
     if (krOpen && marketClock('KR').minutes % 10 === 0) {
-      try { await kvSetJson(HEARTBEAT_KEY, { at: Date.now(), date: today }); } catch (e) { /* 기록 실패는 매매와 상관없어요 */ }
+      try { await kvSetJson(HEARTBEAT_KEY, { at: Date.now(), date: today, idx: !!cfg._index }); } catch (e) { /* 기록 실패는 매매와 상관없어요 */ }
     }
 
     res.status(200).json({ ok: true, actions: allActions, strategies: results, checkedAt: Date.now() });

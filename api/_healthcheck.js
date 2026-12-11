@@ -83,6 +83,11 @@ export function checkStored(got, aiUsage, env, now) {
   else if (!bear || bear.failed || behind(bear.date)) add('bear', '자동매매', '하락장 판단(인버스)', 'warn', '마지막 거래일에 계산하지 못했어요');
   else add('bear', '자동매매', '하락장 판단(인버스)', 'ok', bear.on ? '지금 하락장으로 보고 있어요' : '하락장이 아니라 사지 않는 중이에요');
 
+  // 급락 매수 두 전략은 코스피200 값을 모르면 조용히 쉬어요. 마지막 기록(15시대)에 값이 없었으면 알려요.
+  if (!on['dip-solo'] && !on['crash-rebound']) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '전략이 꺼져 있어요');
+  else if (!cfg.enabled || !hb || hb.idx === undefined) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '아직 기록이 없어요');
+  else add('dip-close', '자동매매', '급락 매수(코스피200 값)', hb.idx ? 'ok' : 'warn', hb.idx ? '장 마감 전 값을 받았어요' : `${md(iso(hb.at))} 장 마감 전에 값을 못 받아 사지 않았어요`);
+
   // 자료
   const ranges = (got[MIN5_INDEX_KEY] || {}).ranges || {};
   const lasts = FIXED_UNIVERSE.map((u) => (ranges[u.symbol] || {}).last || '').sort().reverse();
