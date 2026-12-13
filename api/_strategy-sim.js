@@ -27,17 +27,17 @@ import { annotateWithFactors, classifyRegimeByDate, scoreForStrategy } from './_
 import { DEFAULT_COSTS, planBuy, planSell } from './_costs.js';
 import { COMMON_RULES, STRATEGY_NAMES, weekdaysBetween } from './_strategies.js';
 import { normalizeDaytrade } from './_daytrade.js';
-import { methodOf, levelsOf, firstBuyShare, newPositionFields, applyAdd, describeMethod, methodGrid } from './_methods.js';
+import { methodOf, levelsOf, firstBuyShare, newPositionFields, applyAdd, describeMethod, methodGrid, shouldSwing } from './_methods.js';
 import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
 import { isBearRegime, DIP_NEXTDAY, DIP_CLOSE, inverseSignal, inverseShouldExit, marketGate, reentryAllowed, REENTRY, bearTrendSeries } from './_bear.js';
-import { STRATEGY_RULES, maxHoldOf, baseRiskOf, evolvedRiskFrom, swingBuySignal } from './_entryrules.js'; // 전략 규칙 한 곳(자동매매와 공용)
+import { STRATEGY_RULES, gateOf, maxHoldOf, baseRiskOf, evolvedRiskFrom, swingBuySignal } from './_entryrules.js'; // 전략 규칙 한 곳(자동매매와 공용)
 import { dayRulesFor, intradayBuySignal, SCALP_MIN_CHANGE_PCT, sizeByVolatility, updateIntradayState } from './_intraday.js';
 import { hhmmToMin } from './_daytrade.js';
 import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL } from './_minute-data.js';
 import { ruleSignal, ruleDayRules } from './_rules.js';
 
 export const SIM_STRATEGY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'momentum', 'evolved',
-  'dip-rebound', 'dip-nextday', 'dip-solo', 'crash-rebound', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
+  'dip-rebound', 'dip-nextday', 'dip-solo', 'crash-rebound', 'dip-avg', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
 
 const isoOf = (ymd) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -139,6 +139,7 @@ function entrySpec(id, b, ctx) {
       return b.close >= b.open && b.close >= b.low * DIP_NEXTDAY.bounce && chgAt(b.close) >= DIP_NEXTDAY.minChangePct ? { atClose: true } : null;
     }
     case 'dip-solo':
+    case 'dip-avg':
     case 'crash-rebound': // 분봉이 없는 날: 장 마감 전 가격 대신 종가로 판단하고 종가에 사요
       return chgAt(b.close) <= DIP_CLOSE.maxChangePct ? { atClose: true } : null;
     case 'baseline': return { atOpen: true };
@@ -178,8 +179,8 @@ export function strategyProfile(id, opts) {
   }
   // 기본 전략: 시장 필터·종목 수·보유 기한·금액을 자동매매와 같은 곳(_entryrules.js)에서 가져와요. 여기에 숫자를 따로 적지 말 것.
   const r = STRATEGY_RULES[id] || {};
-  const p = { id, intraday: !!r.day, gate: r.gate || 'up', maxPositions: r.maxPositions || null, maxHold: maxHoldOf(id), sizeVol: !!r.sizeVol,
-    etf: !!r.etf, noRiskCut: !!r.noRiskCut, candidates: r.etf ? [INVERSE_ETF.symbol] : null };
+  const p = { id, intraday: !!r.day, gate: gateOf(id, { dipAvgDropOnly: opts.dipAvgDropOnly }), maxPositions: r.maxPositions || null, maxHold: maxHoldOf(id), sizeVol: !!r.sizeVol,
+    etf: !!r.etf, noRiskCut: !!r.noRiskCut, noMaxHold: !!r.noMaxHold, maxExposurePct: r.maxExposurePct || null, candidates: r.etf ? [INVERSE_ETF.symbol] : null };
   const risk = id === 'evolved' && opts.evolved ? evolvedRiskFrom(opts.evolved) : baseRiskOf(id, opts.daytrade);
   if (opts.riskOverrides && opts.riskOverrides[id]) Object.assign(risk, opts.riskOverrides[id]);
   p.risk = risk;
@@ -233,9 +234,11 @@ function walk(st, from, to, gap) {
   let cur = from;
   if (st.pos && from > (st.pos.peak || 0)) st.pos.peak = from;
   for (let guard = 0; guard < 12 && st.pos; guard++) {
-    const L = levelsOf(st.pos, st.m, st.stop, st.take);
+    const L = levelsOf(st.pos, st.m, st.stop, st.take, st.today);
     const ev = [];
     if (to < cur) {
+      // 평단 낮추기: "스윙"선을 지나면 스윙으로 바꾸고(매매는 없음) 선을 다시 계산해요.
+      if (L.swing !== null && to <= L.swing) { st.pos.swing = true; if (!gap) cur = Math.max(to, Math.min(cur, L.swing)); continue; }
       if (L.add !== null && L.addDir === 'down' && L.add < cur && L.add >= to) ev.push({ lv: L.add, k: 'add' });
       if (L.stop !== null && L.stop < cur && L.stop >= to) ev.push({ lv: L.stop, k: 'stop' });
       if (L.trail !== null && L.trail < cur && L.trail >= to) ev.push({ lv: L.trail, k: 'trail' });
@@ -540,16 +543,22 @@ export function simulateStrategy(id, data, dates, opts) {
       if (side === 'PARTIAL_TAKE') { rest.partialDone = true; rest.breakeven = true; }
       return rest;
     };
+    // 스윙은 계좌의 정한 비율까지만 들고 있어요(실제 매매의 capBudget과 같은 한도, 더 사기에도 적용)
+    const capRoom = () => {
+      if (!prof.maxHold && !prof.noMaxHold) return Infinity;
+      const exposure = Object.values(positions).reduce((s, p) => s + p.costBasis, 0);
+      return Math.max(0, (cash + exposure) * ((prof.maxExposurePct || COMMON_RULES.swingMaxExposurePct) / 100) - exposure);
+    };
     const makeState = (sym, pos) => {
-      const st = { pos, m, stop: pos.stopPct || risk.stopLossPct, take: pos.takePct || risk.takeProfitPct };
+      const st = { pos, m, stop: pos.stopPct || risk.stopLossPct, take: pos.takePct || risk.takeProfitPct, today: date };
       st.onSell = (side, price, frac) => { st.pos = sellPos(sym, st.pos, side, price, frac); };
       st.onAdd = (price) => {
         if (!st.pos.trancheBudget) return;
-        const buy = planBuy(costs, 'KR', Math.min(st.pos.trancheBudget, cash), buyFill(price));
+        const buy = planBuy(costs, 'KR', Math.min(st.pos.trancheBudget, cash, capRoom()), buyFill(price));
         if (buy.qty < 1) return;
         cash -= buy.total; fees += buy.fee;
-        const kind = m.buy.type === 'ladder' ? 'ladder' : 'pyramid';
-        const next = applyAdd(st.pos, kind, buy.qty, price, buy.total);
+        const kind = m.buy.type === 'ladder' ? 'ladder' : m.buy.type === 'avgdown' ? 'avgdown' : 'pyramid';
+        const next = applyAdd(st.pos, kind, buy.qty, price, buy.total, date);
         Object.assign(st.pos, next);
       };
       return st;
@@ -586,7 +595,7 @@ export function simulateStrategy(id, data, dates, opts) {
     const swingBudget = () => {
       const exposure = Object.values(positions).reduce((s, p) => s + p.costBasis, 0);
       let budget = cash * (risk.positionPct / 100);
-      if (prof.maxHold) budget = Math.max(0, Math.min(budget, (cash + exposure) * (COMMON_RULES.swingMaxExposurePct / 100) - exposure));
+      if (prof.maxHold || prof.noMaxHold) budget = Math.max(0, Math.min(budget, (cash + exposure) * ((prof.maxExposurePct || COMMON_RULES.swingMaxExposurePct) / 100) - exposure));
       return Math.min(budget, cash);
     };
 
@@ -604,6 +613,7 @@ export function simulateStrategy(id, data, dates, opts) {
         const pos = positions[sym], b = data.maps[sym] && data.maps[sym].get(date);
         if (!b) continue;
         pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
+        if (shouldSwing(pos, m, Infinity, pos.heldDays)) pos.swing = true; // 평단 낮추기: 다음 날까지 못 올랐으면 스윙
         curMinute = DAY_START_MIN;
         if (!rule && id === 'inverse' && (trendPrev ? inverseShouldExit(trendPrev) : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
         if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
@@ -682,6 +692,7 @@ export function simulateStrategy(id, data, dates, opts) {
       const b = data.maps[sym] && data.maps[sym].get(date);
       if (!b) continue;
       pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
+      if (shouldSwing(pos, m, Infinity, pos.heldDays)) pos.swing = true; // 평단 낮추기: 다음 날까지 못 올랐으면 스윙
       curMinute = DAY_START_MIN;
       if (!rule && id === 'inverse' && (trendPrev ? inverseShouldExit(trendPrev) : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
       if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
@@ -802,7 +813,7 @@ export function simulateStrategy(id, data, dates, opts) {
           extra = { stopPct, takePct: Math.round(stopPct * 2 * 10) / 10 };
           budget = Math.min(cash, accountValue * (Math.min(25, (0.5 / stopPct) * 100) / 100));
         } else budget = cash * (risk.positionPct / 100);
-        if (prof.maxHold) budget = Math.max(0, Math.min(budget, accountValue * (COMMON_RULES.swingMaxExposurePct / 100) - exposure));
+        if (prof.maxHold || prof.noMaxHold) budget = Math.max(0, Math.min(budget, accountValue * ((prof.maxExposurePct || COMMON_RULES.swingMaxExposurePct) / 100) - exposure));
         budget = Math.min(budget, cash);
         curMinute = f ? f.mins[hit.i] : null;
         if (!openPos(sym, hit.price, budget, b, f ? f.vols[hit.i] : undefined, extra)) { curMinute = null; continue; }

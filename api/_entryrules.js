@@ -27,6 +27,16 @@ export const STRATEGY_RULES = {
   'dip-solo': { swing: true, moment: true, gate: 'solo', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays },
   // 급락한 날 15시에 사는 전략이라, 같은 시각에 절반을 파는 "위험 줄이기"를 켜 두면 사자마자 팔려요. 이 전략만 빼요.
   'crash-rebound': { swing: true, moment: true, gate: 'crash', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays, noRiskCut: true },
+  // 급락 평단 낮추기(2026-12-13): 시장과 상관없이 15시대에 -5% 넘게 빠진 종목을 사요(켜고 끄기는 사용자가 시장을 보고 정해요).
+  // 추가매수가 있어서 공통 안전장치 두 개를 이 전략만 바꿔요:
+  //  - 스윙 보유 30% 한도 → 90%(5종목 × 처음 6% × 최대 3번). 30%면 더 사기가 막혀요.
+  //  - 장 마감 전 위험 줄이기 빼기(사는 시각과 겹쳐서 사자마자 팔려요).
+  //  - 끄면 들고 있는 주식을 바로 팔지 않고, 새로 사거나 더 사지만 않고 규칙대로 마무리해요(keepOnOff). 하락 중에 끄면 바닥에서 팔게 되니까요.
+  //  - 보유 기한 10거래일: 기한 없이 들고 가 보기도 했는데(2026-12-13) +18.6%로 10일(+21.4%)보다 낮았고, 물린 종목이
+  //    자리를 오래(최대 249일) 차지해 매매가 절반으로 줄어서 10일로 되돌렸어요.
+  // 하루 손실 1.5% 한도는 그대로예요(손절이 없어서 보유 기한에 판 날에만 걸려요).
+  // 시장 필터는 설정(cfg.dipAvgDropOnly)으로 고를 수 있어요: 끄면 매일, 켜면 코스피200이 -2% 넘게 빠진 날만(gateOf).
+  'dip-avg': { swing: true, moment: true, gate: 'none', maxPositions: 5, maxHoldDays: 10, noRiskCut: true, maxExposurePct: 90, keepOnOff: true },
   inverse: { swing: true, gate: 'none', maxPositions: 1, maxHoldDays: INVERSE_RULE.maxHoldDays, etf: true, noRiskCut: true },
   daytrade: { day: true, gate: 'up' },
   scalp: { day: true, gate: 'up' },
@@ -36,9 +46,19 @@ export const STRATEGY_RULES = {
   'dip-rebound': { day: true, gate: 'bear', maxPositions: 3, sizeVol: true, risk: { positionPct: 10, stopLossPct: 2, takeProfitPct: 3, maxTradesPerDay: 4 } }
 };
 
+// 시장 필터 종류. 급락 평단 낮추기만 설정으로 바뀌어요(자동매매·백테스트가 같이 씀).
+// 2025-09~2026-12 백테스트: 매일 +21.4%(낙폭 -9.5%), 시장 -2% 넘게 빠진 날만 +29.5%(낙폭 -5.9%), -3%만 +20.0%.
+// -3%가 -2%보다 낮아서 -2%가 우연히 맞은 숫자일 수 있어, 기본은 끄고(매일) 사용자가 고르게 했어요(2026-12-13).
+export function gateOf(id, cfg) {
+  const r = STRATEGY_RULES[id] || {};
+  if (id === 'dip-avg' && cfg && cfg.dipAvgDropOnly) return 'avgdrop';
+  return r.gate || 'up';
+}
+
 // 최대 보유 일수(평일). 스윙은 따로 정하지 않으면 20일, 단타·기준선은 없음(null)
 export function maxHoldOf(id) {
   const r = STRATEGY_RULES[id];
+  if (r && r.noMaxHold) return null; // 보유 기한 없음(목표가에 닿을 때까지)
   return r ? r.maxHoldDays || (r.swing ? SWING_MAX_HOLD_DAYS : null) : null;
 }
 
@@ -59,7 +79,7 @@ export const inBand = (band, changePct) => changePct !== null && changePct !== u
 export function swingBuySignal(id, q, { daily, minutes, trend } = {}) {
   if (id === 'baseline') return true;
   if (id === 'dip-nextday') return dipNextDaySignal(q, daily, minutes);
-  if (id === 'dip-solo' || id === 'crash-rebound') return dipCloseSignal(q, minutes);
+  if (id === 'dip-solo' || id === 'crash-rebound' || id === 'dip-avg') return dipCloseSignal(q, minutes);
   if (id === 'inverse') return inverseSignal(trend);
   const r = STRATEGY_RULES[id];
   return !!(r && r.band && inBand(r.band, q.changePct));

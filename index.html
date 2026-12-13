@@ -941,7 +941,7 @@
       </div>
       <p class="easy" style="margin-top:6px;">전략마다 가짜 돈을 따로 갖고 겨뤄요. 스위치로 켜고 끄고, 버튼으로 바로 고칠 수 있어요.</p>
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
-        <p><b>스위치</b>: 누르는 순간 바로 저장돼요. 끄면 그 전략은 새로 사지 않고, 들고 있던 주식은 다음 장중 실행 때 정리(가상 매도)해요.</p>
+        <p><b>스위치</b>: 누르는 순간 바로 저장돼요. 끄면 그 전략은 새로 사지 않고, 들고 있던 주식은 다음 장중 실행 때 정리(가상 매도)해요. "급락 평단 낮추기"만 바로 팔지 않고 원래 규칙대로 마무리해요.</p>
         <p><b>수정</b>: 언제 팔지(<span class="term" data-term="손절">손절</span>·<span class="term" data-term="익절">익절</span>), 한 번에 얼마나 살지(<span class="term" data-term="비중">비중</span>), 하루에 몇 번까지 살지 정해요. 바꾼 내용은 "전략 변경 이력"에 남아요.</p>
         <p><b>기록 초기화</b>: 설정은 그대로 두고, 가짜 계좌만 처음 돈으로 되돌려요. 설정을 크게 바꾼 뒤 처음부터 다시 비교하고 싶을 때 써요. 지난 매매 기록과 달력은 지워지지 않아요.</p>
         <p><b>숨기기</b>: 처음부터 들어 있는 전략은 지울 수 없어서, 대신 끄고 목록에서 숨겨요. "숨긴 전략 보기"로 언제든 다시 꺼낼 수 있어요.</p>
@@ -1065,6 +1065,21 @@
           </div>
         </div>
         <div id="atNewsCompare" style="font-size:12.5px; color:var(--muted); margin-top:8px;"></div>
+      </div>
+      <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
+        <div style="font-size:13px; font-weight:600; margin-bottom:4px;">급락 평단 낮추기</div>
+        <details class="more"><summary>자세히 보기</summary><div class="more-body">
+          <p>백테스트(2025-09~2026-12)에서 매일 사면 +21.4%(가장 크게 빠진 폭 -9.5%), 코스피200이 -2% 넘게 빠진 날만 사면 +29.5%(-5.9%)였어요. -3%로 하면 +20.0%로 오히려 낮아서 우연일 수 있어요.</p>
+        </div></details>
+        <div class="stat-grid">
+          <div class="stat">
+            <div class="k">사는 날</div>
+            <select id="atDipAvgDays" style="width:100%; margin-top:4px;">
+              <option value="all">매일</option>
+              <option value="drop">시장 -2% 넘게 빠진 날만</option>
+            </select>
+          </div>
+        </div>
       </div>
       <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
         <div style="font-size:13px; font-weight:600; margin-bottom:4px;">자동매매 종목: 고정 50종목</div>
@@ -4203,6 +4218,10 @@
       easy:'시장 전체가 무너진 날 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요.',
       rules:'오늘 -5% 넘게 하락 + 코스피200 -3% 아래 · 손절 5% · 익절 5% · 비중 6%',
       detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -3%보다 덜 빠진 날은 쉬어요. 파는 방법은 "혼자 급락 매수"와 같아요. 급락한 날 15시에 절반을 미리 파는 공통 안전장치는 이 전략에서만 꺼 뒀어요. 백테스트에서 앞 8개월은 +4.5%, 최근 7개월은 -5.3%였어요.' },
+    { id:'dip-avg', horizon:'swing', name:'급락 평단 낮추기', tag:'스윙',
+      easy:'오후 3시에 크게 빠진 종목을 사서 조금 오르면 팔고, 더 빠지면 들고 가며 더 사서 평균 단가를 낮춰요.',
+      rules:'오늘 -5% 넘게 하락 · 손절 없음 · 최대 10거래일 · 비중 6%(최대 3번)',
+      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개, 한 종목에 처음 6%씩 사요. 시장 상황은 보지 않아요(켜고 끄기로 정해요). 평단보다 2.3% 오르면 팔아요(비용 빼고 약 2%). 산 값보다 3% 더 빠지거나 다음 날까지 안 오르면 "스윙"으로 바꿔요: 마지막으로 산 값보다 5% 더 빠질 때마다 같은 금액을 더 사고(하루 1번, 최대 2번) 평단보다 3.3% 오르면 다 팔아요. 손절은 없고 10거래일이 지나면 팔아요. 설정에서 "시장 -2% 넘게 빠진 날만" 사게 바꿀 수 있어요. 더 사야 해서 이 전략만 스윙 보유 한도를 30% 대신 90%로 두고, 장 마감 전 위험 줄이기를 뺐어요. 끄면 들고 있는 주식을 바로 팔지 않고, 새로 사거나 더 사지 않으며 원래 규칙대로 팔아요. 백테스트(2025-09~2026-12): 매일 사면 +21.4%(앞 8개월 +13.1%, 최근 7개월 +12.2%, 가장 크게 빠진 폭 -9.5%), 시장 -2% 넘게 빠진 날만 사면 +29.5%(+9.4%/+16.3%, -5.9%). 이익은 대부분 시장 전체가 크게 빠진 날에 산 거래에서 나왔고, 시장이 크게 오른 뒤 혼자 빠진 종목은 손해가 컸어요. 기한 없이 들고 가면 +18.6%로 낮았어요.' },
     { id:'inverse', horizon:'swing', bear:true, name:'인버스 ETF(하락장)', tag:'하락장',
       easy:'하락장이 확인되면 시장이 떨어질수록 오르는 상품을 사요. 하락장이 풀리면 팔아요.',
       rules:'KODEX 인버스 · 하락장 확인될 때만 · 손절 3% · 익절 15%',
@@ -4831,6 +4850,7 @@
       document.getElementById('atAdjustInterval').value = cfg.adjustIntervalHours || 24;
       document.getElementById('atEvolveInterval').value = cfg.evolveIntervalHours || 24;
       document.getElementById('atNewsMode').value = ['record','on','off'].indexOf(cfg.newsMode) >= 0 ? cfg.newsMode : 'record';
+      document.getElementById('atDipAvgDays').value = cfg.dipAvgDropOnly ? 'drop' : 'all';
       loadNewsCompare();
       atLoaded = true;
     }).catch(function(e){ console.error('auto-trade config load failed', e); });
@@ -6326,7 +6346,8 @@
       // 전략 켜기/끄기와 손절·익절 등은 "내 전략" 카드에서 바로 저장되니, 여기서는 안 보내요(서버가 기존 값을 그대로 둬요).
       adjustIntervalHours: Number(document.getElementById('atAdjustInterval').value) || 24,
       evolveIntervalHours: Number(document.getElementById('atEvolveInterval').value) || 24,
-      newsMode: document.getElementById('atNewsMode').value
+      newsMode: document.getElementById('atNewsMode').value,
+      dipAvgDropOnly: document.getElementById('atDipAvgDays').value === 'drop'
     };
     msg.textContent = '저장 중…';
     msg.style.color = 'var(--muted)';
@@ -6349,8 +6370,8 @@
 
 
   /* ---------------- 전략 기간 백테스트 · 방법 찾기 (고정 50종목, backtest.js mode=strategy / method-search) ---------------- */
-  var SB_IDS = ['daytrade','scalp','vwap-pullback','opening-breakout','staged-dip','momentum','evolved','dip-rebound','dip-nextday','dip-solo','crash-rebound','inverse','pullback','breakout','reversal','selective','wideswing'];
-  var SB_DEFAULT_ON = ['selective','breakout','inverse','dip-solo','crash-rebound']; // 지금 켜진 전략 구성(_strategies.js LINEUP_DEFAULTS)과 같게
+  var SB_IDS = ['daytrade','scalp','vwap-pullback','opening-breakout','staged-dip','momentum','evolved','dip-rebound','dip-nextday','dip-solo','crash-rebound','dip-avg','inverse','pullback','breakout','reversal','selective','wideswing'];
+  var SB_DEFAULT_ON = ['selective','breakout','inverse','dip-solo','crash-rebound','dip-avg']; // 지금 켜진 전략 구성(_strategies.js LINEUP_DEFAULTS)과 같게
   var sbChart = null;
   function sbYmd(d){ return d.toISOString().slice(0,10); }
   function sbDaysAgo(n){ return sbYmd(new Date(Date.now() + 9*3600*1000 - n*86400000)); }

@@ -838,7 +838,7 @@ async function loadSimInputs() {
   return {
     bars, indexRows, missing, customs: Array.isArray(customs) ? customs : [],
     opts: {
-      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides,
+      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDropOnly: !!(cfg && cfg.dipAvgDropOnly),
       evolved: evolve && evolve.globalBest && evolve.globalBest.strategy ? evolve.globalBest.strategy : null
     }
   };

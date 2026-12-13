@@ -27,7 +27,8 @@ test('시장 필터·종목 수·보유 기한·금액이 양쪽에서 같다', 
     assert.equal(p.gate, d.gate, d.id + ' 시장 필터');
     assert.equal(p.intraday, !!d.intraday, d.id + ' 단타 여부');
     assert.equal(p.maxPositions, d.maxPositions || null, d.id + ' 종목 수');
-    assert.equal(p.maxHold, d.maxHoldDays || (d.horizon === 'swing' ? SWING_MAX_HOLD_DAYS : null), d.id + ' 보유 기한');
+    assert.equal(p.maxHold, d.noMaxHold ? null : d.maxHoldDays || (d.horizon === 'swing' ? SWING_MAX_HOLD_DAYS : null), d.id + ' 보유 기한');
+    assert.equal(!!p.noMaxHold, !!d.noMaxHold, d.id + ' 기한 없음');
     assert.equal(p.maxHold, maxHoldOf(d.id));
     assert.equal(p.sizeVol, !!d.sizeFor, d.id + ' 금액 정하는 법');
     assert.equal(p.etf, !!d.etf); assert.equal(p.noRiskCut, !!d.noRiskCut);

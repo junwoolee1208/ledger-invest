@@ -46,7 +46,7 @@ async function run(at) {
   assert.ok(out && out.ok, JSON.stringify(out));
   return out.actions;
 }
-const reset = () => { store.clear(); asked = 0; store.set('autotrade:config', JSON.stringify({ enabled: true, newsMode: 'record', lineup: LINEUP_VERSION, strategies: { selective: false, breakout: false, inverse: false } })); };
+const reset = () => { store.clear(); asked = 0; store.set('autotrade:config', JSON.stringify({ enabled: true, newsMode: 'record', lineup: LINEUP_VERSION, strategies: { selective: false, breakout: false, inverse: false, 'dip-avg': false } })); };
 const drops = () => JSON.parse(store.get('drops:v2'));
 
 test('14:45에 근거를 모으고 다음 실행에서 이유를 정리해, 15시에 산 기록에 붙는다', async () => {

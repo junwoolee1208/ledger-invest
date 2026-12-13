@@ -40,6 +40,11 @@ export function marketGate(kind, idx, regime) {
   const known = idx && typeof idx.changePct === 'number';
   const belowOpen = known && idx.open ? idx.price < idx.open : false;
   if (kind === 'none') return { ok: true };
+  if (kind === 'avgdrop') { // 급락 평단 낮추기의 "시장 -2% 넘게 빠진 날만" 설정
+    if (!known) return { ok: false, why: '코스피200 값을 몰라서 쉬어요' };
+    const ok = idx.changePct <= DIP_CLOSE.avgMaxIndexPct;
+    return { ok, why: ok ? null : '시장이 -2% 넘게 빠진 날이 아니라 쉬어요' };
+  }
   if (kind === 'solo' || kind === 'crash') { // 시장 등락률이 이 전략들의 핵심 조건이라, 값을 모르면 쉬어요
     if (!known) return { ok: false, why: '코스피200 값을 몰라서 쉬어요' };
     const ok = kind === 'solo' ? idx.changePct > DIP_CLOSE.soloMinIndexPct : idx.changePct <= DIP_CLOSE.crashMaxIndexPct;
@@ -91,7 +96,7 @@ export function dipNextDaySignal(q, daily, minutes) {
 // 둘은 종목 조건이 같고 시장 조건만 달라요(marketGate의 solo·crash).
 // 과거 시험(2025-09~2026-12, 분봉): 혼자 급락은 앞뒤 기간 모두 이익(우연일 수 있는 수준), 급락장 반등은 최근 7개월 손해 → 가상계좌로 지켜보는 중.
 // maxHoldDays 2: 다음 날 하루를 지켜보고, 그때까지 안 팔렸으면 그다음 평일 아침에 팔아요.
-export const DIP_CLOSE = { startMin: 15 * 60, endMin: 15 * 60 + 15, maxChangePct: -5, soloMinIndexPct: -1, crashMaxIndexPct: -3, maxHoldDays: 2 };
+export const DIP_CLOSE = { startMin: 15 * 60, endMin: 15 * 60 + 15, maxChangePct: -5, soloMinIndexPct: -1, crashMaxIndexPct: -3, avgMaxIndexPct: -2, maxHoldDays: 2 };
 export function dipCloseSignal(q, minutes) {
   if (q.changePct === null || q.changePct === undefined || !(minutes >= DIP_CLOSE.startMin && minutes < DIP_CLOSE.endMin)) return false;
   return q.changePct <= DIP_CLOSE.maxChangePct;

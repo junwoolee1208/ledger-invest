@@ -20,7 +20,9 @@ import { DAILY_KEY } from './_daily.js';
 import { GATE_KEY } from './_gate.js';
 import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
-import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf } from './_strategies.js';
+import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
+import { maxHoldOf } from './_entryrules.js';
+const AVG_POS_KEY = keysFor('dip-avg', 'KR').positionsKey; // 급락 평단 낮추기 가상계좌의 보유 종목
 
 export const HEALTH_KEY = 'health:v1'; // { at, date, items, log:[{date,bad,warn}], index, reviewedAt }
 export const USAGE_PREFIX = 'usage:'; // + YYYY-MM (Redis 해시: 화면 이름 → 연 날 수)
@@ -56,7 +58,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -89,6 +91,15 @@ export function checkStored(got, aiUsage, env, now) {
   if (!on['dip-solo'] && !on['crash-rebound']) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '전략이 꺼져 있어요');
   else if (!cfg.enabled || !hb || hb.idx === undefined) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '아직 기록이 없어요');
   else add('dip-close', '자동매매', '급락 매수(코스피200 값)', hb.idx ? 'ok' : 'warn', hb.idx ? '장 마감 전 값을 받았어요' : `${md(iso(hb.at))} 장 마감 전에 값을 못 받아 사지 않았어요`);
+
+  // 급락 평단 낮추기: 손절이 없어서 "보유 기한에 팔기"가 유일한 마무리예요. 기한이 지났는데 남아 있으면 알려요.
+  // 끄면 바로 팔지 않고 마무리하는 전략이라, 꺼져 있어도 들고 있는 동안은 지켜봐요.
+  const avg = Object.values(got[AVG_POS_KEY] || {}), avgMax = maxHoldOf('dip-avg');
+  const stuck = avg.filter((p) => p.entryDate && weekdaysBetween(p.entryDate, today) > avgMax);
+  const adds = avg.reduce((s, p) => s + (p.adds || 0), 0);
+  if (stuck.length) add('dip-avg', '자동매매', '급락 평단 낮추기', 'warn', `보유 기한(${avgMax}거래일)이 지났는데 안 팔린 종목이 ${stuck.length}개 있어요`);
+  else if (!on['dip-avg']) add('dip-avg', '자동매매', '급락 평단 낮추기', 'idle', avg.length ? `꺼져 있어요 · ${avg.length}종목 규칙대로 마무리 중` : '꺼져 있어요');
+  else add('dip-avg', '자동매매', '급락 평단 낮추기', 'ok', avg.length ? `${avg.length}종목 보유 중${adds ? ` · 더 산 횟수 ${adds}번` : ''}` : '들고 있는 종목이 없어요');
 
   // 자료
   const ranges = (got[MIN5_INDEX_KEY] || {}).ranges || {};

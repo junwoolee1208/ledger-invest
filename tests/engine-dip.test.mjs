@@ -42,7 +42,7 @@ async function run(at) {
 function reset() {
   store.clear();
   // 새 전략이 없던 때 저장된 설정 그대로(나머지 전략은 꺼서 이 둘만 봐요)
-  store.set('autotrade:config', JSON.stringify({ enabled: true, newsMode: 'off', lineup: LINEUP_VERSION, strategies: { selective: false, breakout: false, inverse: false } }));
+  store.set('autotrade:config', JSON.stringify({ enabled: true, newsMode: 'off', lineup: LINEUP_VERSION, strategies: { selective: false, breakout: false, inverse: false, 'dip-avg': false } }));
 }
 
 test('혼자 급락: 15시에 사서 다음 날 +5%에 판다', async () => {

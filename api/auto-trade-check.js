@@ -25,9 +25,9 @@ import {
   BASE_RISK, keysFor, STARTING_CASH_US, SWING_MAX_HOLD_DAYS, weekdaysBetween, normalizeHorizon, COMMON_RULES, strategyEnabled,
   enabledMapOf, STRATEGY_IDS, STRATEGY_NAMES, LINEUP_VERSION, LINEUP_DATE, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
-import { STRATEGY_RULES, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
+import { STRATEGY_RULES, gateOf, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
 import { FIXED_UNIVERSE, universeCandidates, INVERSE_ETF } from './_universe.js';
-import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields } from './_methods.js';
+import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields, shouldSwing } from './_methods.js';
 import { fetchIndexQuote, marketGate, inverseShouldExit, reentryAllowed, REENTRY, BEAR_TREND_KEY, bearTrendOf, fetchIndexDaily } from './_bear.js';
 import { INTRADAY_STATE_KEY, INTRADAY_RULES, DAY_CLOSE_RULES, sizeByVolatility, updateIntradayState, dayRulesFor, intradayBuySignal } from './_intraday.js';
 import {
@@ -129,6 +129,7 @@ const STRATEGY_DEFS = [
   // 오늘 크게 빠진 종목을 15시에 사서 다음 날 반등에 팔아요. 시장은 버티는데 혼자 빠진 날 / 시장 전체가 무너진 날로 나눠 따로 지켜봐요.
   { id: 'dip-solo', name: '혼자 급락 매수', horizon: 'swing', ownRules: true, krOnly: true },
   { id: 'crash-rebound', name: '급락장 반등', horizon: 'swing', ownRules: true, krOnly: true },
+  { id: 'dip-avg', name: '급락 평단 낮추기', horizon: 'swing', ownRules: true, krOnly: true },
   {
     // 하락장 전략: 시장이 떨어질수록 오르는 상품을 사요. 느린 하락장 판단(_bear.js bearTrendOf)으로 사고팔아요.
     // 50종목 밖의 예외 상품이라 후보를 따로 줘요. 시장이 빠질수록 버는 상품이라 "위험 줄이기(절반 매도)"는 하지 않아요.
@@ -179,6 +180,9 @@ STRATEGY_DEFS.forEach((d) => {
   if (r.maxHoldDays) d.maxHoldDays = r.maxHoldDays;
   if (r.etf) d.etf = true;
   if (r.noRiskCut) d.noRiskCut = true;
+  if (r.maxExposurePct) d.maxExposurePct = r.maxExposurePct;
+  if (r.keepOnOff) d.keepOnOff = true;
+  if (r.noMaxHold) d.noMaxHold = true;
   if (r.sizeVol) d.sizeFor = sizeByVolatility;
   d.getRisk = (cfg) => (d.id === 'momentum' ? Object.assign(baseRiskOf('momentum'), cfg.risk || {}) : baseRiskOf(d.id, cfg.daytrade));
   if (r.day) {
@@ -186,6 +190,19 @@ STRATEGY_DEFS.forEach((d) => {
     d.shouldBuy = (cand, q, cfg) => intradayBuySignal(d.id, q, cfg._minutes, cfg._intraday, Date.now(), cfg.daytrade);
   } else d.shouldBuy = (cand, q, cfg) => swingBuySignal(d.id, q, { daily: cfg._daily && cfg._daily[cand.symbol], minutes: cfg._minutes, trend: cfg._bearTrend });
 });
+// 시험용 미리 넣기(2026-12-13 사용자 요청): "급락 평단 낮추기"를 월요일 장 시작부터 시험해 보려고, 금요일(12/11)에 이 전략이
+// 15시에 샀을 종목을 같은 백테스트 코드(_strategy-sim.js)로 뽑아 그 가격으로 가상계좌에 넣어요. 12/14 첫 실행에서 계좌가 비어 있을 때 한 번만.
+// 기록에는 seed 표시와 함께 12/11 매수로 남고, 오늘 새로 산 횟수에는 세지 않아요. 12/14가 지나면 지워도 돼요.
+export const DIP_AVG_SEED = {
+  strategy: 'dip-avg', on: '2026-12-14', from: '2026-12-11', at: Date.parse('2026-12-11T15:00:00+09:00'),
+  items: [
+    { symbol: '005930', name: '삼성전자', price: 176700, chg: -6.1 },
+    { symbol: '036930', name: '주성엔지니어링', price: 138600, chg: -8.3 },
+    { symbol: '105560', name: 'KB금융', price: 144400, chg: -6.0 },
+    { symbol: '042700', name: '한미반도체', price: 160000, chg: -5.9 },
+    { symbol: '066570', name: 'LG전자', price: 146100, chg: -5.3 }
+  ]
+};
 export { STRATEGY_DEFS }; // 시험(tests/same-rules.test.mjs)에서 백테스트와 같은지 확인할 때 써요
 
 
@@ -565,7 +582,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   const nowMs = Date.now();
   const digits = marketKey === 'KR' ? 1 : 100;
   const mine = (e) => e.strategy === strategyDef.id && e.market === marketKey;
-  const isFirstBuy = (e) => e.side === 'BUY' && !e.add; // 나눠 사기·더 사기는 "새로 산 횟수"에 넣지 않아요
+  const isFirstBuy = (e) => e.side === 'BUY' && !e.add && !e.seed; // 나눠 사기·더 사기·시험용 미리 넣기는 "새로 산 횟수"에 넣지 않아요
 
   // 오늘 새로 산 횟수(하루 한도용). 파는 건 한도와 상관없이 언제든 해요(손실 방어·이익 확정이 막히면 안 돼요).
   const tradesToday = log.filter((e) => e.date === today && mine(e) && isFirstBuy(e)).length;
@@ -573,11 +590,31 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   const stopLossPct = risk.stopLossPct || 5;
   const takeProfitPct = risk.takeProfitPct || 10;
   const maxTradesPerDay = risk.maxTradesPerDay || 3;
-  const maxHoldDays = strategyDef.maxHoldDays || (strategyDef.horizon === 'swing' ? SWING_MAX_HOLD_DAYS : null);
+  const maxHoldDays = strategyDef.noMaxHold ? null : strategyDef.maxHoldDays || (strategyDef.horizon === 'swing' ? SWING_MAX_HOLD_DAYS : null);
   const methodFor = (pos) => (pos.method ? normalizeMethod(pos.method, method) : method); // 산 때의 방식을 끝까지 따라요
 
   const actions = [];
   let dirty = false; // 매매는 없어도 최고가 기록 등이 바뀌어 저장해야 하는지
+
+  // 0) 시험용 미리 넣기(DIP_AVG_SEED): 첫 실행·빈 계좌일 때만이라 두 번 들어가지 않아요.
+  const seed = DIP_AVG_SEED;
+  if (strategyDef.id === seed.strategy && marketKey === 'KR' && !strategyDef.noNewBuy && today === seed.on && !Object.keys(positions).length &&
+    cash === keys.startingCash && !log.some((e) => mine(e) && e.seed)) {
+    for (const s of seed.items) {
+      const budget = cash * (positionPct / 100);
+      const buy = planBuy(costs, marketKey, budget, s.price);
+      if (buy.qty < 1) continue;
+      cash -= buy.total;
+      const reason = `시험용: ${seed.from.slice(5).replace('-', '/')} 15시 가격으로 미리 넣음`;
+      positions[s.symbol] = {
+        qty: buy.qty, avgPrice: s.price, costBasis: Math.round(buy.total * digits) / digits, entryDate: seed.from, name: s.name, excd: null, reason,
+        entryChangePct: s.chg, entryRegime: null, entryTs: seed.at, entryCtx: null, ...newPositionFields(method, s.price, budget), method, signal: null, seed: true
+      };
+      actions.push({ ts: seed.at, date: seed.from, market: marketKey, strategy: strategyDef.id, symbol: s.symbol, name: s.name, side: 'BUY',
+        qty: buy.qty, price: s.price, amount: Math.round(buy.total * digits) / digits, fee: Math.round(buy.fee * digits) / digits, reason, mode: 'dryrun',
+        entryChangePct: s.chg, regime: null, seed: true });
+    }
+  }
 
   // 일부 또는 전부 팔고 기록을 남겨요. 일부만 팔면 원가도 판 비율만큼만 빼요.
   function recordSell(symbol, pos, q, side, qty) {
@@ -623,6 +660,11 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
     const q = await fetchQuote(symbol, pos.excd);
     if (!q || q.price === null) continue;
     const m = methodFor(pos);
+    // 평단 낮추기: 더 빠졌거나 다음 날까지 목표에 못 닿았으면 "스윙"으로 바꿔요(목표가 올라가고 더 사기가 열려요).
+    if (pos.entryDate && shouldSwing(pos, m, q.price, weekdaysBetween(pos.entryDate, today))) {
+      pos = positions[symbol] = Object.assign({}, pos, { swing: true });
+      dirty = true;
+    }
     const stopPct = pos.stopPct || stopLossPct, takePct = pos.takePct || takeProfitPct;
 
     let decision = null;
@@ -631,7 +673,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
     else if (intraday && (clock.minutes >= hhmmToMin(dt.closeAt) || pos.entryDate !== today)) decision = { side: 'DAY_CLOSE' };
     else if (strategyDef.exitSignal && strategyDef.exitSignal(cfg)) decision = { side: 'SIGNAL_EXIT' };
     else {
-      decision = exitDecision(pos, q.price, m, stopPct, takePct);
+      decision = exitDecision(pos, q.price, m, stopPct, takePct, today);
       if (!decision && maxHoldDays && pos.entryDate && weekdaysBetween(pos.entryDate, today) >= maxHoldDays) decision = { side: 'MAX_HOLD' };
       // 장 마감 전에 시장이 크게 빠지고 있으면, 밤사이 더 빠질 위험에 대비해 스윙 보유분의 절반을 미리 팔아요(하루 한 번).
       if (!decision && !intraday && marketKey === 'KR' && strategyDef.horizon === 'swing' && !strategyDef.noRiskCut &&
@@ -678,15 +720,15 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   const lossLimitPct = Math.min(ownLimit, COMMON_RULES.dailyLossLimitPct);
   const underLossLimit = realizedToday > -keys.startingCash * (lossLimitPct / 100);
   const inWindow = !intraday || (clock.minutes >= hhmmToMin(dt.buyStart) && clock.minutes < hhmmToMin(dt.buyEnd));
-  const gate = marketKey === 'KR' ? marketGate(strategyDef.gate || 'up', cfg._index, cfg._regime) : { ok: true };
-  const buyAllowed = !strategyDef.closeOnly && underLossLimit && inWindow && gate.ok;
+  const gate = marketKey === 'KR' ? marketGate(STRATEGY_RULES[strategyDef.id] ? gateOf(strategyDef.id, cfg) : strategyDef.gate || 'up', cfg._index, cfg._regime) : { ok: true };
+  const buyAllowed = !strategyDef.closeOnly && !strategyDef.noNewBuy && underLossLimit && inWindow && gate.ok;
 
   const exposureNow = () => Object.values(positions).reduce((sum, p) => sum + positionCostBasis(costs, marketKey, p), 0);
   const accountValueNow = () => cash + exposureNow();
   // 며칠씩 들고 가는 전략은 계좌의 30%까지만 들고 있어요(밤사이 급락에 한꺼번에 물리지 않게).
   const capBudget = (budget) => {
     if (strategyDef.horizon !== 'swing') return Math.min(budget, cash);
-    const room = accountValueNow() * (COMMON_RULES.swingMaxExposurePct / 100) - exposureNow();
+    const room = accountValueNow() * ((strategyDef.maxExposurePct || COMMON_RULES.swingMaxExposurePct) / 100) - exposureNow();
     return Math.max(0, Math.min(budget, cash, room));
   };
 
@@ -698,12 +740,12 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
       if (m.buy.type === 'single' || (intraday && pos.entryDate !== today)) continue;
       const q = await fetchQuote(symbol, pos.excd);
       if (!q || q.price === null) continue;
-      const add = addDecision(pos, q.price, m, pos.stopPct || stopLossPct, pos.takePct || takeProfitPct);
+      const add = addDecision(pos, q.price, m, pos.stopPct || stopLossPct, pos.takePct || takeProfitPct, today);
       if (!add) continue;
       const buy = planBuy(costs, marketKey, capBudget(add.budget), q.price);
       if (buy.qty < 1) continue;
       cash -= buy.total;
-      const next = applyAdd(pos, add.kind, buy.qty, q.price, buy.total);
+      const next = applyAdd(pos, add.kind, buy.qty, q.price, buy.total, today);
       next.avgPrice = Math.round(next.avgPrice * 100) / 100;
       next.costBasis = Math.round(next.costBasis * digits) / digits;
       positions[symbol] = next;
@@ -712,7 +754,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
         symbol, name: pos.name || symbol, side: 'BUY', add: true,
         qty: buy.qty, price: q.price, amount: Math.round(buy.total * digits) / digits,
         fee: Math.round(buy.fee * digits) / digits, mode: 'dryrun', regime: cfg._regime || null,
-        reason: add.kind === 'ladder' ? `나눠 사기 ${next.tranches}번째(첫 매수가보다 싸짐)` : '오르는 중이라 더 사기(손절선은 본전으로)'
+        reason: add.kind === 'avgdown' ? `평단 낮추기 ${next.adds}번째(마지막 산 값보다 -${m.buy.addPct}%)` : add.kind === 'ladder' ? `나눠 사기 ${next.tranches}번째(첫 매수가보다 싸짐)` : '오르는 중이라 더 사기(손절선은 본전으로)'
       });
     }
   }
@@ -868,6 +910,15 @@ async function closeDisabledStrategies(cfg, saved, fetchQuote, today, log, costs
   if (!accounts) return []; // 읽기 실패: 다음 실행에서 다시
   const actions = [], left = [];
   for (const id of ids) {
+    // 끄면 바로 팔지 않는 전략(평단 낮추기): 새로 사거나 더 사지만 않고, 들고 있는 건 원래 규칙대로 팔아요.
+    const keep = STRATEGY_DEFS.find((d) => d.id === id && d.keepOnOff);
+    if (keep) {
+      const kdef = Object.assign({}, keep, { noNewBuy: true });
+      const r = await processStrategyMarket(kdef, 'KR', fetchQuote, cfg, [], today, kdef.getRisk(cfg), apiKey, log, costs, accounts);
+      actions.push(...r.actions);
+      if (!r.positions || Object.keys(r.positions).length) left.push(id);
+      continue;
+    }
     const def = { id, name: STRATEGY_NAMES[id] || id, closeOnly: true, horizon: 'swing', krOnly: true, etf: id === 'inverse', getRisk: () => ({}), shouldBuy: () => false };
     const r = await processStrategyMarket(def, 'KR', fetchQuote, cfg, [], today, {}, apiKey, log, costs, accounts);
     actions.push(...r.actions);

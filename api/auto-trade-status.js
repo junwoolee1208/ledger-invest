@@ -185,6 +185,8 @@ async function handleConfig(req, res) {
       evolveIntervalHours: Math.max(1, Math.min(168, Number(body.evolveIntervalHours) || DEFAULT_CONFIG.evolveIntervalHours)),
       // 뉴스·공시 판단을 매매에 쓰는 방식(record 기록만 / on 켜기 / off 끄기). 요청에 없으면 이어받아요.
       newsMode: NEWS_MODES.includes(body.newsMode) ? body.newsMode : newsModeOf(prev),
+      // 급락 평단 낮추기: 시장이 -2% 넘게 빠진 날만 살지(요청에 없으면 이어받아요)
+      dipAvgDropOnly: typeof body.dipAvgDropOnly === 'boolean' ? body.dipAvgDropOnly : !!prev.dipAvgDropOnly,
       strategies: STRATEGY_IDS.reduce((acc, id) => {
         acc[id] = strategiesIn[id] !== false;
         return acc;
