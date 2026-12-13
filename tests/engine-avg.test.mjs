@@ -121,7 +121,9 @@ test('시험용 미리 넣기: 12/14 첫 실행에 금요일 종목을 한 번�
   for (const s of DIP_AVG_SEED.items) prices[s.symbol] = s.price; // 월요일 가격 = 금요일 산 값(아직 안 움직임)
   assert.deepEqual(await run('2026-12-14T09:01'), DIP_AVG_SEED.items.map((s) => `BUY ${s.symbol}`));
   const book = JSON.parse(store.get(K.positionsKey));
-  assert.equal(Object.keys(book).length, 5);
+  assert.equal(Object.keys(book).length, DIP_AVG_SEED.items.length);
+  const { STRATEGY_RULES } = await import('../api/_entryrules.js');
+  assert.ok(DIP_AVG_SEED.items.length <= STRATEGY_RULES['dip-avg'].maxPositions, '미리 넣는 종목이 최대 종목 수보다 많아요');
   assert.ok(Object.values(book).every((p) => p.entryDate === '2026-12-11' && p.seed && p.qty >= 1));
   assert.deepEqual(await run('2026-12-14T09:02'), []); // 두 번 넣지 않아요
   const s0 = DIP_AVG_SEED.items[0];

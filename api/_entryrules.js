@@ -36,7 +36,8 @@ export const STRATEGY_RULES = {
   //    자리를 오래(최대 249일) 차지해 매매가 절반으로 줄어서 10일로 되돌렸어요.
   // 하루 손실 1.5% 한도는 그대로예요(손절이 없어서 보유 기한에 판 날에만 걸려요).
   // 사는 날은 설정(cfg.dipAvgDays)으로 골라요: auto 과열기엔 쉬기(기본, restOf) / all 매일 / drop 코스피200이 -2% 넘게 빠진 날만(gateOf).
-  'dip-avg': { swing: true, moment: true, gate: 'none', maxPositions: 5, maxHoldDays: 10, noRiskCut: true, maxExposurePct: 90, keepOnOff: true },
+  // 최대 10종목(2026-12-13 사용자 요청): 5종목 +37.1%(낙폭 -7.5%) → 10종목 +48.0%(-9.2%). 15종목·제한 없음은 수익 그대로·낙폭 -12%.
+  'dip-avg': { swing: true, moment: true, gate: 'none', maxPositions: 10, maxHoldDays: 10, noRiskCut: true, maxExposurePct: 90, keepOnOff: true },
   inverse: { swing: true, gate: 'none', maxPositions: 1, maxHoldDays: INVERSE_RULE.maxHoldDays, etf: true, noRiskCut: true },
   daytrade: { day: true, gate: 'up' },
   scalp: { day: true, gate: 'up' },

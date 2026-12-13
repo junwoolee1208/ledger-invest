@@ -113,7 +113,7 @@ export const BASE_RISK = {
   'dip-solo': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
   'crash-rebound': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
   // 처음 6%, 더 살 때도 그때 현금의 6%씩. 손절·익절은 매매 방식(_methods.js avgdown)이 정해서 여기 값은 화면 표시용이에요.
-  'dip-avg': { positionPct: 6, stopLossPct: 5, takeProfitPct: 3.3, maxTradesPerDay: 5 },
+  'dip-avg': { positionPct: 6, stopLossPct: 5, takeProfitPct: 3.3, maxTradesPerDay: 10 },
   inverse: { positionPct: 30, stopLossPct: 3, takeProfitPct: 15, maxTradesPerDay: 1 }
 };
 

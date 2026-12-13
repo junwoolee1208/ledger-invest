@@ -200,7 +200,13 @@ export const DIP_AVG_SEED = {
     { symbol: '036930', name: '주성엔지니어링', price: 138600, chg: -8.3 },
     { symbol: '105560', name: 'KB금융', price: 144400, chg: -6.0 },
     { symbol: '042700', name: '한미반도체', price: 160000, chg: -5.9 },
-    { symbol: '066570', name: 'LG전자', price: 146100, chg: -5.3 }
+    { symbol: '066570', name: 'LG전자', price: 146100, chg: -5.3 },
+    // 2026-12-13 최대 종목 수를 10개로 늘려서, 그 규칙으로 금요일에 더 샀을 5종목도 넣어요(같은 백테스트 코드로 뽑음)
+    { symbol: '010120', name: 'LS ELECTRIC', price: 143400, chg: -6.8 },
+    { symbol: '086790', name: '하나금융지주', price: 115100, chg: -8.4 },
+    { symbol: '180640', name: '한진칼', price: 184200, chg: -7.5 },
+    { symbol: '055550', name: '신한지주', price: 85800, chg: -6.7 },
+    { symbol: '196170', name: '알테오젠', price: 169000, chg: -6.2 }
   ]
 };
 export { STRATEGY_DEFS }; // 시험(tests/same-rules.test.mjs)에서 백테스트와 같은지 확인할 때 써요
