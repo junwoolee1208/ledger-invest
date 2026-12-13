@@ -44,6 +44,7 @@
   - `_events.js` 경제 일정(미국 금리·물가·고용, 한국 금리 = 공식 날짜를 옮겨 적은 표, **해마다 연말에 다음 해 날짜 추가**) + 미국 주요 기업 실적일, `_daily.js` 하루 요약 글. 크론: 16시대 `daily-close`, 22시대 `health-run`, 23시대 `gate-run`
   - `_healthcheck.js` 기능 점검표: 평일 밤 크론(`action=health-run`)이 기능마다 정상/확인 필요/고장을 매기고, 한 달에 한 번 안 쓰는 기능·도움 안 되는 기능을 돌아보게 알림. AI 안 씀, 기능을 자동으로 끄지 않음.
     **새 기능을 만들면 여기에도 한 줄 등록한다**(`checkStored`/`PROBES`=작동 확인, `USE_LIST`=쓰는지 확인). 사용자가 "월간 점검해줘"라고 하면 `action=health` 결과와 코드를 보고 고칠 것·합칠 것·뺄 것을 제안한다(빼는 결정은 사용자)
+  - `_evening.js` 저녁 가격 기록(2026-12-14 사용자 요청, **기록만·매매에 안 씀**): 평일 16~19시대 크론(`action=evening-run`)이 들고 있는 종목의 저녁 가격(한투 시세 `UN` 통합 → `NX` → `J`)을 기록하고, 목표가·손절가에 닿은 순간을 남겼다가 실제로 판 가격과 비교(`action=evening`, 점검표 "저녁 가격 기록"). 백테스트 분봉엔 저녁 가격이 없어서 이 기록이 저녁 매도 검토의 유일한 근거
   - `_rules.js` 코드 없이 조립한 전략(조건 블록)의 검사·판단(`ruleSignal`)·설명 — 커스텀 전략 목록에 `type:'rule'`로 저장
 - `tests/` — 자동 시험(`npm test`, 몇 초). `tools/hooks/pre-push`가 올리기 직전에 돌려서 실패하면 올라가지 않는다(컴퓨터마다 한 번 `git config core.hooksPath tools/hooks`)
 - `tools/install-daily-task.ps1` — 평일 16:10에 `toss-sync all`을 돌리는 윈도우 예약 작업 등록(작업 이름 `LEDGER Toss data`)

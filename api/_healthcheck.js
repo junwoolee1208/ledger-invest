@@ -22,6 +22,7 @@ import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
 import { maxHoldOf, restOf } from './_entryrules.js';
+import { EVENING_KEY, EVENING_SINCE, eveningSummary } from './_evening.js';
 const AVG_POS_KEY = keysFor('dip-avg', 'KR').positionsKey; // 급락 평단 낮추기 가상계좌의 보유 종목
 
 export const HEALTH_KEY = 'health:v1'; // { at, date, items, log:[{date,bad,warn}], index, reviewedAt }
@@ -58,7 +59,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -104,6 +105,16 @@ export function checkStored(got, aiUsage, env, now) {
     const restNow = bear && !bear.failed ? restOf('dip-avg', cfg, bear, null) : { rest: false };
     add('dip-avg', '자동매매', '급락 평단 낮추기', 'ok', (avg.length ? `${avg.length}종목 보유 중${adds ? ` · 더 산 횟수 ${adds}번` : ''}` : '들고 있는 종목이 없어요') + (restNow.rest ? (restNow.kind === 'hot' ? ' · 과열기라 새로 사기 쉬는 중' : ' · 시장이 조금씩 내려가는 중이라 새로 사기 쉬는 중') : ''));
   }
+
+  // 저녁 가격 기록(기록만, 매매엔 안 씀): 평일 16~19시대 크론이 돌아요. 점검(22시대)보다 먼저라 같은 날 결과를 봐요.
+  const evSt = got[EVENING_KEY], evRun = evSt && evSt.lastRun, evSum = eveningSummary(evSt);
+  const sign = (v) => (v > 0 ? '+' : '') + v;
+  if (!evRun && last < EVENING_SINCE) add('evening', '자동매매', '저녁 가격 기록', 'idle', `${md(EVENING_SINCE)} 저녁에 처음 시작해요`);
+  else if (!evRun || behind(evRun.date)) add('evening', '자동매매', '저녁 가격 기록', 'warn', evRun ? `${md(evRun.date)} 뒤로 기록하지 못했어요` : '기록한 적이 없어요');
+  else if (evRun.held && !evRun.symbols) add('evening', '자동매매', '저녁 가격 기록', 'warn', '저녁 시세를 받지 못했어요');
+  else if (evSum.sameAsKrx) add('evening', '자동매매', '저녁 가격 기록', 'warn', '받은 값이 모두 한국거래소 종가와 같아요(저녁 거래 가격이 아닌 것 같아요)');
+  else add('evening', '자동매매', '저녁 가격 기록', 'ok', !evRun.held ? '들고 있는 종목이 없어서 기록할 게 없었어요'
+    : `${evSum.days}일 기록 · 저녁에 목표가·손절가에 닿은 적 ${evSum.events}번` + (evSum.resolved ? ` · 저녁에 팔았다면 평균 ${sign(evSum.avgDiffPct)}%(${evSum.resolved}번 중 ${evSum.better}번 나음)` : ''));
 
   // 자료
   const ranges = (got[MIN5_INDEX_KEY] || {}).ranges || {};

@@ -51,6 +51,7 @@ import { DROPS_KEY, viewDrops } from './_drops.js'; // 급락 이유
 import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
+import { EVENING_KEY, eveningDue, runEvening, fetchEveningQuote, eveningSummary } from './_evening.js'; // 저녁 가격 기록(매매엔 안 씀)
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
 import { clipRisk, DIP_AVG_DAYS, dipAvgDaysOf } from './_entryrules.js';
@@ -2314,6 +2315,39 @@ async function handleMatchRun(req, res) {
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
+/* ==================== action=evening-run / evening (저녁 가격 기록, 기록만) ====================
+   evening-run GET : vercel.json 크론이 평일 16~19시대에 불러요. 들고 있는 종목의 저녁 가격을 기록하고, 목표가·손절가에 닿았으면 남겨요.
+   evening     GET : 기록 요약(저녁에 팔았다면 실제보다 나았는지)과 최근 기록 */
+async function handleEveningRun(req, res) {
+  try {
+    const now = Date.now();
+    const pre = await kvMGetJson([KR_HOLIDAYS_KEY]);
+    if (!pre) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    const due = eveningDue(now, (pre[KR_HOLIDAYS_KEY] || {}).dates);
+    if (!due.ok) { res.status(200).json({ ok: true, skipped: due.why }); return; }
+    if (!(await holdRun('evening', 60))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    const posKeys = STRATEGY_IDS.map((id) => keysFor(id, 'KR').positionsKey);
+    const got = await kvMGetJson([EVENING_KEY, METHODS_KEY].concat(posKeys));
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    const token = await getKisToken();
+    const log = await kvGetJson(LOG_KEY, []);
+    const r = await runEvening(got, Array.isArray(log) ? log : [], (sym) => fetchEveningQuote(token, sym), now);
+    if (!(await kvSetJson(EVENING_KEY, r.state))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+    res.status(200).json({ ok: true, ...r.state.lastRun, added: r.added });
+  } catch (e) {
+    console.error('auto-trade-status.js(evening-run) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+async function handleEvening(req, res) {
+  try {
+    const st = await kvGetJson(EVENING_KEY, null);
+    res.status(200).json({ ok: true, summary: eveningSummary(st), lastRun: st ? st.lastRun : null, events: st ? (st.events || []).slice(0, 50) : [] });
+  } catch (e) {
+    console.error('auto-trade-status.js(evening) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
 async function handleGateRun(req, res) {
   try {
     if (!(await holdRun('gate', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
@@ -2407,5 +2441,7 @@ export default async function handler(req, res) {
   if (action === 'gate-run') return handleGateRun(req, res);
   if (action === 'match-run') return handleMatchRun(req, res);
   if (action === 'gate') return handleGate(req, res);
+  if (action === 'evening-run') return handleEveningRun(req, res);
+  if (action === 'evening') return handleEvening(req, res);
   return handleConfig(req, res);
 }
