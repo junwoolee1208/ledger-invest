@@ -95,10 +95,24 @@ test('다음 날까지 목표에 못 닿으면 스윙, 10거래일이 지나면 
 test('설정 "시장 -2% 넘게 빠진 날만"이면 그런 날에만 산다', async () => {
   for (const [idx, n] of [[-0.5, 0], [-1.9, 0], [-2.5, 1]]) {
     reset(); index = idx; prices[A] = 9400;
-    const cfg = JSON.parse(store.get('autotrade:config')); cfg.dipAvgDropOnly = true; store.set('autotrade:config', JSON.stringify(cfg));
+    const cfg = JSON.parse(store.get('autotrade:config')); cfg.dipAvgDays = 'drop'; store.set('autotrade:config', JSON.stringify(cfg));
     assert.equal((await run('2026-12-14T15:01')).length, n, String(idx));
   }
   index = -0.5;
+});
+
+test('자동(기본): 과열기엔 새로 사지 않지만, 이미 산 종목의 더 사기는 한다', async () => {
+  const hot = (date) => store.set('autotrade:bear-trend', JSON.stringify({ date, on: false, close: 120, ma60: 100, ret20: 5, vsMa: 20, ret10: 3 }));
+  reset(); prices[A] = 9400; hot('2026-12-14');
+  assert.deepEqual(await run('2026-12-14T15:01'), []); // 과열기(60일 평균보다 +20%)라 쉬어요
+  index = -2.5;
+  assert.deepEqual(await run('2026-12-14T15:02'), [`BUY ${A}`]); // 그날 시장이 -2% 넘게 빠지면 예외
+  index = -0.5;
+  prices[A] = 9100; hot('2026-12-15');
+  await run('2026-12-15T09:01'); // -3% 넘게 빠져 스윙으로
+  assert.equal(pos().swing, true);
+  prices[A] = 8600; hot('2026-12-16');
+  assert.deepEqual(await run('2026-12-16T10:00'), [`BUY+ ${A}`]); // 쉬는 날이어도 평단 낮추기는 해요
 });
 
 test('시험용 미리 넣기: 12/14 첫 실행에 금요일 종목을 한 번만 넣고, 오늘 새로 사는 횟수엔 세지 않는다', async () => {

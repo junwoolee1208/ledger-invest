@@ -21,7 +21,7 @@ import { GATE_KEY } from './_gate.js';
 import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
-import { maxHoldOf } from './_entryrules.js';
+import { maxHoldOf, restOf } from './_entryrules.js';
 const AVG_POS_KEY = keysFor('dip-avg', 'KR').positionsKey; // 급락 평단 낮추기 가상계좌의 보유 종목
 
 export const HEALTH_KEY = 'health:v1'; // { at, date, items, log:[{date,bad,warn}], index, reviewedAt }
@@ -99,7 +99,11 @@ export function checkStored(got, aiUsage, env, now) {
   const adds = avg.reduce((s, p) => s + (p.adds || 0), 0);
   if (stuck.length) add('dip-avg', '자동매매', '급락 평단 낮추기', 'warn', `보유 기한(${avgMax}거래일)이 지났는데 안 팔린 종목이 ${stuck.length}개 있어요`);
   else if (!on['dip-avg']) add('dip-avg', '자동매매', '급락 평단 낮추기', 'idle', avg.length ? `꺼져 있어요 · ${avg.length}종목 규칙대로 마무리 중` : '꺼져 있어요');
-  else add('dip-avg', '자동매매', '급락 평단 낮추기', 'ok', avg.length ? `${avg.length}종목 보유 중${adds ? ` · 더 산 횟수 ${adds}번` : ''}` : '들고 있는 종목이 없어요');
+  else {
+    // 자동 쉬기(어제 종가 기준 흐름이라 하루 종일 같아요). 그날 -2% 넘게 빠지면 예외라 "새로 사기 쉬는 중"은 참고용이에요.
+    const restNow = bear && !bear.failed ? restOf('dip-avg', cfg, bear, null) : { rest: false };
+    add('dip-avg', '자동매매', '급락 평단 낮추기', 'ok', (avg.length ? `${avg.length}종목 보유 중${adds ? ` · 더 산 횟수 ${adds}번` : ''}` : '들고 있는 종목이 없어요') + (restNow.rest ? (restNow.kind === 'hot' ? ' · 과열기라 새로 사기 쉬는 중' : ' · 시장이 조금씩 내려가는 중이라 새로 사기 쉬는 중') : ''));
+  }
 
   // 자료
   const ranges = (got[MIN5_INDEX_KEY] || {}).ranges || {};

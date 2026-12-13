@@ -32,6 +32,7 @@ import { normalizeRule, describeRule } from './_rules.js';
 import { strategyEnabled, keysFor, OWN_SETTINGS_IDS, WEIGHT_BASED_IDS } from './_strategies.js';
 import { startOfDay } from './_match.js'; // 실제와 맞춰보기: 그날 아침 계좌 되돌리기
 import { fetchIndexDaily } from './_bear.js';
+import { dipAvgDaysOf } from './_entryrules.js'; // 급락 평단 낮추기 "사는 날" 설정을 백테스트에도 똑같이
 import {
   MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY,
   validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX
@@ -838,7 +839,7 @@ async function loadSimInputs() {
   return {
     bars, indexRows, missing, customs: Array.isArray(customs) ? customs : [],
     opts: {
-      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDropOnly: !!(cfg && cfg.dipAvgDropOnly),
+      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDays: dipAvgDaysOf(cfg),
       evolved: evolve && evolve.globalBest && evolve.globalBest.strategy ? evolve.globalBest.strategy : null
     }
   };

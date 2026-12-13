@@ -25,7 +25,7 @@ import {
   BASE_RISK, keysFor, STARTING_CASH_US, SWING_MAX_HOLD_DAYS, weekdaysBetween, normalizeHorizon, COMMON_RULES, strategyEnabled,
   enabledMapOf, STRATEGY_IDS, STRATEGY_NAMES, LINEUP_VERSION, LINEUP_DATE, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
-import { STRATEGY_RULES, gateOf, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
+import { STRATEGY_RULES, gateOf, restOf, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
 import { FIXED_UNIVERSE, universeCandidates, INVERSE_ETF } from './_universe.js';
 import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields, shouldSwing } from './_methods.js';
 import { fetchIndexQuote, marketGate, inverseShouldExit, reentryAllowed, REENTRY, BEAR_TREND_KEY, bearTrendOf, fetchIndexDaily } from './_bear.js';
@@ -721,7 +721,10 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   const underLossLimit = realizedToday > -keys.startingCash * (lossLimitPct / 100);
   const inWindow = !intraday || (clock.minutes >= hhmmToMin(dt.buyStart) && clock.minutes < hhmmToMin(dt.buyEnd));
   const gate = marketKey === 'KR' ? marketGate(STRATEGY_RULES[strategyDef.id] ? gateOf(strategyDef.id, cfg) : strategyDef.gate || 'up', cfg._index, cfg._regime) : { ok: true };
-  const buyAllowed = !strategyDef.closeOnly && !strategyDef.noNewBuy && underLossLimit && inWindow && gate.ok;
+  // 더 사기는 이미 산 종목을 관리하는 일이라 시장 필터·쉬는 날과 상관없이 해요(백테스트와 같아요). 하루 손실 한도는 둘 다 지켜요.
+  const addAllowed = !strategyDef.closeOnly && !strategyDef.noNewBuy && underLossLimit && inWindow;
+  const rest = marketKey === 'KR' ? restOf(strategyDef.id, cfg, cfg._bearTrend, cfg._index && cfg._index.changePct) : { rest: false };
+  const buyAllowed = addAllowed && gate.ok && !rest.rest;
 
   const exposureNow = () => Object.values(positions).reduce((sum, p) => sum + positionCostBasis(costs, marketKey, p), 0);
   const accountValueNow = () => cash + exposureNow();
@@ -733,7 +736,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   };
 
   // 3) 나눠 사기·더 사기: 이미 산 종목이 정한 가격에 닿으면 남겨둔 몫을 더 사요.
-  if (buyAllowed) {
+  if (addAllowed) {
     for (const symbol of Object.keys(positions)) {
       const pos = positions[symbol];
       const m = methodFor(pos);

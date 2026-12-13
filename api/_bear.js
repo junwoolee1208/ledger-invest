@@ -118,7 +118,31 @@ export function bearTrendOf(closes) {
   const last = c[n - 1];
   const ma = c.slice(n - BEAR_TREND.maDays).reduce((s, v) => s + v, 0) / BEAR_TREND.maDays;
   const ret = (last / c[n - 1 - BEAR_TREND.retDays] - 1) * 100;
-  return { on: last < ma && ret <= BEAR_TREND.retPct, close: r2(last), ma60: r2(ma), ret20: r2(ret), vsMa: r2((last / ma - 1) * 100) };
+  return { on: last < ma && ret <= BEAR_TREND.retPct, close: r2(last), ma60: r2(ma), ret20: r2(ret), vsMa: r2((last / ma - 1) * 100),
+    ret10: r2((last / c[n - 11] - 1) * 100) };
+}
+
+// 급락 평단 낮추기의 "자동으로 쉬는 날"(2026-12-13 사용자 요청: 손해 보는 시장에선 자동으로 쓰지 않기).
+// 지난 거래를 시장 상황별로 나눠 보니, 코스피200이 최근 많이 오른 과열기에 "혼자" 빠진 종목은 앞 기간·뒤 기간 모두 손해였어요
+// (시장은 멀쩡한데 그 회사만의 악재로 빠진 경우가 많아 10거래일 안에 못 돌아와요). 그래서 과열기엔 새로 사지 않아요.
+// 또 시장이 최근 20일 동안 조금씩(0~-5%) 내려가는 시기에 빠진 종목도 손해였어요(바닥이 아니라 계속 밀리는 중이라).
+// 다만 그날 시장 전체가 크게 빠졌으면(다 같이 빠진 날) 이런 시기여도 사요 — 이런 날이 이 전략 이익의 대부분이었어요.
+// trend는 어제 종가까지 본 값(bearTrendOf), idxChg는 지금 코스피200 등락률. 자동매매와 백테스트가 같이 써요.
+// 2025-09~2026-12 백테스트(나쁜 쪽 경로·비용 포함): 매일 +21.4% → 60일 평균보다 +15% 넘게 높을 때 쉬면 +26.8%(앞 8개월 +17.0%, 뒤 +13.9%).
+// 기준을 +20%·최근 10일·20일 흐름으로 바꿔도 모두 +25~27%로 매일보다 나아서(우연히 맞은 숫자가 아님) 가운데 값을 골랐어요.
+// "조금씩 내려가는 시기"(20일 -5~0%)까지 쉬면 +37.1%(앞 +17.6%, 뒤 +18.5%, 낙폭 -7.5%). 범위를 -3~0·-7~0·-5~+2로 바꿔도 +36~38%.
+export const AVG_REST = { hotRet10Pct: null, hotRet20Pct: null, hotVsMaPct: 15, slideRet20: [-5, 0], unlessDropPct: -2 };
+export function avgRestOf(trend, idxChg) {
+  if (!trend) return { rest: false }; // 흐름을 모르면 평소대로(매일 사는 전략이라)
+  const R = AVG_REST, why = [];
+  if (R.hotRet10Pct !== null && trend.ret10 > R.hotRet10Pct) why.push(`최근 10일 +${trend.ret10}%`);
+  if (R.hotRet20Pct !== null && trend.ret20 > R.hotRet20Pct) why.push(`최근 20일 +${trend.ret20}%`);
+  if (R.hotVsMaPct !== null && trend.vsMa > R.hotVsMaPct) why.push(`60일 평균보다 +${trend.vsMa}%`);
+  const slide = !!(R.slideRet20 && typeof trend.ret20 === 'number' && trend.ret20 > R.slideRet20[0] && trend.ret20 <= R.slideRet20[1]);
+  if (!why.length && !slide) return { rest: false };
+  if (R.unlessDropPct !== null && typeof idxChg === 'number' && idxChg <= R.unlessDropPct) return { rest: false };
+  if (why.length) return { rest: true, kind: 'hot', why: `시장이 과열(${why.join(', ')})이라 쉬어요` };
+  return { rest: true, kind: 'slide', why: `시장이 조금씩 내려가는 중(최근 20일 ${trend.ret20}%)이라 쉬어요` };
 }
 // 일봉 목록({date, close}) → 날짜별 "그날 종가까지 본" 판단(백테스트는 어제 날짜의 값을 오늘 써요)
 export function bearTrendSeries(rows) {

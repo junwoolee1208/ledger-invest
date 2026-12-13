@@ -53,7 +53,7 @@ const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
-import { clipRisk } from './_entryrules.js';
+import { clipRisk, DIP_AVG_DAYS, dipAvgDaysOf } from './_entryrules.js';
 import { MATCH_KEY, addMatchDay, comparableRows, compareRow, judgeMatch } from './_match.js'; // 실제와 백테스트 비교(매일 밤)
 import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
@@ -185,8 +185,8 @@ async function handleConfig(req, res) {
       evolveIntervalHours: Math.max(1, Math.min(168, Number(body.evolveIntervalHours) || DEFAULT_CONFIG.evolveIntervalHours)),
       // 뉴스·공시 판단을 매매에 쓰는 방식(record 기록만 / on 켜기 / off 끄기). 요청에 없으면 이어받아요.
       newsMode: NEWS_MODES.includes(body.newsMode) ? body.newsMode : newsModeOf(prev),
-      // 급락 평단 낮추기: 시장이 -2% 넘게 빠진 날만 살지(요청에 없으면 이어받아요)
-      dipAvgDropOnly: typeof body.dipAvgDropOnly === 'boolean' ? body.dipAvgDropOnly : !!prev.dipAvgDropOnly,
+      // 급락 평단 낮추기 "사는 날"(auto 과열기엔 쉬기 / all 매일 / drop 시장 -2% 넘게 빠진 날만). 요청에 없으면 이어받아요.
+      dipAvgDays: DIP_AVG_DAYS.includes(body.dipAvgDays) ? body.dipAvgDays : dipAvgDaysOf(prev),
       strategies: STRATEGY_IDS.reduce((acc, id) => {
         acc[id] = strategiesIn[id] !== false;
         return acc;

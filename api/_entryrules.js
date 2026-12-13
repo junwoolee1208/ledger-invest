@@ -7,7 +7,7 @@
 import { BASE_RISK, SWING_MAX_HOLD_DAYS } from './_strategies.js';
 import { normalizeDaytrade } from './_daytrade.js';
 import { INTRADAY_RULES } from './_intraday.js';
-import { DIP_NEXTDAY, DIP_CLOSE, INVERSE_RULE, dipNextDaySignal, dipCloseSignal, inverseSignal } from './_bear.js';
+import { DIP_NEXTDAY, DIP_CLOSE, INVERSE_RULE, dipNextDaySignal, dipCloseSignal, inverseSignal, avgRestOf } from './_bear.js';
 
 const VOL_SIZED_RISK = { positionPct: 10, stopLossPct: 2, takeProfitPct: 4, maxTradesPerDay: INTRADAY_RULES.maxBuysPerDay }; // 손절·금액은 종목마다 정하고(sizeByVolatility) 이건 예비값
 
@@ -35,7 +35,7 @@ export const STRATEGY_RULES = {
   //  - 보유 기한 10거래일: 기한 없이 들고 가 보기도 했는데(2026-12-13) +18.6%로 10일(+21.4%)보다 낮았고, 물린 종목이
   //    자리를 오래(최대 249일) 차지해 매매가 절반으로 줄어서 10일로 되돌렸어요.
   // 하루 손실 1.5% 한도는 그대로예요(손절이 없어서 보유 기한에 판 날에만 걸려요).
-  // 시장 필터는 설정(cfg.dipAvgDropOnly)으로 고를 수 있어요: 끄면 매일, 켜면 코스피200이 -2% 넘게 빠진 날만(gateOf).
+  // 사는 날은 설정(cfg.dipAvgDays)으로 골라요: auto 과열기엔 쉬기(기본, restOf) / all 매일 / drop 코스피200이 -2% 넘게 빠진 날만(gateOf).
   'dip-avg': { swing: true, moment: true, gate: 'none', maxPositions: 5, maxHoldDays: 10, noRiskCut: true, maxExposurePct: 90, keepOnOff: true },
   inverse: { swing: true, gate: 'none', maxPositions: 1, maxHoldDays: INVERSE_RULE.maxHoldDays, etf: true, noRiskCut: true },
   daytrade: { day: true, gate: 'up' },
@@ -51,8 +51,22 @@ export const STRATEGY_RULES = {
 // -3%가 -2%보다 낮아서 -2%가 우연히 맞은 숫자일 수 있어, 기본은 끄고(매일) 사용자가 고르게 했어요(2026-12-13).
 export function gateOf(id, cfg) {
   const r = STRATEGY_RULES[id] || {};
-  if (id === 'dip-avg' && cfg && cfg.dipAvgDropOnly) return 'avgdrop';
+  if (id === 'dip-avg' && dipAvgDaysOf(cfg) === 'drop') return 'avgdrop';
   return r.gate || 'up';
+}
+
+// 급락 평단 낮추기의 "사는 날": all 매일 / auto 과열기엔 자동으로 쉬기(기본) / drop 시장 -2% 넘게 빠진 날만.
+// 예전 설정(dipAvgDropOnly: true)은 drop으로 읽어요.
+export const DIP_AVG_DAYS = ['auto', 'all', 'drop'];
+export function dipAvgDaysOf(cfg) {
+  if (cfg && DIP_AVG_DAYS.includes(cfg.dipAvgDays)) return cfg.dipAvgDays;
+  return cfg && cfg.dipAvgDropOnly ? 'drop' : 'auto';
+}
+
+// 오늘 새로 사지 않고 쉬는지(시장 필터와 별개). 이미 산 종목의 더 사기·팔기는 그대로 해요.
+export function restOf(id, cfg, trend, idxChg) {
+  if (id === 'dip-avg' && dipAvgDaysOf(cfg) === 'auto') return avgRestOf(trend, idxChg);
+  return { rest: false };
 }
 
 // 최대 보유 일수(평일). 스윙은 따로 정하지 않으면 20일, 단타·기준선은 없음(null)

@@ -1069,12 +1069,14 @@
       <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
         <div style="font-size:13px; font-weight:600; margin-bottom:4px;">급락 평단 낮추기</div>
         <details class="more"><summary>자세히 보기</summary><div class="more-body">
-          <p>백테스트(2025-09~2026-12)에서 매일 사면 +21.4%(가장 크게 빠진 폭 -9.5%), 코스피200이 -2% 넘게 빠진 날만 사면 +29.5%(-5.9%)였어요. -3%로 하면 +20.0%로 오히려 낮아서 우연일 수 있어요.</p>
+          <p><b>자동</b>: 과거에 손해 보던 두 시기엔 새로 사지 않아요. ① 코스피200이 60일 평균보다 15% 넘게 높은 과열기(혼자 빠진 종목은 회사 악재인 경우가 많았어요) ② 최근 20일 동안 시장이 조금씩(0~-5%) 내려가는 시기(바닥이 아니라 계속 밀렸어요). 그날 시장이 -2% 넘게 빠지면 예외로 사요. 이미 산 종목의 더 사기·팔기는 그대로 해요.</p>
+          <p>백테스트(2025-09~2026-12): 매일 +21.4%(가장 크게 빠진 폭 -9.5%), 자동 +37.1%(-7.5%, 앞 8개월 +17.6%·최근 7개월 +18.5%로 둘 다 매일보다 나음), 시장 -2% 넘게 빠진 날만 +29.5%(-5.9%).</p>
         </div></details>
         <div class="stat-grid">
           <div class="stat">
             <div class="k">사는 날</div>
             <select id="atDipAvgDays" style="width:100%; margin-top:4px;">
+              <option value="auto">자동(손해 보던 시장엔 쉬기)</option>
               <option value="all">매일</option>
               <option value="drop">시장 -2% 넘게 빠진 날만</option>
             </select>
@@ -4221,7 +4223,7 @@
     { id:'dip-avg', horizon:'swing', name:'급락 평단 낮추기', tag:'스윙',
       easy:'오후 3시에 크게 빠진 종목을 사서 조금 오르면 팔고, 더 빠지면 들고 가며 더 사서 평균 단가를 낮춰요.',
       rules:'오늘 -5% 넘게 하락 · 손절 없음 · 최대 10거래일 · 비중 6%(최대 3번)',
-      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개, 한 종목에 처음 6%씩 사요. 시장 상황은 보지 않아요(켜고 끄기로 정해요). 평단보다 2.3% 오르면 팔아요(비용 빼고 약 2%). 산 값보다 3% 더 빠지거나 다음 날까지 안 오르면 "스윙"으로 바꿔요: 마지막으로 산 값보다 5% 더 빠질 때마다 같은 금액을 더 사고(하루 1번, 최대 2번) 평단보다 3.3% 오르면 다 팔아요. 손절은 없고 10거래일이 지나면 팔아요. 설정에서 "시장 -2% 넘게 빠진 날만" 사게 바꿀 수 있어요. 더 사야 해서 이 전략만 스윙 보유 한도를 30% 대신 90%로 두고, 장 마감 전 위험 줄이기를 뺐어요. 끄면 들고 있는 주식을 바로 팔지 않고, 새로 사거나 더 사지 않으며 원래 규칙대로 팔아요. 백테스트(2025-09~2026-12): 매일 사면 +21.4%(앞 8개월 +13.1%, 최근 7개월 +12.2%, 가장 크게 빠진 폭 -9.5%), 시장 -2% 넘게 빠진 날만 사면 +29.5%(+9.4%/+16.3%, -5.9%). 이익은 대부분 시장 전체가 크게 빠진 날에 산 거래에서 나왔고, 시장이 크게 오른 뒤 혼자 빠진 종목은 손해가 컸어요. 기한 없이 들고 가면 +18.6%로 낮았어요.' },
+      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개, 한 종목에 처음 6%씩 사요. 시장 상황은 보지 않아요(켜고 끄기로 정해요). 평단보다 2.3% 오르면 팔아요(비용 빼고 약 2%). 산 값보다 3% 더 빠지거나 다음 날까지 안 오르면 "스윙"으로 바꿔요: 마지막으로 산 값보다 5% 더 빠질 때마다 같은 금액을 더 사고(하루 1번, 최대 2번) 평단보다 3.3% 오르면 다 팔아요. 손절은 없고 10거래일이 지나면 팔아요. 과열기·시장이 조금씩 내려가는 시기엔 자동으로 새로 사지 않아요(설정에서 바꿀 수 있어요). 더 사야 해서 이 전략만 스윙 보유 한도를 30% 대신 90%로 두고, 장 마감 전 위험 줄이기를 뺐어요. 끄면 들고 있는 주식을 바로 팔지 않고, 새로 사거나 더 사지 않으며 원래 규칙대로 팔아요. 백테스트(2025-09~2026-12): 손해 보던 시장에 쉬면(기본) +37.1%(앞 8개월 +17.6%, 최근 7개월 +18.5%, 가장 크게 빠진 폭 -7.5%), 매일 사면 +21.4%, 시장 -2% 넘게 빠진 날만 사면 +29.5%(앞 8개월은 +9.4%로 낮음). 이익은 대부분 시장 전체가 크게 빠진 날에 산 거래에서 나왔고, 시장이 크게 오른 뒤 혼자 빠진 종목은 손해가 컸어요. 기한 없이 들고 가면 +18.6%로 낮았어요.' },
     { id:'inverse', horizon:'swing', bear:true, name:'인버스 ETF(하락장)', tag:'하락장',
       easy:'하락장이 확인되면 시장이 떨어질수록 오르는 상품을 사요. 하락장이 풀리면 팔아요.',
       rules:'KODEX 인버스 · 하락장 확인될 때만 · 손절 3% · 익절 15%',
@@ -4850,7 +4852,7 @@
       document.getElementById('atAdjustInterval').value = cfg.adjustIntervalHours || 24;
       document.getElementById('atEvolveInterval').value = cfg.evolveIntervalHours || 24;
       document.getElementById('atNewsMode').value = ['record','on','off'].indexOf(cfg.newsMode) >= 0 ? cfg.newsMode : 'record';
-      document.getElementById('atDipAvgDays').value = cfg.dipAvgDropOnly ? 'drop' : 'all';
+      document.getElementById('atDipAvgDays').value = ['auto','all','drop'].indexOf(cfg.dipAvgDays) >= 0 ? cfg.dipAvgDays : (cfg.dipAvgDropOnly ? 'drop' : 'auto');
       loadNewsCompare();
       atLoaded = true;
     }).catch(function(e){ console.error('auto-trade config load failed', e); });
@@ -6347,7 +6349,7 @@
       adjustIntervalHours: Number(document.getElementById('atAdjustInterval').value) || 24,
       evolveIntervalHours: Number(document.getElementById('atEvolveInterval').value) || 24,
       newsMode: document.getElementById('atNewsMode').value,
-      dipAvgDropOnly: document.getElementById('atDipAvgDays').value === 'drop'
+      dipAvgDays: document.getElementById('atDipAvgDays').value
     };
     msg.textContent = '저장 중…';
     msg.style.color = 'var(--muted)';
