@@ -164,7 +164,7 @@ export async function runNewsWatch(token, saved, symbols, signals, o) {
   let ok = !!(main || stocks.length), picks = [];
   const heads = pickHeads(main || [], stocks, st.seen, o.now);
   if (heads.length) {
-    const ai = await askClaude({ feature: 'news-watch', prompt: watchPrompt(heads, symbols, st.items.slice(0, 30).map((x) => x.title)), maxTokens: 4000, timeoutMs: o.timeoutMs, retries: 0 });
+    const ai = await askClaude({ feature: 'news-watch', prompt: watchPrompt(heads, symbols, st.items.slice(0, 30).map((x) => x.title)), maxTokens: 4000, timeoutMs: o.timeoutMs, retries: 0, quick: true });
     const arr = ai.ok ? extractJson(ai.text, 'array') : null;
     if (arr) {
       picks = parsePicks(arr, heads, symbols);

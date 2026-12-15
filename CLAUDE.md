@@ -68,6 +68,7 @@
 - AI: Claude API (Anthropic) — **모든 AI 호출은 `api/_ai.js`의 `askClaude()`를 거친다.** 파일에서 직접 fetch로
   Claude를 부르지 말 것(사용량 기록·월 예산·실패 이유 기록이 빠짐). 공식 SDK `@anthropic-ai/sdk`(package.json)를 쓰고,
   기능별 모델은 설정 탭에서 고른다(기본 `claude-haiku-5-5`). 새 AI 기능은 `AI_FEATURES`에 등록한다.
+  장중 30초 함수(`auto-trade-check.js`) 안에서 짧게 기다리는 AI 호출은 `quick: true`를 붙인다(Haiku면 생각을 꺼서 빨리 답함 — 2026-12-15 뉴스 요약이 13초 안에 못 답해 한 달 68번 끊김).
 - **API 키는 전부 Vercel 환경변수에만 둔다.** 코드나 `index.html`에 키를 직접 쓰지 말 것.
   사용하는 환경변수: `KIS_APP_KEY`, `KIS_APP_SECRET`, `FINNHUB_API_KEY`, `ANTHROPIC_API_KEY`,
   `AUTO_TRADE_SECRET`, `KV_REST_API_URL`/`KV_REST_API_TOKEN`(또는 `UPSTASH_REDIS_REST_*`), `DART_API_KEY`(공시, 없으면 공시만 빠짐), `TELEGRAM_BOT_TOKEN`(하루 요약 휴대폰 알림, 없으면 홈에만)

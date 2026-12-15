@@ -1185,6 +1185,8 @@ async function handleReconcile(req, res) {
     }).filter(Boolean).sort((a, b) => (b.actual.buys.length + b.sim.buys.length) - (a.actual.buys.length + a.sim.buys.length));
     res.status(200).json({
       ok: true, date, hasMinutes: !!data.minute && FIXED_UNIVERSE.filter((u) => data.minute.has(u.symbol, ymd)).length >= FIXED_UNIVERSE.length * 0.8, rows, fromAccount: !!acct,
+      // 코스피 분봉(토스)이 있었는지. 없으면 시장 필터를 KODEX 200 분봉으로 대신해서, 실제 매매(코스피200 지수)와 몇 분~한 시간 어긋날 수 있어요.
+      hasIndexMinute: !!data.minute && data.minute.has(INDEX_MIN_SYMBOL, ymd),
       names: Object.fromEntries(FIXED_UNIVERSE.map((u) => [u.symbol, u.name]).concat([[INVERSE_ETF.symbol, INVERSE_ETF.name]])),
       notes: [
         ...(date < '2026-12-11' ? ['종목 목록을 12월 11일에 새로 골랐어요. 그전 날짜는 당시엔 없던 종목이 백테스트 쪽에 섞일 수 있어요.'] : []),

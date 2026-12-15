@@ -222,7 +222,7 @@ export async function runDrops(token, saved, o) {
   }
   if (o.step === 'ask') {
     const list = aiLeft(st).slice(0, DROP_RULE.perAsk), ids = new Set(list.map((x) => x.s));
-    const ai = await askClaude({ feature: 'drop-reason', prompt: dropPrompt(list, st), maxTokens: 4000, timeoutMs: o.timeoutMs, retries: 0 });
+    const ai = await askClaude({ feature: 'drop-reason', prompt: dropPrompt(list, st), maxTokens: 4000, timeoutMs: o.timeoutMs, retries: 0, quick: true });
     const arr = ai.ok ? extractJson(ai.text, 'array') : null;
     st.aiTries = (st.aiTries || 0) + 1; st.aiAt = o.now; st.aiFail = !Array.isArray(arr);
     if (!st.aiFail) {

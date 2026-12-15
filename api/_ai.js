@@ -9,7 +9,7 @@
 // 부르는 쪽이 "AI 없이 어떻게 할지"를 직접 정하게 합니다. _로 시작해서 Vercel 함수 개수에 안 잡혀요.
 
 import Anthropic, {
-  AuthenticationError, PermissionDeniedError, RateLimitError, BadRequestError, APIConnectionError, APIError
+  AuthenticationError, PermissionDeniedError, RateLimitError, BadRequestError, APIConnectionError, APIConnectionTimeoutError, APIError
 } from '@anthropic-ai/sdk';
 import { kvGetJson, kvSetJson, kvCommand } from './_kv.js';
 
@@ -135,14 +135,17 @@ export const AI_REASON_TEXT = {
   refusal: 'AI가 이 요청에는 답하지 않았어요.',
   empty: 'AI가 답을 끝까지 쓰지 못했어요.',
   network: 'Anthropic 서버에 연결하지 못했어요.',
+  timeout: 'AI 답이 늦어서 기다리다 멈췄어요. 다음 실행에서 다시 해요.',
   error: 'AI 호출 중 알 수 없는 오류가 났어요.'
 };
 
-function classifyError(e) {
+export function classifyError(e) {
   if (e instanceof AuthenticationError || e instanceof PermissionDeniedError) return 'auth';
   if (e instanceof RateLimitError) return 'rate';
   // 크레딧 부족은 전용 오류 종류가 없고 400 오류의 안내 문구로만 알 수 있어서, 문구를 확인합니다.
   if (e instanceof BadRequestError && /credit balance/i.test(String(e.message))) return 'credit';
+  // 시간 초과도 SDK에선 "연결 오류"의 한 종류라서 먼저 따로 봐요(우리가 정한 기다리는 시간이 짧았던 것이지 서버가 막힌 게 아니에요).
+  if (e instanceof APIConnectionTimeoutError) return 'timeout';
   if (e instanceof APIConnectionError) return 'network';
   if (e instanceof APIError) return 'error';
   return 'error';
@@ -204,8 +207,15 @@ export async function aiFailure(feature, e) {
 }
 
 // Claude에게 한 번 물어봅니다.
-// opts: { feature, prompt, system?, maxTokens?, timeoutMs?, retries? }
+// opts: { feature, prompt, system?, maxTokens?, timeoutMs?, retries?, quick? }
+// quick: 30초 제한 안에서 짧게 답해야 하는 일(장중 뉴스 요약·급락 이유). Haiku면 "먼저 생각하기"를 꺼서 빨리 답하게 해요.
+//   (2026-12-15: 생각까지 하느라 13초 안에 못 답해 뉴스 요약이 한 달 68번 끊겼어요. Haiku 5.5는 effort high 이하에서 끌 수 있어요.)
 // 반환: { ok:true, text, model, costUsd } 또는 { ok:false, reason, message } — 오류를 던지지 않아요.
+// 생각 끄기가 되는 모델·설정인지: Haiku 5.5만(effort high 이하). Sonnet 5.5·Opus 5.5는 끄면 오류라서 그대로 둬요.
+export function quickOk(model, effort) {
+  return model === 'claude-haiku-5-5' && ['low', 'medium', 'high'].includes(effort || 'medium');
+}
+
 export async function askClaude(opts) {
   const feature = opts.feature;
   const prep = await aiPrepare(feature);
@@ -218,6 +228,7 @@ export async function askClaude(opts) {
     messages: [{ role: 'user', content: opts.prompt }]
   };
   if (opts.system) params.system = opts.system;
+  if (opts.quick && quickOk(prep.model, prep.effort)) params.thinking = { type: 'disabled' };
 
   try {
     const response = await aiCreate(params, opts.timeoutMs, opts.retries);

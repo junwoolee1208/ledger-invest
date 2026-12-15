@@ -7,6 +7,9 @@
 
 import { kvCommand, kvMGetJson, kvSetJson } from './_kv.js';
 import { AI_CONFIG_KEY, AI_FEATURES, AI_LAST_ERROR_KEY, AI_LAST_OK_KEY, AI_REASON_TEXT, loadAiUsage, normalizeAiConfig } from './_ai.js';
+// 저절로 풀릴 수 있는 AI 실패(시간 초과·연결·잠깐 막힘·답이 비었음)
+const AI_TRANSIENT = new Set(['timeout', 'network', 'rate', 'empty', 'error', 'refusal']);
+const FEATURE_LABEL = (f) => (AI_FEATURES[f] && AI_FEATURES[f].label) || f || 'AI';
 import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY } from './_minute-data.js';
 import { FILL_STATE_KEY } from './_minute-fill.js';
 import { SIGNALS_KEY, newsModeOf } from './_signals.js';
@@ -130,7 +133,8 @@ export function checkStored(got, aiUsage, env, now) {
   const metaText = meta && meta.updatedAt ? ` (순위·투자 유의는 ${md(iso(meta.updatedAt))} 값)` : '';
   if (!sync) add('toss', '자료', '토스 연결', 'warn', '받은 기록이 없어요' + metaText, false);
   else if (!sync.ok) add('toss', '자료', '토스 연결', 'warn', (sync.error === 'IP_NOT_ALLOWED' ? '토스가 이 PC의 인터넷 주소를 막았어요' : '받기에 실패했어요') + metaText, false);
-  else if (behind(iso(sync.at)) >= 3) add('toss', '자료', '토스 연결', 'warn', `${md(iso(sync.at))} 뒤로 PC가 올린 자료가 없어요` + metaText);
+  // 2거래일 넘게 안 올라오면 알려요(코스피 분봉이 빠지면 밤의 "실제와 백테스트 비교"가 그날을 못 봐요). 예전엔 3일이라 12/14·15를 놓쳤어요.
+  else if (behind(iso(sync.at)) >= 2) add('toss', '자료', '토스 연결', 'warn', `${md(iso(sync.at))} 뒤로 PC가 올린 자료가 없어요` + metaText);
   else add('toss', '자료', '토스 연결', 'ok', `${md(iso(sync.at))}에 받았어요`);
   // 휴장일 달력은 토스에서만 받아요. 끝나면 자동매매가 쉬는 날을 모르게 돼요.
   const left = hol.to ? Math.round((Date.parse(hol.to) - Date.parse(today)) / 86400000) : -1;
@@ -168,7 +172,10 @@ export function checkStored(got, aiUsage, env, now) {
   const budget = normalizeAiConfig(got[AI_CONFIG_KEY]).monthlyBudgetUsd, usd = aiUsage.totalUsd;
   const fails = Object.values(aiUsage.byFeature).reduce((s, f) => s + (f.fails || 0), 0);
   if (!env.ai) add('ai', '뉴스·AI', 'AI 연결', 'bad', 'Vercel에 ANTHROPIC_API_KEY가 없어요');
-  else if (err && err.at > okAt) add('ai', '뉴스·AI', 'AI 연결', 'bad', AI_REASON_TEXT[err.reason] || 'AI 호출이 실패하고 있어요');
+  // 키·크레딧처럼 사람이 고쳐야 하는 실패는 바로 "고장". 시간 초과·연결 끊김처럼 저절로 풀릴 수 있는 실패는 하루 넘게 계속될 때만 "고장"
+  // (2026-12-15: 오후에 한 번 시간 초과 난 뒤 밤까지 AI를 부를 일이 없어서, 멀쩡한데도 "고장"으로 보였어요).
+  else if (err && err.at > okAt && (!AI_TRANSIENT.has(err.reason) || err.at - okAt > 24 * 3600 * 1000)) add('ai', '뉴스·AI', 'AI 연결', 'bad', AI_REASON_TEXT[err.reason] || 'AI 호출이 실패하고 있어요');
+  else if (err && err.at > okAt) add('ai', '뉴스·AI', 'AI 연결', 'warn', `${AI_REASON_TEXT[err.reason] || 'AI 호출이 한 번 실패했어요'}(${FEATURE_LABEL(err.feature)})`);
   else if (budget > 0 && usd >= budget * 0.8) add('ai', '뉴스·AI', 'AI 연결', 'warn', `이번 달 예산의 ${Math.round(usd / budget * 100)}%를 썼어요`);
   else if (fails >= 5 && fails > aiUsage.totalCalls * 0.2) add('ai', '뉴스·AI', 'AI 연결', 'warn', `이번 달에 ${fails}번 실패했어요`);
   else add('ai', '뉴스·AI', 'AI 연결', 'ok', `이번 달 ${aiUsage.totalCalls}번, $${usd.toFixed(2)}`);
