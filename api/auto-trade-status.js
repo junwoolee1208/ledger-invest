@@ -2307,9 +2307,8 @@ async function handleMatchRun(req, res) {
     if (!(await prepareBars(t0, 35_000))) { res.status(503).json({ error: '과거 가격을 준비하지 못했어요.' }); return; }
     const d = await callBacktest('mode=reconcile&date=' + date, Math.max(5000, 55_000 - (Date.now() - t0)));
     if (!d || !d.ok) { res.status(503).json({ error: '백테스트를 돌리지 못했어요.' }); return; }
-    // 분봉이 없으면 산 시각을 비교할 수 없어요. 계좌를 되돌리지 못했을 때도 멀쩡한데 어긋나 보여서 저장하지 않아요.
-    if (!d.hasMinutes || !d.fromAccount) { res.status(200).json({ ok: true, skipped: d.hasMinutes ? 'account' : 'minutes', date }); return; }
     // 코스피 분봉이 없던 날(PC의 토스 받기가 멈춘 날)은 시장 필터를 대신 계산해서 멀쩡해도 어긋나 보여요(2026-12-14·15).
+    // 다른 이유로 건너뛰는 날보다 먼저 봐요: 예전에 넣어 둔 그날 비교를 지워야 해서요.
     // 그런 날은 비교에서 빼고(예전에 넣었으면 지워요), 토스 연결 문제는 점검표 "토스 연결"이 알려요.
     if (d.hasIndexMinute === false) {
       const kept = { at: Date.now(), days: ((got[MATCH_KEY] && got[MATCH_KEY].days) || []).filter((x) => x.date !== date) };
@@ -2317,6 +2316,8 @@ async function handleMatchRun(req, res) {
       await refreshMatchItem(kept);
       res.status(200).json({ ok: true, skipped: 'index', date }); return;
     }
+    // 분봉이 없으면 산 시각을 비교할 수 없어요. 계좌를 되돌리지 못했을 때도 멀쩡한데 어긋나 보여서 저장하지 않아요.
+    if (!d.hasMinutes || !d.fromAccount) { res.status(200).json({ ok: true, skipped: d.hasMinutes ? 'account' : 'minutes', date }); return; }
     const state = addMatchDay(got[MATCH_KEY], date, comparableRows(d.rows, date, got[CONFIG_KEY], got[CHANGES_KEY], got[CUSTOM_KEY]).map((r) => compareRow(r)), Date.now());
     if (!(await kvSetJson(MATCH_KEY, state))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
     await refreshMatchItem(state);

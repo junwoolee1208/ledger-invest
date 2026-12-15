@@ -46,5 +46,6 @@ test('점검표 토스 연결: PC가 2거래일 동안 안 올리면 알려요',
 
 test('실제와 백테스트 비교: 코스피 분봉이 없는 날은 비교에서 빼요', () => {
   assert.match(src('backtest.js'), /hasIndexMinute:/);
-  assert.match(src('auto-trade-status.js'), /d\.hasIndexMinute === false/);
+  const s = src('auto-trade-status.js'), i = s.indexOf('d.hasIndexMinute === false'), j = s.indexOf("skipped: d.hasMinutes ? 'account'");
+  assert.ok(i > 0 && j > i, '코스피 분봉 확인이 다른 건너뛰기보다 먼저여야 예전 비교를 지워요');
 });
