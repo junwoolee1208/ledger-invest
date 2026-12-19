@@ -23,7 +23,8 @@ import { DAILY_KEY } from './_daily.js';
 import { GATE_KEY } from './_gate.js';
 import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
-import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
+import { TRADES_KEY_PREFIX } from './_ledger.js';
+import { LINEUP_DATE, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
 import { maxHoldOf, restOf } from './_entryrules.js';
 import { MARKET_STATES } from './_cycle.js';
 import { CYCLE_TABLE } from './_cycle-table.js';
@@ -247,11 +248,43 @@ export async function runProbes(base) {
 
 /* ---------------- 3) 점검 한 바퀴 ---------------- */
 // fetchIndex(from, to): 코스피200 일봉. 전략이 "그냥 시장에 넣어 둔 것"보다 나았는지 비교할 때 써요.
+/* 매매 기록과 계좌 맞춰보기: 기록으로 센 주식 수와 실제로 들고 있는 수가 다르면 기록이 빠진 거예요(2026-12-14 매도 기록 1건이 빠졌던 문제).
+   trades: 최근 매매(아무 순서), positions: { 전략: { 종목: 보유 } }, resets: 초기화 기록(그 전 매매는 세지 않아요), since: 세기 시작한 날.
+   그전부터 들고 있던 종목은 산 기록이 범위 밖이라 빼요. */
+export const RECORDS_SINCE = '2026-12-21';
+export function recordGaps(trades, positions, resets, since) {
+  const net = {}, names = {}, resetAt = {};
+  (resets || []).forEach((c) => { if (/-reset-/.test(c.id || '')) resetAt[c.strategyId] = Math.max(resetAt[c.strategyId] || 0, c.ts || 0); });
+  const fresh = (id, ts) => ts > Math.max(resetAt[id] || 0, resetAt.all || 0);
+  trades.filter((e) => e.market === 'KR' && e.date >= since && positions[e.strategy] && fresh(e.strategy, e.ts)).forEach((e) => {
+    const k = e.strategy + '|' + e.symbol;
+    net[k] = (net[k] || 0) + (e.side === 'BUY' ? e.qty : -e.qty); names[k] = e.name || e.symbol;
+  });
+  Object.keys(positions).forEach((id) => Object.keys(positions[id]).forEach((sym) => { const k = id + '|' + sym; if (!(k in net)) { net[k] = 0; names[k] = positions[id][sym].name || sym; } }));
+  return Object.keys(net).filter((k) => {
+    const [id, sym] = k.split('|'), pos = positions[id][sym];
+    if (pos ? pos.entryDate < since : net[k] <= 0) return false;
+    return net[k] !== (pos ? pos.qty : 0);
+  }).map((k) => ({ strategy: k.split('|')[0], name: names[k], net: net[k] }));
+}
+async function checkRecords(now) {
+  const it = (status, note) => [{ id: 'records', group: '자동매매', name: '매매 기록 맞춰보기', status, note, home: true }], today = iso(now);
+  if (today < RECORDS_SINCE) return it('idle', `${md(RECORDS_SINCE)}에 처음 시작해요`);
+  const month = addDays(today, -30), since = month > RECORDS_SINCE ? month : RECORDS_SINCE, days = [];
+  for (let d = since; d <= today; d = addDays(d, 1)) days.push(TRADES_KEY_PREFIX + d);
+  const posKey = Object.fromEntries(STRATEGY_IDS.filter((id) => !RETIRED_IDS.includes(id)).map((id) => [id, keysFor(id, 'KR').positionsKey]));
+  const got = await kvMGetJson(days.concat(Object.values(posKey), 'autotrade:strategy-changes'));
+  if (!got) return it('warn', '저장소를 읽지 못했어요');
+  const gaps = recordGaps(days.flatMap((k) => got[k] || []), Object.fromEntries(Object.entries(posKey).map(([id, k]) => [id, got[k] || {}])), got['autotrade:strategy-changes'], since);
+  if (!gaps.length) return it('ok', '매매 기록과 들고 있는 주식 수가 같아요');
+  return it('bad', `기록이 빠진 종목 ${gaps.length}개: ${gaps.slice(0, 3).map((g) => `${g.name}(${STRATEGY_NAMES[g.strategy]})`).join(', ')}`);
+}
+
 export async function runHealthCheck({ base, env, fetchIndex, now = Date.now() }) {
-  const [got, aiUsage, saved, items2] = await Promise.all([kvMGetJson(STORED_KEYS), loadAiUsage(), kvMGetJson([HEALTH_KEY]), runProbes(base)]);
+  const [got, aiUsage, saved, items2, records] = await Promise.all([kvMGetJson(STORED_KEYS), loadAiUsage(), kvMGetJson([HEALTH_KEY]), runProbes(base), checkRecords(now)]);
   if (!got || !saved) return { error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' };
   const prev = saved[HEALTH_KEY] || {};
-  const items = checkStored(got, aiUsage, env, now).concat(items2);
+  const items = checkStored(got, aiUsage, env, now).concat(records, items2);
   let index = prev.index || null;
   try {
     const rows = await fetchIndex(addDays(LINEUP_DATE, -10).replace(/-/g, ''), iso(now).replace(/-/g, ''));

@@ -53,6 +53,15 @@ export const config = { maxDuration: 30 };
 
 const CONFIG_KEY = 'autotrade:config';
 const LOG_KEY = 'autotrade:log';
+// 아직 전체 기록(LOG_KEY)에 옮기지 못한 매매. 계좌(현금·보유 종목)와 한 번에 저장해서, 실행이 중간에 끊겨도 기록이 사라지지 않아요.
+// 2026-12-14 주성엔지니어링: 계좌엔 판 돈이 들어왔는데 30초 제한에 걸려 매도 기록만 빠졌던 문제를 막아요. 다음 실행이 recoverPending으로 되살려요.
+const pendingKeyOf = (keys) => keys.positionsKey + ':pending';
+const entryId = (e) => [e.ts, e.strategy, e.market, e.symbol, e.side, e.qty].join('|');
+// 지난 실행이 남긴 매매 중 기록에 없는 것만 돌려줘요(오래된 것부터).
+export function recoverPending(lists, log) {
+  const seen = new Set(log.map(entryId));
+  return lists.flat().filter((e) => e && e.ts && !seen.has(entryId(e)) && seen.add(entryId(e))).sort((a, b) => a.ts - b.ts);
+}
 const MAX_LOG = 400;
 
 // ---- 전략 자동 조정(설정한 주기마다, "전략 변경 이력" 탭에서 보이는 기록) ----
@@ -838,7 +847,8 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   // 바뀐 게 없으면 계좌가 그대로라 저장하지 않아요. 저장에 실패하면 이번 매매를 기록하지 않아요:
   // 계좌는 그대로인데 매매 기록만 남으면 장부가 어긋나고, 그대로 두면 다음 실행 때 같은 판단을 다시 할 수 있어요.
   if (actions.length || dirty) {
-    const saved = await kvMSetJson({ [keys.positionsKey]: positions, [keys.cashKey]: cash });
+    const pend = pendingKeyOf(keys);
+    const saved = await kvMSetJson(Object.assign({ [keys.positionsKey]: positions, [keys.cashKey]: cash }, actions.length ? { [pend]: (accounts[pend] || []).concat(actions) } : {}));
     if (!saved) {
       console.error('auto-trade-check.js: 계좌 저장 실패', strategyDef.id, marketKey);
       return { actions: [], cash: null, positions: null };
@@ -1025,7 +1035,7 @@ async function runLongTermRebalance(token, today, savedState, fetchQuote, costs,
   state.rebalances = (state.rebalances || 0) + 1;
   if (index) { state.startIndex = state.startIndex || index; state.lastIndex = index; state.indexDate = today; }
   // 계좌와 조정 기록을 함께 저장해요. 실패하면 이번 매매를 기록하지 않고, 다음 실행에서 다시 판단해요.
-  const saved = await kvMSetJson({ [keys.positionsKey]: positions, [keys.cashKey]: cash, [LONGTERM_STATE_KEY]: state });
+  const saved = await kvMSetJson({ [keys.positionsKey]: positions, [keys.cashKey]: cash, [LONGTERM_STATE_KEY]: state, [pendingKeyOf(keys)]: actions });
   if (!saved) {
     console.error('auto-trade-check.js(longterm): 계좌 저장 실패');
     return [];
@@ -1166,11 +1176,18 @@ export default async function handler(req, res) {
     if (evolvedOn) addAccount('evolved', 'KR');
     customList.forEach((c) => addAccount(c.id, 'KR'));
     if (regimeLabel) { addAccount('regime-adaptive', 'KR'); accountKeys.push(REGIME_KEY_PREFIX + regimeLabel); }
-    const accounts = await kvMGetJson(accountKeys);
+    // 끈 전략이 남긴 것도 되살리게 모든 전략의 "옮기지 못한 매매"를 같이 읽어요(명령 횟수는 그대로 1번).
+    const pendingKeys = STRATEGY_IDS.concat(customList.map((c) => c.id)).flatMap((id) => [pendingKeyOf(keysFor(id, 'KR')), pendingKeyOf(keysFor(id, 'US'))]);
+    const accounts = await kvMGetJson(accountKeys.concat(pendingKeys));
     if (!accounts) {
       res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
       return;
     }
+
+    const leftKeys = pendingKeys.filter((k) => Array.isArray(accounts[k]) && accounts[k].length);
+    const recovered = recoverPending(leftKeys.map((k) => accounts[k]), log);
+    recovered.forEach((e) => log.unshift(e));
+    if (recovered.length) console.error('auto-trade-check.js: 지난 실행이 끊겨 남은 매매 기록을 되살렸어요', recovered.length);
 
     // 새 단타 전략은 장 초반 범위와 "평균 체결가에 닿은 시각"을 봐요. 바뀐 게 있을 때만 저장해서 평소엔 쓰기가 늘지 않아요.
     // 시세는 8개씩 나눠 먼저 받아 둬요. 뒤에 도는 전략들은 받아 둔 값을 다시 써서 한꺼번에 몰리지 않아요.
@@ -1321,34 +1338,21 @@ export default async function handler(req, res) {
       }
     }
 
-    // 종목 시그널 모으기: 30분마다 한 바퀴, 한 번에 10종목(뉴스 제목·외국인/기관 매매·새 소식만 AI 점수).
-    // 30초 실행 제한에 걸리지 않게 앞 작업이 오래 걸린 실행에선 건너뛰고 다음 실행에서 해요.
-    if (krOpen && cfg._newsMode !== 'off' && Date.now() - t0 < 15000) {
-      try {
-        const quoteMap = Object.fromEntries(krQuotesNow.map((q) => [q.symbol, q]));
-        const r = await refreshSignalBatch(token, snap[SIGNALS_KEY], krCandidates, { dartKey: process.env.DART_API_KEY, quotes: quoteMap });
-        if (r.changed) await kvSetJson(SIGNALS_KEY, r.state);
-        if (r.corpAdds && Object.keys(r.corpAdds).length) { // 공시에서 본 회사코드 지도(종목분석에서 공시를 찾을 때 써요)
-          const map = await kvGetJson(DART_MAP_KEY, {});
-          let changed = false;
-          for (const [code, corp] of Object.entries(r.corpAdds)) if (map[code] !== corp) { map[code] = corp; changed = true; }
-          if (changed) await kvSetJson(DART_MAP_KEY, map);
-        }
-      } catch (e) {
-        console.error('auto-trade-check.js(signals) error:', e);
-      }
-    }
-
     // 이번 실행에서 생긴 모든 매매 기록을 한 번에 합쳐서 딱 한 번만 저장합니다.
-    if (allActions.length) {
+    // 되살린 기록(recovered)은 이미 log에 있어요. 저장과 "옮기지 못한 매매" 비우기를 한 번에 해서 두 번 적히지 않아요.
+    // 저장에 실패하면 장부에도 더하지 않고, 다음 실행이 통째로 다시 해요.
+    let newEntries = recovered.concat(allActions);
+    if (newEntries.length || leftKeys.length) {
       for (const entry of allActions) log.unshift(entry);
       if (log.length > MAX_LOG) log.length = MAX_LOG;
-      await kvSetJson(LOG_KEY, log);
+      const done = new Set(leftKeys.concat(allActions.map((e) => pendingKeyOf(keysFor(e.strategy, e.market)))));
+      const savedLog = await kvMSetJson(Object.assign({ [LOG_KEY]: log }, Object.fromEntries([...done].map((k) => [k, []]))));
+      if (!savedLog) { console.error('auto-trade-check.js: 매매 기록 저장 실패(다음 실행에서 다시 해요)'); newEntries = []; }
     }
 
     // 학습하는 자동조정: 이번 매도들을 진행 중인 실험의 표본으로 더해요(계산만, AI 호출 없음).
     try {
-      await recordLearningSamples(allActions);
+      await recordLearningSamples(newEntries);
     } catch (e) {
       console.error('auto-trade-check.js(learning samples) error:', e);
     }
@@ -1356,9 +1360,9 @@ export default async function handler(req, res) {
     // 손익 캘린더용 날짜별 장부(_ledger.js) — 위 매매 기록은 400건만 남지만, 이 장부는 지워지지 않아요.
     // 장부가 처음 만들어지는 순간엔 방금 매매까지 포함된 log 전체로 채우니, 그때는 따로 더하지 않습니다(두 번 더해짐 방지).
     try {
-      if (allActions.length) {
+      if (newEntries.length) {
         const backfilled = await ensureBackfilled(log);
-        if (!backfilled) await recordEntries(allActions);
+        if (!backfilled) await recordEntries(newEntries);
       }
     } catch (e) {
       console.error('auto-trade-check.js(daily ledger) error:', e);
@@ -1368,7 +1372,7 @@ export default async function handler(req, res) {
     // 매매 기록은 최근 400건만 남으니 매도가 생길 때마다 여기에 따로 누적합니다.
     // 달러 손익은 "매도 당시" 환율로 원화 환산해서 쌓습니다(실제 신고도 거래일 환율 기준이라 이게 더 정확해요).
     const isSell = (a) => isSellSide(a.side);
-    const newSells = allActions.filter(isSell);
+    const newSells = newEntries.filter(isSell);
     if (newSells.length) {
       try {
         const year = today.slice(0, 4);
@@ -1395,6 +1399,25 @@ export default async function handler(req, res) {
         await kvSetJson(ledgerKey, ledger);
       } catch (e) {
         console.error('auto-trade-check.js(realized ledger) error:', e);
+      }
+    }
+
+    // 종목 시그널 모으기: 30분마다 한 바퀴, 한 번에 10종목(뉴스 제목·외국인/기관 매매·새 소식만 AI 점수).
+    // 30초 실행 제한에 걸리지 않게 앞 작업이 오래 걸린 실행에선 건너뛰고 다음 실행에서 해요.
+    // 매매 기록을 모두 저장한 뒤에 돌아요(느린 일이 먼저면, 끊겼을 때 기록이 늦어져요).
+    if (krOpen && cfg._newsMode !== 'off' && Date.now() - t0 < 15000) {
+      try {
+        const quoteMap = Object.fromEntries(krQuotesNow.map((q) => [q.symbol, q]));
+        const r = await refreshSignalBatch(token, snap[SIGNALS_KEY], krCandidates, { dartKey: process.env.DART_API_KEY, quotes: quoteMap });
+        if (r.changed) await kvSetJson(SIGNALS_KEY, r.state);
+        if (r.corpAdds && Object.keys(r.corpAdds).length) { // 공시에서 본 회사코드 지도(종목분석에서 공시를 찾을 때 써요)
+          const map = await kvGetJson(DART_MAP_KEY, {});
+          let changed = false;
+          for (const [code, corp] of Object.entries(r.corpAdds)) if (map[code] !== corp) { map[code] = corp; changed = true; }
+          if (changed) await kvSetJson(DART_MAP_KEY, map);
+        }
+      } catch (e) {
+        console.error('auto-trade-check.js(signals) error:', e);
       }
     }
 
