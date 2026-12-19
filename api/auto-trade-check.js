@@ -25,6 +25,7 @@ import {
   BASE_RISK, keysFor, STARTING_CASH_US, SWING_MAX_HOLD_DAYS, weekdaysBetween, normalizeHorizon, COMMON_RULES, strategyEnabled,
   enabledMapOf, STRATEGY_IDS, STRATEGY_NAMES, LINEUP_VERSION, LINEUP_DATE, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
 } from './_strategies.js';
+import { cycleReason } from './_cycle.js'; // 진화형: 산 이유 글
 import { STRATEGY_RULES, gateOf, restOf, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
 import { FIXED_UNIVERSE, universeCandidates, INVERSE_ETF } from './_universe.js';
 import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields, shouldSwing } from './_methods.js';
@@ -61,7 +62,7 @@ const ADJUST_LASTRUN_KEY = 'autotrade:strategy-adjust:lastrun';
 const MAX_CHANGES = 200;
 
 // ---- 진화형(자동탐색) 전략 — 전략연구실의 "진화형 탐색"이 찾아낸 최신 조합을 실시간으로 그대로 따라감 ----
-const EVOLVE_KEY = 'backtest:evolution:v2'; // backtest.js와 같은 키 — 거기서 갱신한 globalBest를 여기서 읽기만 함
+const EVOLVE_KEY = 'backtest:evolution:v2'; // 진화형(_cycle.js)이 오늘 살 종목 — backtest.js(mode=evolve)가 밤마다 저장하고 여기선 읽기만 함
 // 종목별 팩터는 "하루치 일봉" 기준이라 같은 날 안에서는 바뀌지 않습니다. 외부 스케줄러가 몇 분 간격으로
 // 자주 호출해도, 하루에 한 번만 계산해서 캐시해두고 재사용합니다(새 후보가 생기면 그 종목만 추가 계산).
 const EVOLVED_FACTORS_KEY = 'autotrade:evolved-factors:cache';
@@ -120,8 +121,8 @@ const STRATEGY_DEFS = [
   // 손절·익절·금액은 살 때 종목마다 정해요(sizeFor).
   { id: 'opening-breakout', name: '장 초반 돌파', ...DAY, usesIntradayState: true },
   { id: 'vwap-pullback', name: '강한 종목 눌림', ...DAY, usesIntradayState: true },
-  // 시가보다 -2~-4% 내려온 종목의 첫 1/3을 사고, 더 떨어지면 매매 방식(나눠 사기)이 나머지를 사요.
-  { id: 'staged-dip', name: '단계별 저점 매수', ...DAY },
+  // 15시에 시가보다 내려와 있는 종목을 사서 다음 날 아침에 팔아요(2026-12-20에 단타에서 바꿈).
+  { id: 'staged-dip', name: '단계별 저점 매수', horizon: 'swing', ownRules: true, krOnly: true },
   // 하락장 전략: 크게 빠진 종목이 바닥에서 반등하는 걸 확인하고 사서, 작은 이익에 팔고 당일 정리해요.
   { id: 'dip-rebound', name: '급락 반등 단타', ...DAY },
   // 하락장 전략: 어제 크게 빠진 종목이 오늘 버티면 사서 2~5일 들고 가요. 떨어진 "다음에" 사니까 사기 전 밤사이 급락은 피해요.
@@ -1148,7 +1149,9 @@ export default async function handler(req, res) {
     const ruleDefs = customList.filter((c) => c.type === 'rule').map(ruleDefOf).filter(Boolean);
     ruleDefs.forEach((d) => { cfg._methods[d.id] = d.method; });
     const evolveState = krOpen && isOn('evolved') ? snap[EVOLVE_KEY] : null;
-    const evolvedStrategy = evolveState && evolveState.globalBest && evolveState.globalBest.strategy;
+    const evolvedOn = krOpen && isOn('evolved');
+    // 오늘 날짜로 정한 목록만 써요(밤에 못 정했으면 새로 사지 않고, 들고 있는 종목은 규칙대로 팔아요).
+    const evolvedPicks = evolveState && evolveState.date === today && Array.isArray(evolveState.picks) ? evolveState.picks : [];
     const regimeLabel = krOpen && isOn('regime-adaptive')
       ? (cfg._regime || await classifyTodayRegime(token, krCandidates, today, snap[REGIME_CACHE_KEY]))
       : null;
@@ -1160,7 +1163,7 @@ export default async function handler(req, res) {
       if (krOpen) addAccount(def.id, 'KR');
       if (usOpen && !def.krOnly) addAccount(def.id, 'US');
     });
-    if (evolvedStrategy) addAccount('evolved', 'KR');
+    if (evolvedOn) addAccount('evolved', 'KR');
     customList.forEach((c) => addAccount(c.id, 'KR'));
     if (regimeLabel) { addAccount('regime-adaptive', 'KR'); accountKeys.push(REGIME_KEY_PREFIX + regimeLabel); }
     const accounts = await kvMGetJson(accountKeys);
@@ -1190,7 +1193,7 @@ export default async function handler(req, res) {
 
     // 일봉으로 계산하는 값(진화형 점수 팩터, 급락 다음날 매수의 "어제 등락률")은 하루 안에서 바뀌지 않아서
     // 하루 한 번만 계산해 저장해 두고 다시 써요. 오늘 계산해 둔 종목은 건너뛰고, 빠진 종목만 새로 받아요.
-    const needDaily = evolvedStrategy || customList.length || regimeLabel || activeDefs.some((d) => d.usesDaily);
+    const needDaily = customList.length || regimeLabel || activeDefs.some((d) => d.usesDaily);
     let factorMap = new Map();
     if (krOpen && needDaily) {
       const cachedEntry = snap[EVOLVED_FACTORS_KEY] || null;
@@ -1260,12 +1263,20 @@ export default async function handler(req, res) {
       }
     }
 
-    if (evolvedStrategy || customList.length || regimeStrategy) {
+    if (evolvedOn) {
+      const bySymbol = new Map(krCandidates.map((c) => [c.symbol, c]));
+      const list = evolvedPicks.filter((p) => bySymbol.has(p.symbol)).map((p) => Object.assign({}, bySymbol.get(p.symbol), { reason: cycleReason(p.cell) }));
+      const def = { id: 'evolved', name: '진화형(자동탐색)', horizon: 'swing', maxHoldDays: STRATEGY_RULES.evolved.maxHoldDays, candidates: () => list, shouldBuy: () => true };
+      const result = await processStrategyMarket(def, 'KR', fetchKrQuote, cfg, list, today, baseRiskOf('evolved'), apiKey, log, costs, accounts);
+      results.evolved = { kr: { cash: result.cash, positions: result.positions }, us: { cash: STARTING_CASH_US, positions: {} } };
+      allActions.push(...result.actions);
+    }
+
+    if (customList.length || regimeStrategy) {
       // 팩터는 위에서 하루 한 번 계산해 둔 factorMap을 그대로 써요.
 
-      // 가중치 기반 전략(진화형 1개 + 커스텀 여러 개)을 돌릴 목록으로 모읍니다 — 서로 다른 KV 키를 쓰니 병렬 처리 가능.
+      // 가중치 기반 전략(커스텀 여러 개 + 시장적응형)을 돌릴 목록으로 모읍니다 — 서로 다른 KV 키를 쓰니 병렬 처리 가능.
       const weightDefs = [];
-      if (evolvedStrategy) weightDefs.push({ id: 'evolved', name: '진화형(자동탐색)', strategy: evolvedStrategy, horizon: 'swing' });
       customList.filter((c) => c.type !== 'rule').forEach((c) => weightDefs.push({ id: c.id, name: c.name, strategy: c, horizon: normalizeHorizon(c.horizon) }));
       if (regimeStrategy) weightDefs.push({ id: 'regime-adaptive', name: '시장적응형(' + regimeLabelKo(regimeLabel) + ')', strategy: regimeStrategy, horizon: 'swing' });
 

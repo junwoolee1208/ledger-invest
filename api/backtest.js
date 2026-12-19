@@ -8,31 +8,26 @@
 //   비교하고 AI가 피드백을 줍니다. 예전 /api/backtest 와 동일.
 // mode=strategy-prep / strategy / method-search: 고정 50종목으로 실제 자동매매 전략을 기간 백테스트하고,
 //   사는/파는 방법 조합을 비교해요(로직은 _strategy-sim.js, 설명은 아래 해당 함수 위 주석).
-// mode=evolve: "계속 더 나은 전략을 찾는" 반복 탐색. 서로 다른 시작점의 계보(lineage) 3개를 동시에
-//   진화시켜서 한 조합에 갇히지 않게 합니다 (로직은 _evolve-core.js).
-//   - 프론트엔드 버튼이 부르는 수동 실행: mode=evolve&symbols=...&days=...
-//   - 외부 크론(cron-job.org 등)이 매일 부르는 자동 실행: mode=evolve&auto=1&key=자동매매_시크릿키
-//     (감시 종목은 자동매매 설정에 저장된 관심종목을 재사용하고, AI 피드백 호출은 생략해 가볍게 돕니다.
-//     예전 /api/evolve-auto 와 동일.)
-//
-// 두 모드 모두 같은 진화 상태(KV: backtest:evolution:v2)를 공유해서 이어서 탐색하므로, 수동/자동 실행을
-// 섞어 써도 기록이 끊기지 않습니다.
+// mode=evolve: 진화형 자동탐색. 사이클 지도(_cycle.js)로 다음 거래일에 살 종목을 정해요.
+//   밤마다 gate-run이 부르고, 화면 버튼도 같은 주소를 써요. 정해진 날은 다시 계산하지 않아요.
 
 import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson } from './_kis.js';
 import {
   fetchSymbolHistory, fetchSymbolHistoryRange, fetchOverseasHistoryRange, fetchInvestorTrend,
   annotateWithFactors, runBacktest, classifyRegimeByDate, REGIME_LABELS, STARTING_CASH, FEE_PCT
 } from './_backtest-core.js';
-import { DEFAULT_LINEAGES, describeStrategy, advanceGeneration, MAX_HISTORY } from './_evolve-core.js';
+import { DEFAULT_LINEAGES, describeStrategy, advanceGeneration } from './_evolve-core.js';
+import { MARKET_STATES, SHAPES, cyclePicks, cyclePlan } from './_cycle.js'; // 진화형 자동탐색: 사이클 지도로 살 종목 정하기
+import { tradingDayFn, lastClosedDay } from './_healthcheck.js';
 import { kvGetJson, kvSetJson, kvReady, kvMGetJson, kvMSetJson } from './_kv.js';
-import { FIXED_UNIVERSE, INVERSE_ETF } from './_universe.js';
+import { FIXED_UNIVERSE, INVERSE_ETF, universeName } from './_universe.js';
 import { METHODS_KEY } from './_methods.js';
 import { prepareData, simulateStrategy, searchMethods, walkForward, benchmarks, SIM_STRATEGY_IDS, SIM_NOTES } from './_strategy-sim.js';
 import { normalizeRule, describeRule } from './_rules.js';
 import { strategyEnabled, keysFor, OWN_SETTINGS_IDS, WEIGHT_BASED_IDS } from './_strategies.js';
 import { startOfDay } from './_match.js'; // 실제와 맞춰보기: 그날 아침 계좌 되돌리기
 import { fetchIndexDaily } from './_bear.js';
-import { dipAvgDaysOf } from './_entryrules.js'; // 급락 평단 낮추기 "사는 날" 설정을 백테스트에도 똑같이
+import { dipAvgDaysOf, trendRestOf } from './_entryrules.js'; // 급락 평단 낮추기 "사는 날" 설정을 백테스트에도 똑같이
 import {
   MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY,
   validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX
@@ -46,7 +41,6 @@ import { askClaude } from './_ai.js'; // AI 호출 공용 창구(사용량·예�
 export const config = { maxDuration: 60 };
 
 const EVOLVE_KEY = 'backtest:evolution:v2';
-const EVOLVE_AUTO_LASTRUN_KEY = 'backtest:evolve-auto:lastrun'; // 자동(크론) 실행 주기 판단용 — auto-trade-status.js의 설정(evolveIntervalHours)을 따름
 const CONFIG_KEY = 'autotrade:config';
 // 자동 실행 때마다 이 중 하나를 무작위로 골라서 백테스트해요 — 특정 구간(예: 최근 1년만 좋았던 시기)에만
 // 맞춰지는 걸 피하려고 1~4년 치 중 매번 다른 기간을 시도합니다.
@@ -174,219 +168,51 @@ async function handlePresets(req, res) {
   }
 }
 
-/* ==================== mode=evolve (진화형 탐색: 수동 / 자동) ==================== */
-
-async function askEvolveFeedback(before, after, apiKey) {
-  if (!apiKey) return null;
-  const improved = before && after.stats.totalReturnPct <= before.stats.totalReturnPct ? false : true;
-  const prompt =
-`전략 진화 탐색을 한 세대 진행했어. 서로 다른 시작점을 가진 계보(lineage) 3개를 동시에 굴리는 방식이고,
-매 세대 일부 후보는 완전 무작위, 일부는 기존 최고의 변형이야.
-
-이전 전역 최고: ${before ? describeStrategy(before.strategy) + ` (수익률 ${before.stats.totalReturnPct}%, MDD ${before.stats.maxDrawdownPct}%, 승률 ${before.stats.winRate ?? '—'}%, 평균손절 ${before.stats.avgLossPct ?? '—'}%, 손익비 ${before.stats.profitFactor ?? '—'})` : '없음(첫 실행)'}
-이번 전역 최고: ${describeStrategy(after.strategy)} (수익률 ${after.stats.totalReturnPct}%, MDD ${after.stats.maxDrawdownPct}%, 승률 ${after.stats.winRate ?? '—'}%, 평균손절 ${after.stats.avgLossPct ?? '—'}%, 손익비 ${after.stats.profitFactor ?? '—'})
-전역 기록 갱신 여부: ${improved ? '갱신됨' : '갱신 안 됨(기존 유지)'}
-
-아래 내용을 한국어로 4~5문장 이내로 설명해줘:
-1. 이전 대비 가중치·매수문턱·청산방식 중 구체적으로 뭐가 바뀌었는지 (숫자로 짚어서)
-2. ${improved ? '왜 이번 조합이 더 나았는지' : '왜 이번 시도들이 기존보다 못했는지(손실 원인 추정 — 평균손절폭이나 손익비 숫자를 근거로)'}
-3. 다음 세대에서 시도해볼 만한 구체적인 방향 1가지
-
-확정적으로 말하지 말고 추정 톤으로 써줘.`;
-
-  const ai = await askClaude({ feature: 'backtest-feedback', prompt, maxTokens: 4000 });
-  return ai.ok ? ai.text : null;
-}
-
+/* ==================== mode=evolve (진화형 자동탐색: 사이클 지도) ====================
+   마지막 거래일 종가까지 보고 다음 거래일에 살 종목을 정해요(계산은 _cycle.js).
+   조회·계산만 하고, 정한 뒤에는 그날 목록을 바꾸지 않아서 로그인 없이 여러 번 불려도 결과가 같아요.
+   밤마다 gate-run(auto-trade-status.js)이 과거 가격을 준비한 뒤 불러요. 화면의 "다음 거래일 보기" 버튼도 같은 주소예요. */
 function freshLineages() {
   return DEFAULT_LINEAGES.map((l) => ({ id: l.id, label: l.label, head: l.head, bestEver: null, bestStats: null, generation: 0 }));
 }
-
-// 수동 실행: 프론트엔드 버튼이 symbols/days를 직접 넘겨주고, AI 피드백까지 받습니다.
-// 진화형 전략이 실제로 바뀌면(자동이든 화면 버튼이든) "전략 변경 이력"에 남겨요.
-// 밤 비교(_match.js)와 합격 기준표가 이 기록을 보고 "그날 규칙이 바뀌었는지" 알아요.
-async function logEvolvedChange(prevGlobalBest, globalBest, dates, lookbackDays) {
+const cycleView = (s) => ({
+  ok: true, date: s.date, asOf: s.asOf, state: s.state, stateName: MARKET_STATES[s.state], sectors: s.sectors, updatedAt: s.updatedAt,
+  picks: s.picks.map((p) => { const [shape, , flow] = p.cell.split('|'); return { symbol: p.symbol, name: p.name, sector: p.sector, why: SHAPES[shape] + (flow === 'S' ? ' · 강한 업종' : ' · 약한 업종'), avgPct: p.avgPct }; })
+});
+async function handleEvolve(req, res) {
   try {
-    const changes = await kvGetJson(CHANGES_KEY, []);
-    const s = globalBest.stats;
-    const diagnosis = prevGlobalBest
-      ? `백테스트(최근 ${lookbackDays}일) 결과 수익률 ${prevGlobalBest.stats.totalReturnPct}%→${s.totalReturnPct}%로 개선돼 가중치/청산/비중 조합을 갱신했어요. (승률 ${s.winRate ?? '—'}%, MDD ${s.maxDrawdownPct}%, 손익비 ${s.profitFactor ?? '—'})`
-      : `백테스트(최근 ${lookbackDays}일)로 처음 전략을 찾아 "진화형(자동탐색)" 전략에 반영했어요. (수익률 ${s.totalReturnPct}%, 승률 ${s.winRate ?? '—'}%, MDD ${s.maxDrawdownPct}%)`;
-    changes.unshift({
-      id: Date.now() + '-evolved',
-      ts: Date.now(), date: todayKST(), strategyId: 'evolved', strategyName: '진화형(자동탐색)',
-      source: 'backtest', // 백테스트 결과로 조정됨 — 실거래 성과 기반(auto-trade-check.js)과 구분
-      diagnosis,
-      statsAtChange: { totalReturnPct: s.totalReturnPct, maxDrawdownPct: s.maxDrawdownPct, winRate: s.winRate, profitFactor: s.profitFactor, periodFrom: dates[0], periodTo: dates[dates.length - 1] },
-      beforeDescription: prevGlobalBest ? describeStrategy(prevGlobalBest.strategy) : null,
-      afterDescription: describeStrategy(globalBest.strategy)
-    });
-    if (changes.length > MAX_CHANGES) changes.length = MAX_CHANGES;
-    await kvSetJson(CHANGES_KEY, changes);
+    const got = await kvMGetJson([EVOLVE_KEY, KR_HOLIDAYS_KEY]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    const saved = got[EVOLVE_KEY] && got[EVOLVE_KEY].picks ? got[EVOLVE_KEY] : null; // picks가 없으면 예전 방식의 기록
+    const now = Date.now(), isTrading = tradingDayFn((got[KR_HOLIDAYS_KEY] || {}).dates), last = lastClosedDay(now, isTrading);
+    let next = new Date(Date.parse(last) + 86400000).toISOString().slice(0, 10);
+    while (!isTrading(next)) next = new Date(Date.parse(next) + 86400000).toISOString().slice(0, 10);
+    if (saved && saved.date === next) { res.status(200).json(cycleView(saved)); return; }
+
+    const input = await loadSimInputs();
+    if (input.error) { res.status(503).json({ error: input.error }); return; }
+    // 마지막 거래일 종가까지 있어야 정해요(장중에 받은 덜 끝난 값·하루 밀린 값으로 정하면 엉뚱한 종목을 사요).
+    const lastYmd = last.replace(/-/g, ''), have = Object.values(input.bars).filter((rows) => rows.some((r) => r.date === lastYmd)).length;
+    const indexOk = (input.indexRows || []).some((r) => r.date === lastYmd);
+    if (input.missing.length > 10 || have < 40 || !indexOk || !input.barsClosed(last)) {
+      if (saved) { res.status(200).json(Object.assign(cycleView(saved), { waiting: true })); return; }
+      res.status(409).json({ error: '과거 가격을 준비하는 중이에요. 오늘 밤에 자동으로 정해져요.', needPrep: true }); return;
+    }
+    Object.keys(input.bars).forEach((s) => { input.bars[s] = input.bars[s].filter((r) => r.date <= lastYmd); });
+    const data = prepareData(input.bars, input.indexRows.filter((r) => r.date <= lastYmd));
+    const n = cyclePicks(data, data.allDates.length - 1, next.replace(/-/g, ''));
+    if (!n) { res.status(409).json({ error: '과거 가격이 60거래일보다 짧아서 아직 정할 수 없어요.', needPrep: true }); return; }
+    const doc = { date: next, asOf: last, state: n.state, sectors: n.sectors, picks: n.picks.map((p) => Object.assign({ name: universeName(p.symbol) }, p)), updatedAt: now };
+    if (!(await kvSetJson(EVOLVE_KEY, doc))) { res.status(503).json({ error: '저장하지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    res.status(200).json(Object.assign(cycleView(doc), { decided: true }));
   } catch (e) {
-    console.error('backtest.js(evolve) 변경 이력 기록 실패:', e);
-    // 이력 기록이 실패해도 전략 자체는 이미 반영됐으니 요청은 계속 성공으로 응답합니다.
+    console.error('backtest.js(evolve) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
-
-async function handleEvolveManual(req, res) {
-  const rawSymbols = (req.query.symbols || '').split(',').map((s) => s.trim()).filter(Boolean);
-  const krSymbols = rawSymbols.filter((s) => /^\d{6}$/.test(s)).slice(0, 15);
-  if (krSymbols.length === 0) {
-    res.status(400).json({ error: '백테스트할 국내 종목 코드가 없습니다.' });
-    return;
-  }
-  if (!process.env.KIS_APP_KEY || !process.env.KIS_APP_SECRET) {
-    res.status(500).json({ error: 'KIS_APP_KEY / KIS_APP_SECRET이 설정되지 않았습니다.' });
-    return;
-  }
-  const lookbackDays = Math.min(1825, Math.max(180, Number(req.query.days) || 730));
-  const reset = req.query.reset === '1';
-
-  try {
-    const state = reset ? null : await kvGetJson(EVOLVE_KEY, null);
-    const lineages = (state && state.lineages) ? state.lineages : freshLineages();
-    const history = (state && state.history) || [];
-    const prevGlobalBest = (state && state.globalBest) || null;
-
-    const token = await getKisToken();
-    const symbolMaps = {};
-    const dateSet = new Set();
-    for (const symbol of krSymbols) {
-      const hist = await fetchSymbolHistory(token, symbol, lookbackDays);
-      if (hist.length < 25) continue;
-      const annotated = annotateWithFactors(hist);
-      const map = new Map();
-      annotated.forEach((row) => { map.set(row.date, row); dateSet.add(row.date); });
-      symbolMaps[symbol] = map;
-    }
-    const usedSymbols = Object.keys(symbolMaps);
-    if (usedSymbols.length === 0) {
-      res.status(404).json({ error: '유효한 과거 데이터를 가져오지 못했습니다.' });
-      return;
-    }
-    const dates = Array.from(dateSet).sort();
-
-    const seededLineages = lineages.map((l) => l.bestStats ? l : Object.assign({}, l));
-    const { lineages: newLineages, globalBest, globalImproved } = advanceGeneration(seededLineages, symbolMaps, dates, { costs: await loadCosts() });
-
-    const historyEntry = { generation: newLineages.reduce((a, l) => a + l.generation, 0), totalReturnPct: globalBest.stats.totalReturnPct, maxDrawdownPct: globalBest.stats.maxDrawdownPct, lineage: globalBest.lineage, timestamp: Date.now() };
-    const newHistory = [...history, historyEntry].slice(-MAX_HISTORY);
-
-    const feedback = await askEvolveFeedback(prevGlobalBest, globalBest, process.env.ANTHROPIC_API_KEY);
-
-    await kvSetJson(EVOLVE_KEY, { lineages: newLineages, globalBest, history: newHistory, updatedAt: Date.now() });
-    if (globalImproved) await logEvolvedChange(prevGlobalBest, globalBest, dates, lookbackDays);
-
-    res.status(200).json({
-      lineages: newLineages.map((l) => ({
-        id: l.id, label: l.label, generation: l.generation,
-        headDescription: describeStrategy(l.head), headStats: l.headStats,
-        bestDescription: describeStrategy(l.bestEver), bestStats: l.bestStats,
-        improved: l.improved, wandered: l.wandered
-      })),
-      globalBest: { lineage: globalBest.lineage, description: describeStrategy(globalBest.strategy), stats: globalBest.stats, strategy: globalBest.strategy },
-      globalImproved,
-      history: newHistory,
-      feedback,
-      symbols: usedSymbols,
-      startingCash: STARTING_CASH
-    });
-  } catch (e) {
-    console.error('backtest.js(evolve/manual) error:', e);
-    if (e.message === 'NO_KEYS') {
-      res.status(500).json({ error: 'KIS_APP_KEY / KIS_APP_SECRET이 설정되지 않았습니다.' });
-    } else {
-      res.status(500).json({ error: '서버 오류가 발생했습니다.' });
-    }
-  }
-}
-
-// 자동(크론) 실행: 외부 스케줄러가 자주(예: 몇 분~1시간마다) 호출해도 되고, 설정에서 정한 주기
-// (evolveIntervalHours, 기본 24시간)가 지나기 전엔 그냥 건너뜁니다. 감시종목은 자동매매 설정을 재사용하고,
-// AI 피드백은 생략해서 가볍게 돕니다. AUTO_TRADE_SECRET으로 보호합니다.
-async function handleEvolveAuto(req, res) {
-  const secret = process.env.AUTO_TRADE_SECRET;
-  if (!secret || (req.query.key || '') !== secret) {
-    res.status(401).json({ error: '인증 키가 올바르지 않습니다.' });
-    return;
-  }
-  if (!process.env.KIS_APP_KEY || !process.env.KIS_APP_SECRET) {
-    res.status(500).json({ error: 'KIS_APP_KEY / KIS_APP_SECRET이 설정되지 않았습니다.' });
-    return;
-  }
-
-  try {
-    const cfg = await kvGetJson(CONFIG_KEY, null);
-
-    // 외부 스케줄러는 자주 호출돼도, 설정에서 정한 주기(기본 24시간)가 지나야 실제로 한 세대를 진행해요.
-    // 주기는 자동매매 탭의 "진화형 탐색 실행 주기" 설정에서 바로 바꿀 수 있어요(스케줄러 쪽은 안 바꿔도 됨).
-    const intervalHours = Math.max(1, Math.min(168, Number(cfg && cfg.evolveIntervalHours) || 24));
-    const lastRunTs = await kvGetJson(EVOLVE_AUTO_LASTRUN_KEY, 0);
-    const dueAt = (typeof lastRunTs === 'number' ? lastRunTs : 0) + intervalHours * 3600 * 1000;
-    if (Date.now() < dueAt) {
-      res.status(200).json({ skipped: true, reason: 'interval_not_elapsed', nextRunInMs: dueAt - Date.now() });
-      return;
-    }
-
-    const krSymbols = ((cfg && cfg.symbols) || []).filter((s) => /^\d{6}$/.test(s)).slice(0, 15);
-    if (krSymbols.length === 0) {
-      res.status(200).json({ skipped: true, reason: 'no_kr_symbols' });
-      return;
-    }
-
-    // 매번 다른 기간으로 백테스트 — 특정 구간에만 맞춰진 전략을 찾는 걸 피하려는 목적
-    const lookbackDays = AUTO_LOOKBACK_OPTIONS_DAYS[Math.floor(Math.random() * AUTO_LOOKBACK_OPTIONS_DAYS.length)];
-
-    const token = await getKisToken();
-    const symbolMaps = {};
-    const dateSet = new Set();
-    for (const symbol of krSymbols) {
-      const hist = await fetchSymbolHistory(token, symbol, lookbackDays);
-      if (hist.length < 25) continue;
-      const annotated = annotateWithFactors(hist);
-      const map = new Map();
-      annotated.forEach((row) => { map.set(row.date, row); dateSet.add(row.date); });
-      symbolMaps[symbol] = map;
-    }
-    const usedSymbols = Object.keys(symbolMaps);
-    if (usedSymbols.length === 0) {
-      res.status(200).json({ skipped: true, reason: 'no_data' });
-      return;
-    }
-    const dates = Array.from(dateSet).sort();
-
-    const state = await kvGetJson(EVOLVE_KEY, null);
-    const lineages = (state && state.lineages) ? state.lineages : freshLineages();
-    const history = (state && state.history) || [];
-    const prevGlobalBest = (state && state.globalBest) || null;
-
-    const { lineages: newLineages, globalBest, globalImproved } = advanceGeneration(lineages, symbolMaps, dates, { costs: await loadCosts() });
-
-    const historyEntry = {
-      generation: newLineages.reduce((a, l) => a + l.generation, 0), totalReturnPct: globalBest.stats.totalReturnPct,
-      maxDrawdownPct: globalBest.stats.maxDrawdownPct, lineage: globalBest.lineage, timestamp: Date.now(), auto: true, lookbackDays
-    };
-    const newHistory = [...history, historyEntry].slice(-MAX_HISTORY);
-
-    await kvSetJson(EVOLVE_KEY, { lineages: newLineages, globalBest, history: newHistory, updatedAt: Date.now() });
-    await kvSetJson(EVOLVE_AUTO_LASTRUN_KEY, Date.now());
-
-    if (globalImproved) await logEvolvedChange(prevGlobalBest, globalBest, dates, lookbackDays);
-
-    res.status(200).json({
-      ok: true, globalImproved, lookbackDays,
-      globalBest: { lineage: globalBest.lineage, description: describeStrategy(globalBest.strategy), stats: globalBest.stats },
-      generation: historyEntry.generation
-    });
-  } catch (e) {
-    console.error('backtest.js(evolve/auto) error:', e);
-    if (e.message === 'NO_KEYS') {
-      res.status(500).json({ error: 'KIS_APP_KEY / KIS_APP_SECRET이 설정되지 않았습니다.' });
-    } else {
-      res.status(500).json({ error: '서버 오류가 발생했습니다.' });
-    }
-  }
+// 백테스트용: 진화형이 날마다 살 종목 목록. 진화형을 계산할 때만 만들어요.
+function withCycle(ids, data, opts) {
+  return ids.includes('evolved') ? Object.assign({}, opts, { evolvedPlan: cyclePlan(data) }) : opts;
 }
 
 /* ==================== mode=regime-evolve (시장 상황별 전용 전략 탐색) ====================
@@ -810,7 +636,7 @@ async function handleStrategyPrep(req, res) {
 async function loadSimInputs() {
   const syms = barsSymbols();
   const bars = {};
-  let indexRows = null;
+  let indexRows = null, oldest = Infinity; // oldest: 가장 먼저 받은 종목의 받은 시각
   const missing = [];
   for (let i = 0; i < syms.length; i += 14) {
     const part = syms.slice(i, i + 14);
@@ -820,11 +646,12 @@ async function loadSimInputs() {
       const v = got[BARS_PREFIX + s];
       if (!v) { missing.push(s); return; }
       const rows = unpackRows(v.rows);
+      oldest = Math.min(oldest, v.ts || 0);
       if (s === INDEX_BARS_SYMBOL) indexRows = rows; else bars[s] = rows;
     });
   }
-  const [cfg, methods, evolve, costs, overrides, customs] = await Promise.all([
-    kvGetJson(CONFIG_KEY, null), kvGetJson(METHODS_KEY, {}), kvGetJson(EVOLVE_KEY, null), loadCosts(), kvGetJson('autotrade:strategy-overrides', {}),
+  const [cfg, methods, costs, overrides, customs] = await Promise.all([
+    kvGetJson(CONFIG_KEY, null), kvGetJson(METHODS_KEY, {}), loadCosts(), kvGetJson('autotrade:strategy-overrides', {}),
     kvGetJson(CUSTOM_KEY, [])
   ]);
   // 실제 매매와 같은 숫자: 모멘텀은 설정의 손절/익절, 자동조정 값이 있으면 그 위에 덮어써요.
@@ -837,10 +664,9 @@ async function loadSimInputs() {
   });
   if (cfg && cfg.risk) riskOverrides.momentum = Object.assign({}, cfg.risk, riskOverrides.momentum || {});
   return {
-    bars, indexRows, missing, customs: Array.isArray(customs) ? customs : [],
+    bars, indexRows, missing, barsClosed: (day) => oldest >= Date.parse(day + 'T15:40:00+09:00'), customs: Array.isArray(customs) ? customs : [],
     opts: {
-      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDays: dipAvgDaysOf(cfg),
-      evolved: evolve && evolve.globalBest && evolve.globalBest.strategy ? evolve.globalBest.strategy : null
+      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDays: dipAvgDaysOf(cfg), trendRest: trendRestOf(cfg)
     }
   };
 }
@@ -849,7 +675,7 @@ async function loadSimInputs() {
    - mode=toss-upload (POST, 헤더 x-ledger-key = AUTO_TRADE_SECRET): { kind:'min5', items:[{sym, month, days}] } 또는
      { kind:'meta', meta:{...}, holidays:{from,to,dates} }. 토스 API는 허용 IP(사용자 PC)에서만 불러서 서버는 받기만 해요.
    - mode=toss-status (GET): 받아 둔 분봉 범위·메타 요약(화면 표시용). */
-const DAY_INTRADAY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'dip-rebound'];
+const DAY_INTRADAY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'dip-rebound'];
 function minuteSymbols() {
   return FIXED_UNIVERSE.map((u) => u.symbol).concat([INVERSE_ETF.symbol, INDEX_MIN_SYMBOL]);
 }
@@ -1020,6 +846,7 @@ async function handleStrategySim(req, res) {
     const cash = Math.max(1_000_000, Math.min(1_000_000_000, Number(req.query.cash) || 10_000_000));
     const fill = fillOf(req);
     // 하루 안의 가격 순서를 두 가지로 계산해서, 나쁜 쪽을 대표 결과로 쓰고 범위(range)를 같이 보여줘요.
+    input.opts = withCycle(ids, data, input.opts);
     const results = ids.map((id) => {
       const ro = ruleOptsFor(id, input, req.query);
       if (ro && ro.error) return { id, skipped: ro.error };
@@ -1056,7 +883,7 @@ async function prepareOne(req, res, defaultDays) {
   const startYmd = cleanYmd(req.query.start, ymdDaysAgo(defaultDays)), endYmd = cleanYmd(req.query.end, ymdDaysAgo(0));
   await attachMinutes(data, req, startYmd, endYmd);
   const dates = simDates(data, startYmd, endYmd);
-  return { id, data, dates, opts: Object.assign({}, input.opts, { fill: fillOf(req) }, ro || {}) };
+  return { id, data, dates, opts: Object.assign({}, withCycle([id], data, input.opts), { fill: fillOf(req) }, ro || {}) };
 }
 
 async function handleMethodSearch(req, res) {
@@ -1159,6 +986,7 @@ async function handleReconcile(req, res) {
     const dayLog = (log || []).filter((e) => e.date === date && e.market === 'KR');
     const ids = new Set(dayLog.map((e) => e.strategy).filter((id) => isKnownId(id, input)));
     if (cfg) SIM_STRATEGY_IDS.forEach((id) => { if (strategyEnabled(cfg, id)) ids.add(id); });
+    input.opts = withCycle(Array.from(ids), data, input.opts);
     const kstHm = (ts) => { const d = new Date(ts + 9 * 3600 * 1000); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
     // 그날이 마지막 매매일이면, 그날 아침 실제 계좌(들고 있던 종목·남은 돈)에서 시작해요. 더 옛날은 계좌를 되돌릴 수 없어 빈 계좌로 해요.
     const isLast = !(log || []).some((e) => e.market === 'KR' && e.date > date);
@@ -1211,8 +1039,7 @@ export default async function handler(req, res) {
       res.status(500).json({ error: 'KV(Upstash Redis)가 설정되지 않았습니다.' });
       return;
     }
-    if (req.query.auto === '1') return handleEvolveAuto(req, res);
-    return handleEvolveManual(req, res);
+    return handleEvolve(req, res);
   }
 
   if (mode === 'regime-evolve') {

@@ -25,7 +25,10 @@ import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
 import { maxHoldOf, restOf } from './_entryrules.js';
+import { MARKET_STATES } from './_cycle.js';
+import { CYCLE_TABLE } from './_cycle-table.js';
 import { EVENING_KEY, EVENING_SINCE, eveningSummary } from './_evening.js';
+const EVOLVE_KEY = 'backtest:evolution:v2'; // 진화형이 다음 거래일에 살 종목(backtest.js mode=evolve)
 const AVG_POS_KEY = keysFor('dip-avg', 'KR').positionsKey; // 급락 평단 낮추기 가상계좌의 보유 종목
 
 export const HEALTH_KEY = 'health:v1'; // { at, date, items, log:[{date,bad,warn}], index, reviewedAt }
@@ -62,7 +65,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -108,6 +111,13 @@ export function checkStored(got, aiUsage, env, now) {
     const restNow = bear && !bear.failed ? restOf('dip-avg', cfg, bear, null) : { rest: false };
     add('dip-avg', '자동매매', '급락 평단 낮추기', 'ok', (avg.length ? `${avg.length}종목 보유 중${adds ? ` · 더 산 횟수 ${adds}번` : ''}` : '들고 있는 종목이 없어요') + (restNow.rest ? (restNow.kind === 'hot' ? ' · 과열기라 새로 사기 쉬는 중' : ' · 시장이 조금씩 내려가는 중이라 새로 사기 쉬는 중') : ''));
   }
+
+  // 진화형: 밤마다 다음 거래일에 살 종목을 정해요. 못 정하면 그날은 새로 사지 않으니 알려요.
+  const ev = got[EVOLVE_KEY], tableAge = CYCLE_TABLE.trainedTo ? Math.round((Date.parse(today) - Date.parse(CYCLE_TABLE.trainedTo.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))) / 86400000) : 9999;
+  if (!on.evolved) add('evolve', '자동매매', '진화형 종목 고르기', 'idle', '전략이 꺼져 있어요');
+  else if (!ev || !ev.picks || behind(ev.date)) add('evolve', '자동매매', '진화형 종목 고르기', 'warn', '살 종목을 정하지 못해서 새로 사지 않고 있어요');
+  else if (tableAge > 400) add('evolve', '자동매매', '진화형 종목 고르기', 'warn', '사이클 지도가 1년 넘게 지났어요. 클로드에게 "사이클 지도 새로 만들어줘"라고 해 주세요');
+  else add('evolve', '자동매매', '진화형 종목 고르기', 'ok', `시장은 "${MARKET_STATES[ev.state]}" · 살 만한 종목 ${ev.picks.length}개`);
 
   // 저녁 가격 기록(기록만, 매매엔 안 씀): 평일 16~19시대 크론이 돌아요. 점검(22시대)보다 먼저라 같은 날 결과를 봐요.
   const evSt = got[EVENING_KEY], evRun = evSt && evSt.lastRun, evSum = eveningSummary(evSt);

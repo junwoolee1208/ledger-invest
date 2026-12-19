@@ -35,10 +35,10 @@ test('고치기 전 날짜는 판단에서 뺀다', () => {
 test('그날 켜거나 끄거나 바꾼 전략은 비교하지 않는다', () => {
   const rows = [{ id: 'selective' }, { id: 'momentum' }, { id: 'breakout' }, { id: 'custom-1' }], at = (d) => Date.parse(d + 'T20:00:00+09:00');
   const cfg = { strategies: { selective: true, momentum: true, breakout: false }, lineup: 3 };
-  const changes = [{ id: 'x-toggle-momentum', ts: at('2026-12-15'), strategyId: 'momentum' }];
+  const changes = [{ id: 'x-toggle-momentum', ts: at('2026-12-22'), strategyId: 'momentum' }];
   const ids = (date) => comparableRows(rows, date, cfg, changes, [{ id: 'custom-1' }]).map((r) => r.id);
-  assert.deepEqual(ids('2026-12-15'), ['selective', 'custom-1']); // 장이 끝난 뒤 켠 날
-  assert.deepEqual(ids('2026-12-16'), ['selective', 'momentum', 'custom-1']);
+  assert.deepEqual(ids('2026-12-22'), ['selective', 'custom-1']); // 장이 끝난 뒤 켠 날
+  assert.deepEqual(ids('2026-12-23'), ['selective', 'momentum', 'custom-1']);
 });
 test('그날 아침 계좌를 되돌린다', () => {
   const D = '2026-12-15', P = '2026-12-14';

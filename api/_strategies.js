@@ -42,7 +42,9 @@ export const LINEUP_DEFAULTS = {
   pullback: false, reversal: false, wideswing: false, 'regime-adaptive': false, longterm: false
 };
 // 나중에 더한 전략이 처음 매매할 수 있는 날. 합격 기준표·밤 비교가 있지도 않던 날을 "안 샀다"고 세지 않게 해요.
-export const STRATEGY_SINCE = { 'dip-solo': '2026-12-14', 'crash-rebound': '2026-12-14', 'dip-avg': '2026-12-14' };
+export const STRATEGY_SINCE = { 'dip-solo': '2026-12-14', 'crash-rebound': '2026-12-14', 'dip-avg': '2026-12-14',
+  'staged-dip': '2026-12-21', evolved: '2026-12-21', // 규칙을 통째로 바꿔서 이날부터 새로 세요
+  selective: '2026-12-21', breakout: '2026-12-21', momentum: '2026-12-21' }; // 코스피200이 60일 평균 아래면 쉬기(TREND_REST_IDS)를 더한 날
 // 꺼진 전략이 들고 있던 주식을 정리해야 하는 목록 { lineup, ids } — 엔진(auto-trade-check.js)이 정리하고, 끄기 버튼이 더해요.
 export const CLOSE_PENDING_KEY = 'autotrade:close-pending';
 export function enabledMapOf(cfg) {
@@ -61,7 +63,7 @@ const BUILTIN_HORIZON = {
   daytrade: 'day', scalp: 'day', 'opening-breakout': 'day', 'vwap-pullback': 'day',
   momentum: 'swing', pullback: 'swing', breakout: 'swing', reversal: 'swing', selective: 'swing', wideswing: 'swing',
   evolved: 'swing', 'regime-adaptive': 'swing', longterm: 'long', baseline: 'base',
-  'staged-dip': 'day', 'dip-rebound': 'day', 'dip-nextday': 'swing', inverse: 'swing',
+  'staged-dip': 'swing', 'dip-rebound': 'day', 'dip-nextday': 'swing', inverse: 'swing',
   'dip-solo': 'swing', 'crash-rebound': 'swing', 'dip-avg': 'swing'
 };
 export function normalizeHorizon(v) {
@@ -107,8 +109,8 @@ export const BASE_RISK = {
   selective: { positionPct: 8, stopLossPct: 4, takeProfitPct: 15, maxTradesPerDay: 2 }, // 2026-12-03 백테스트: 손절 -4%·익절 15%가 가장 좋음
   wideswing: { positionPct: 5, stopLossPct: 10, takeProfitPct: 25, maxTradesPerDay: 2 },
   baseline: { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 },
-  // 새 전략(규칙 고정). 단계별 저점 매수의 비중은 세 번 나눠 사는 "전체" 금액이에요.
-  'staged-dip': { positionPct: 15, stopLossPct: 3, takeProfitPct: 3, maxTradesPerDay: 4 },
+  // 단계별 저점 매수는 다음 날 아침에 무조건 팔아서, 손절·익절은 장 마감 직전 몇 분 동안의 안전장치예요.
+  'staged-dip': { positionPct: 7, stopLossPct: 8, takeProfitPct: 8, maxTradesPerDay: 6 },
   'dip-nextday': { positionPct: 10, stopLossPct: 4, takeProfitPct: 8, maxTradesPerDay: 3 },
   'dip-solo': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
   'crash-rebound': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },

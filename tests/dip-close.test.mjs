@@ -46,7 +46,7 @@ test('이름이 같고, 이미 저장된 설정에서도 켜지며, 만들기 �
     assert.equal(strategyEnabled({ lineup: LINEUP_VERSION, strategies: { [id]: false } }, id), false);
     assert.equal(gateSince(id, []).since, STRATEGY_SINCE[id]);
   }
-  assert.equal(gateSince('selective', []).since, GATE_FROM);
+  assert.equal(gateSince('wideswing', []).since, GATE_FROM);
 });
 
 test('점검표: 코스피200 값을 못 받은 날을 알린다', async () => {

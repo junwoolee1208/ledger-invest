@@ -7,7 +7,7 @@
 import { BASE_RISK, SWING_MAX_HOLD_DAYS } from './_strategies.js';
 import { normalizeDaytrade } from './_daytrade.js';
 import { INTRADAY_RULES } from './_intraday.js';
-import { DIP_NEXTDAY, DIP_CLOSE, INVERSE_RULE, dipNextDaySignal, dipCloseSignal, inverseSignal, avgRestOf } from './_bear.js';
+import { DIP_NEXTDAY, DIP_CLOSE, INVERSE_RULE, dipNextDaySignal, dipCloseSignal, inverseSignal, avgRestOf, STAGED_DIP, stagedDipSignal } from './_bear.js';
 
 const VOL_SIZED_RISK = { positionPct: 10, stopLossPct: 2, takeProfitPct: 4, maxTradesPerDay: INTRADAY_RULES.maxBuysPerDay }; // 손절·금액은 종목마다 정하고(sizeByVolatility) 이건 예비값
 
@@ -21,7 +21,9 @@ export const STRATEGY_RULES = {
   reversal: { swing: true, gate: 'dip', band: { min: -6, max: -2, from: 'down' } },
   selective: { swing: true, gate: 'swing', band: { min: 2.5 } },
   wideswing: { swing: true, gate: 'swing', band: { min: 1.5 } },
-  evolved: { swing: true, gate: 'swing' },
+  // 진화형(사이클 지도, _cycle.js): 내리는 장의 급락 종목도 사야 해서 시장 필터는 'dip'(-2% 넘게 무너진 날만 쉬기), 성적표와 같은 10거래일 보유.
+  // 손절·익절·필터·보유일을 바꾼 23가지 시험에서 5분봉 성적이 모두 이익이라, 그중 처음 정한 값을 그대로 써요.
+  evolved: { swing: true, gate: 'dip', maxHoldDays: 10, risk: { positionPct: 8, stopLossPct: 12, takeProfitPct: 30, maxTradesPerDay: 5 } },
   baseline: { gate: 'none' },
   'dip-nextday': { swing: true, moment: true, gate: 'dip', maxPositions: 5, maxHoldDays: DIP_NEXTDAY.maxHoldDays },
   'dip-solo': { swing: true, moment: true, gate: 'solo', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays },
@@ -43,7 +45,9 @@ export const STRATEGY_RULES = {
   scalp: { day: true, gate: 'up' },
   'opening-breakout': { day: true, gate: 'up', maxPositions: INTRADAY_RULES.maxPositions, sizeVol: true, risk: VOL_SIZED_RISK },
   'vwap-pullback': { day: true, gate: 'up', maxPositions: INTRADAY_RULES.maxPositions, sizeVol: true, risk: VOL_SIZED_RISK },
-  'staged-dip': { day: true, gate: 'dip', maxPositions: 4 },
+  // 단계별 저점 매수(2026-12-20부터 하룻밤): 15시에 사서 다음 날 아침에 팔아요. 사는 시각이 "위험 줄이기"와 겹쳐서 그건 빼고,
+  // 하룻밤만 들고 가서 보유 한도는 30% 대신 60%(6종목 × 7%라 보통 40% 안팎이에요).
+  'staged-dip': { swing: true, moment: true, gate: 'dip', maxPositions: 6, maxHoldDays: STAGED_DIP.maxHoldDays, noRiskCut: true, maxExposurePct: 60 },
   'dip-rebound': { day: true, gate: 'bear', maxPositions: 3, sizeVol: true, risk: { positionPct: 10, stopLossPct: 2, takeProfitPct: 3, maxTradesPerDay: 4 } }
 };
 
@@ -64,9 +68,19 @@ export function dipAvgDaysOf(cfg) {
   return cfg && cfg.dipAvgDropOnly ? 'drop' : 'auto';
 }
 
+// "오르면 사는" 스윙 3개가 쉬는 시장: 코스피200이 60일 평균 아래일 때(2026-12-20).
+// 2018~2026 일봉으로 보면 이런 시장에선 반짝 오른 종목이 다시 밀려 손절되는 일이 많았어요. 쉬면 신중한 선별이 5분봉 +10.7% → +14.6%,
+// 2018~2025 일봉 합계 -34% → -21%예요. 강한 돌파는 비슷하고(+15.1 → +15.4%), 모멘텀은 조금 줄지만(+6.8 → +5.9%) 낙폭이 작아졌어요.
+export const TREND_REST_IDS = ['selective', 'breakout', 'momentum'];
+export const TREND_REST = ['auto', 'all']; // 설정 cfg.trendRest: auto 쉬기(기본) / all 매일
+export const trendRestOf = (cfg) => (cfg && cfg.trendRest === 'all' ? 'all' : 'auto');
+
 // 오늘 새로 사지 않고 쉬는지(시장 필터와 별개). 이미 산 종목의 더 사기·팔기는 그대로 해요.
 export function restOf(id, cfg, trend, idxChg) {
   if (id === 'dip-avg' && dipAvgDaysOf(cfg) === 'auto') return avgRestOf(trend, idxChg);
+  if (TREND_REST_IDS.includes(id) && trendRestOf(cfg) === 'auto' && trend && typeof trend.vsMa === 'number' && trend.vsMa < 0) {
+    return { rest: true, kind: 'below', why: `코스피200이 60일 평균보다 ${trend.vsMa}% 아래라 쉬어요` };
+  }
   return { rest: false };
 }
 
@@ -95,6 +109,7 @@ export function swingBuySignal(id, q, { daily, minutes, trend } = {}) {
   if (id === 'baseline') return true;
   if (id === 'dip-nextday') return dipNextDaySignal(q, daily, minutes);
   if (id === 'dip-solo' || id === 'crash-rebound' || id === 'dip-avg') return dipCloseSignal(q, minutes);
+  if (id === 'staged-dip') return stagedDipSignal(q, minutes);
   if (id === 'inverse') return inverseSignal(trend);
   const r = STRATEGY_RULES[id];
   return !!(r && r.band && inBand(r.band, q.changePct));

@@ -1029,20 +1029,15 @@
       </label>
       <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
         <div style="font-size:13px; font-weight:600; margin-bottom:4px;">자동 점검 주기</div>
-        <p class="easy" style="font-size:12px;">AI가 전략을 스스로 고치거나, 더 좋은 전략을 찾아보는 일을 몇 시간마다 할지 정해요.</p>
+        <p class="easy" style="font-size:12px;">AI가 전략을 스스로 고치는 일을 몇 시간마다 할지 정해요.</p>
         <details class="more"><summary>자세히 보기</summary><div class="more-body">
           <p><b>전략 자동조정(실험)</b>: 전략마다 "지켜보기 → 실험 → 채점"을 반복해요. 지금 설정으로 거래 10건을 지켜본 뒤, AI가 지난 실험 결과를 참고해 가설을 세우고 <span class="term" data-term="손절">손절</span>·<span class="term" data-term="익절">익절</span> 같은 숫자를 조금 바꿔요. 새 설정으로 거래 10건이 쌓이면 바꾸기 전과 비교해 채점하고, 나빠졌으면 되돌려요. 이 주기는 "얼마나 자주 확인할지"예요. 확인할 때 거래가 덜 쌓였으면 그냥 넘어가요.</p>
-          <p><b>진화형 탐색</b>: 전략연구실에서 과거 데이터로 여러 조합을 시험해 보고 더 나은 조합을 찾아요.</p>
           <p>알람 서비스가 더 자주 깨워도 괜찮아요. 여기 정한 시간이 지나지 않았으면 그냥 넘어가요.</p>
         </div></details>
         <div class="stat-grid">
           <div class="stat">
             <div class="k">전략 자동조정 주기(시간)</div>
             <input type="number" id="atAdjustInterval" class="mono" style="width:100%; margin-top:4px;" min="1" max="168">
-          </div>
-          <div class="stat">
-            <div class="k">진화형 탐색 주기(시간)</div>
-            <input type="number" id="atEvolveInterval" class="mono" style="width:100%; margin-top:4px;" min="1" max="168">
           </div>
         </div>
       </div>
@@ -1065,6 +1060,21 @@
           </div>
         </div>
         <div id="atNewsCompare" style="font-size:12.5px; color:var(--muted); margin-top:8px;"></div>
+      </div>
+      <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
+        <div style="font-size:13px; font-weight:600; margin-bottom:4px;">오르면 사는 전략(신중한 선별·강한 돌파·모멘텀)</div>
+        <details class="more"><summary>자세히 보기</summary><div class="more-body">
+          <p><b>자동</b>: 코스피200이 60일 평균보다 낮으면 새로 사지 않아요. 이미 산 종목은 규칙대로 팔아요.</p>
+        </div></details>
+        <div class="stat-grid">
+          <div class="stat">
+            <div class="k">사는 날</div>
+            <select id="atTrendRest" style="width:100%; margin-top:4px;">
+              <option value="auto">자동(약한 시장엔 쉬기)</option>
+              <option value="all">매일</option>
+            </select>
+          </div>
+        </div>
       </div>
       <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
         <div style="font-size:13px; font-weight:600; margin-bottom:4px;">급락 평단 낮추기</div>
@@ -1620,16 +1630,10 @@
 
     <div class="panel pad">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
-        <div><h3 style="margin:0 0 4px; font-size:15px;">진화형 탐색 (계속 더 나은 전략 찾기)</h3><p style="color:var(--muted-2); font-size:12px; margin:0;">위 9개 고정 전략과 달리, 누를 때마다 지금까지 찾은 최고 조합을 조금씩 바꿔보며(돌연변이) 더 나은 조합을 탐색해요. 자동 실행은 매번 다른 과거 기간(1~4년 중 무작위)으로 백테스트해서 특정 구간에만 맞춰지지 않게 해요. 여기서 찾은 최신 조합은 자동매매의 <b style="color:var(--ink);">"진화형(자동탐색)"</b> 전략이 실시간으로 그대로 따라가고, 바뀔 때마다 <b style="color:var(--ink);">"전략 변경 이력"</b> 탭에 기록돼요(국내 종목만 해당). 기록은 계속 이어져요.</p></div>
-        <div style="display:flex; gap:6px;">
-          <button class="btn ghost" id="evResetBtn">초기화</button>
-          <button class="btn" id="evRunBtn">한 세대 더 탐색</button>
-        </div>
+        <div><h3 style="margin:0 0 4px; font-size:15px;">진화형 사이클 지도</h3><p style="color:var(--muted-2); font-size:12px; margin:0;">지금과 비슷했던 시장에서 이익이 컸던 모양의 종목을 골라요.</p></div>
+        <button class="btn" id="evRunBtn">다음 거래일 보기</button>
       </div>
       <div id="evResult" style="margin-top:14px;"></div>
-      <p style="color:var(--muted-2); font-size:11px; margin-top:14px; border-top:1px solid var(--line); padding-top:12px;">
-        버튼을 안 눌러도 계속 탐색되게 하려면, cron-job.org에 <code style="background:var(--panel-2); padding:1px 5px; border-radius:4px;">/api/backtest?mode=evolve&amp;auto=1&amp;key=자동매매_시크릿키</code>를 하루 1번 호출하는 작업을 하나 더 등록하세요(자동매매용 크론과 같은 키를 씁니다).
-      </p>
     </div>
 
     <div class="panel pad">
@@ -4156,23 +4160,23 @@
   // 전략 설명 — easy: 한 줄 설명(중학생도 알 수 있게), detail: "자세히 보기"에 나오는 긴 설명, tag: 카드 이름 옆 꼬리표
   var AT_STRATEGY_DEFS = [
     { id:'momentum', horizon:'swing', name:'모멘텀(추세 추종)', tag:'스윙',
-      easy:'오늘 많이 오르고 있는 주식을 따라 사요.',
+      easy:'오늘 많이 오르고 있는 주식을 따라 사요. 코스피200이 60일 평균 아래면 쉬어요.',
       detail:'"오르는 주식은 계속 오르는 경향이 있다"는 생각으로 사는 전략이에요. 고정 50종목 중 어제보다 1% 이상 오르면 사요. 며칠씩 갖고 있을 수 있어요(최대 20거래일). 하락장이거나 코스피200이 약한 날(-1% 아래, 시가 아래)은 새로 사지 않아요. 처음 방법은 "오르면 한 번 더 사고, 가장 높았던 가격에서 5% 밀리면 팔기"이고 전략연구실의 방법 찾기로 바꿀 수 있어요.' },
     { id:'pullback', horizon:'swing', name:'눌림목(과열 회피)', tag:'스윙',
       easy:'조금만(0~2%) 오른 주식을 사요. 너무 많이 오른 건 피해요.',
       detail:'이미 크게 오른 주식은 다시 떨어질 위험이 커요. 그래서 이제 막 천천히 오르기 시작한(어제보다 0~2%) 주식을 골라요.' },
     { id:'breakout', horizon:'swing', name:'강한 돌파', tag:'스윙',
-      easy:'아주 힘있게(4% 이상) 오르는 주식만 사서, 틀리면 빨리 팔고 맞으면 오래 태워요.',
-      detail:'고정 50종목이 어제보다 4% 이상 오를 때만 사요. -3%에서 빨리 손절하고, +15%까지 기다려요. 백테스트(2025-10~2026-11)에서 +22%, 가장 크게 빠졌을 때 -2.6%로 가장 안정적이었어요.' },
+      easy:'아주 힘있게(4% 이상) 오르는 주식만 사서, 틀리면 빨리 팔고 맞으면 오래 태워요. 코스피200이 60일 평균 아래면 쉬어요.',
+      detail:'고정 50종목이 어제보다 4% 이상 오를 때만 사요. -3%에서 빨리 손절하고, +15%까지 기다려요.' },
     { id:'reversal', horizon:'swing', name:'역추세(저가 반등)', tag:'스윙',
       easy:'조금 떨어진(-2~-6%) 주식이 다시 오를 걸 노려요.',
       detail:'"떨어진 주식은 다시 조금 오르곤 한다"는 생각이에요. 어제보다 2~6% 떨어진 주식을 사요. 예상이 틀리면 빨리 빠지려고 손절 폭을 좁게 잡아요.' },
     { id:'scalp', horizon:'day', name:'초단타(잦은 매매)', tag:'단타',
       easy:'조건을 낮춰 자주 사고, 조금만 오르거나 내려도 바로 팔아요.',
-      detail:'관심종목은 1.5%, 거래대금 상위 종목은 0.5%만 올라도 사요. 손절·익절 폭을 아주 좁게 잡아 빠르게 치고 빠져요. 15:00 뒤에는 새로 사지 않고, 15:10이 되면 남은 주식을 모두 팔아요. 국내 주식만 해요.' },
+      detail:'고정 50종목이 어제보다 0.5%만 올라도 사요. 손절·익절 폭을 아주 좁게 잡아 빠르게 치고 빠져요. 15:00 뒤에는 새로 사지 않고, 15:10이 되면 남은 주식을 모두 팔아요. 국내 주식만 해요.' },
     { id:'selective', horizon:'swing', name:'신중한 선별(엄격)', tag:'스윙',
-      easy:'아주 확실해 보일 때만, 대신 한 번에 크게 사요.',
-      detail:'고정 50종목이 어제보다 2.5% 이상 오를 때만 사요. 자주 안 사는 대신 한 번에 큰 비중(8%)으로 사고, -4%에서 손절·+15%에서 익절해요. 백테스트(2025-10~2026-11)에서 +52%(같은 기간 코스피200 +48%), 가장 크게 빠졌을 때 -6%였어요.' },
+      easy:'아주 확실해 보일 때만, 대신 한 번에 크게 사요. 코스피200이 60일 평균 아래면 쉬어요.',
+      detail:'고정 50종목이 어제보다 2.5% 이상 오를 때만 사요. 자주 안 사는 대신 한 번에 큰 비중(8%)으로 사고, -4%에서 손절·+15%에서 익절해요.' },
     { id:'wideswing', horizon:'swing', name:'광폭 스윙(길게 보유)', tag:'스윙',
       easy:'모멘텀처럼 사지만, 오르내림을 크게 참고 오래 갖고 있어요.',
       detail:'사는 조건은 모멘텀과 비슷해요. 대신 손절·익절 폭을 아주 넓게 잡아서, 작은 흔들림에 팔지 않고 큰 흐름을 노려요.' },
@@ -4183,8 +4187,9 @@
       easy:'하루 안에 사고팔고, 장이 끝나기 전에 전부 팔아요.',
       detail:'오늘 아침 시작 가격(시가)보다 오르고 있고, 오늘 최고가 근처에서 버티는 주식을 사요. 정해둔 시각이 되면 이익이든 손해든 전부 팔아서 다음 날로 넘기지 않아요. 판 주식은 잠깐 쉬었다가 다시 사고, 하루에 정해둔 만큼 잃으면 그날은 더 사지 않아요. 국내 주식만 해요. 숫자는 모두 [수정]에서 바꿀 수 있어요.' },
     { id:'evolved', horizon:'swing', name:'진화형(자동탐색)', tag:'AI 탐색',
-      easy:'전략연구실이 과거 데이터로 찾아낸 "가장 좋았던 조합"을 따라 해요.',
-      detail:'전략연구실의 "진화형 탐색"이 여러 지표(이동평균, RSI 등)에 점수를 매기는 방법을 수없이 바꿔 보며 과거에 가장 잘 됐던 조합을 찾아요. 이 전략은 그 최신 결과대로 사고팔아요. 그래서 여기서 직접 숫자를 바꿀 수는 없어요. 국내 주식만 해요.' },
+      easy:'지금과 비슷했던 예전 시장에서 잘 올랐던 모양의 종목을 사요.',
+      rules:'시장 상황 4가지 × 종목 모양 · 강한 업종만 · 최대 10거래일 · 손절 12% · 익절 30% · 비중 8%',
+      detail:'시장을 "오르는 중 / 오르다 쉬는 중 / 빠졌다가 회복 중 / 내리는 중"으로 나누고, 업종이 시장보다 강한지, 종목이 어제 급등·급락했는지 같은 모양을 함께 봐요. 2018년부터의 기록에서 이익이 컸던 조합에 들어온 종목만 다음 날 사요. 예를 들어 오르는 장에선 강한 업종의 급등 종목, 내리는 장에선 강한 업종의 급락 종목이에요. 목표의 절반에서 반을 팔고, 코스피200이 -2% 넘게 빠진 날은 새로 사지 않아요. 한 업종에 몰리지 않게 하루에 업종마다 한 종목만 골라요. 최근 20거래일 성적이 50종목 평균보다 좋은 "강한 업종"의 종목만 사요. 안 맞는 시장에선 살 종목이 저절로 줄어서, 껐다 켰다 하지 않아요.' },
     { id:'regime-adaptive', horizon:'swing', name:'시장적응형(구간별 자동전환)', tag:'AI 탐색',
       easy:'오늘 시장 분위기에 맞는 전략으로 매일 바꿔 끼워요.',
       detail:'매일 시장이 "오르는 중 / 떨어지는 중 / 옆으로 기는 중"인지, "잔잔한지 / 출렁이는지"를 따져서 6가지 상황 중 하나로 나눠요. 그리고 전략연구실이 그 상황 전용으로 찾아둔 전략으로 그날 사고팔아요. 국내 주식만 해요.' },
@@ -4200,10 +4205,10 @@
       easy:'시가총액 상위 10개에 나눠 담고 한 달에 한 번만 점검해요.',
       rules:'손절·익절 없음 · 매달 한 번 비중 조정 · 코스피200과 비교',
       detail:'우리나라에서 회사 가치가 가장 큰 보통주 중 안전 기준을 통과한 10개에 돈을 똑같이 나눠요. 매달 첫 거래일 10시 뒤에 점검해서, 10위 밖으로 나간 종목은 팔고 목표 금액에서 20% 넘게 벗어난 종목만 맞춰요. 며칠의 등락으로는 팔지 않아요. 성적은 같은 기간의 코스피200과 비교하고, 판단하려면 최소 1년은 봐야 해요. 국내 주식만 해요. (고정 50종목 전환 때 잠시 꺼 뒀어요.)' },
-    { id:'staged-dip', horizon:'day', name:'단계별 저점 매수', tag:'단타',
-      easy:'시가보다 2% 넘게 내려오면 조금 사고, 더 내려오면 나눠서 더 사요.',
-      rules:'세 번 나눠 사기(전체 비중 15%) · 손절은 마지막 단계보다 3% 아래 · 당일 정리',
-      detail:'고정 50종목 중 오늘 시가보다 -2~-4% 내려온 종목을 계획한 금액의 1/3만 사요. 첫 매수가보다 2% 더 싸지면 1/3을 더, 4% 더 싸지면 마지막 1/3을 사서 평균 단가를 낮춰요. 반등해서 목표 절반에 닿으면 반을 팔고 나머지는 본전을 지켜요. 15:10에 모두 팔아요. 시장 전체가 -2% 넘게 무너지는 날은 쉬어요. 숫자는 출발점이고 전략연구실의 방법 찾기로 바꿀 수 있어요.' },
+    { id:'staged-dip', horizon:'swing', name:'단계별 저점 매수', tag:'스윙',
+      easy:'오후 3시에 시가보다 내려와 있는 종목을 사서 다음 날 아침에 팔아요.',
+      rules:'시가보다 -2~-4% · 하룻밤만 보유 · 최대 6종목 · 비중 7%',
+      detail:'15:00~15:15에 오늘 시가보다 2~4% 내려와 있는 종목을 최대 6개 사고, 다음 거래일 장이 열리면 모두 팔아요. 예전 기간에 계속 손해여서 꺼 두는 걸 권해요.' },
     { id:'dip-rebound', horizon:'day', bear:true, name:'급락 반등 단타', tag:'하락장',
       easy:'크게 빠진 종목이 바닥에서 다시 오르기 시작하면 사서, 조금 벌고 팔아요.',
       rules:'하락장일 때만 · 손절 1~4%(오늘 변동폭에 맞춤) · 당일 정리',
@@ -4211,24 +4216,57 @@
     { id:'dip-nextday', horizon:'swing', bear:true, name:'급락 다음날 매수', tag:'하락장',
       easy:'어제 크게 떨어진 종목이 오늘 버티면 사서 며칠 들고 가요.',
       rules:'어제 -5% 넘게 하락한 종목 · 손절 4% · 최대 5거래일',
-      detail:'하루 단위로만 보지 않는 전략이에요. 어제 -5% 넘게 빠진 종목이 오늘 09:30 뒤에 시가 위에 있고, 오늘 가장 낮았던 가격보다 1% 위에서 버티면 사요. 떨어진 다음에 사니까, 사기 전 밤사이 급락은 피해요. 반등하면 반을 팔고 나머지는 가장 높았던 가격에서 3% 밀리면 팔아요. 최대 5거래일 갖고 있어요.' },
+      detail:'하루 단위로만 보지 않는 전략이에요. 어제 -5% 넘게 빠진 종목이 오늘 09:30 뒤에 시가 위에 있고, 오늘 가장 낮았던 가격보다 1% 위에서 버티면 사요. 오늘도 -3% 넘게 빠져 있으면 사지 않아요. 떨어진 다음에 사니까, 사기 전 밤사이 급락은 피해요. 반등하면 반을 팔고 나머지는 가장 높았던 가격에서 3% 밀리면 팔아요. 최대 5거래일 갖고 있어요.' },
     { id:'dip-solo', horizon:'swing', name:'혼자 급락 매수', tag:'스윙',
       easy:'시장은 괜찮은데 혼자 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요.',
       rules:'오늘 -5% 넘게 하락 + 코스피200 -1% 위 · 손절 5% · 익절 5% · 비중 6%',
-      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -1% 아래면 쉬어요. 5% 오르거나 내리면 팔고, 다음 날까지 안 팔리면 그다음 날 아침에 팔아요. 백테스트(2025-09~2026-12)에서 +6.7%였지만 아직 우연일 수 있고, 조금 늦게 종가에 사면 -2.2%로 손해였어요.' },
+      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -1% 아래면 쉬어요. 5% 오르거나 내리면 팔고, 다음 날까지 안 팔리면 그다음 날 아침에 팔아요.' },
     { id:'crash-rebound', horizon:'swing', bear:true, name:'급락장 반등', tag:'하락장',
       easy:'시장 전체가 무너진 날 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요.',
       rules:'오늘 -5% 넘게 하락 + 코스피200 -3% 아래 · 손절 5% · 익절 5% · 비중 6%',
-      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -3%보다 덜 빠진 날은 쉬어요. 파는 방법은 "혼자 급락 매수"와 같아요. 급락한 날 15시에 절반을 미리 파는 공통 안전장치는 이 전략에서만 꺼 뒀어요. 백테스트에서 앞 8개월은 +4.5%, 최근 7개월은 -5.3%였어요.' },
+      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -3%보다 덜 빠진 날은 쉬어요. 파는 방법은 "혼자 급락 매수"와 같아요. 급락한 날 15시에 절반을 미리 파는 공통 안전장치는 이 전략에서만 꺼 뒀어요.' },
     { id:'dip-avg', horizon:'swing', name:'급락 평단 낮추기', tag:'스윙',
       easy:'오후 3시에 크게 빠진 종목을 사서 조금 오르면 팔고, 더 빠지면 들고 가며 더 사서 평균 단가를 낮춰요.',
       rules:'오늘 -5% 넘게 하락 · 손절 없음 · 최대 10거래일 · 비중 6%(최대 3번)',
-      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 10개, 한 종목에 처음 6%씩 사요. 평단보다 2.3% 오르면 팔아요(비용 빼고 약 2%). 산 값보다 3% 더 빠지거나 다음 날까지 안 오르면 "스윙"으로 바꿔요: 마지막으로 산 값보다 5% 더 빠질 때마다 같은 금액을 더 사고(하루 1번, 최대 2번) 평단보다 3.3% 오르면 다 팔아요. 손절은 없고 10거래일이 지나면 팔아요. 과열기·시장이 조금씩 내려가는 시기엔 자동으로 새로 사지 않아요(설정에서 바꿀 수 있어요). 더 사야 해서 이 전략만 스윙 보유 한도를 30% 대신 90%로 두고, 장 마감 전 위험 줄이기를 뺐어요. 끄면 들고 있는 주식을 바로 팔지 않고, 새로 사거나 더 사지 않으며 원래 규칙대로 팔아요. 백테스트(2025-09~2026-12): 최대 10종목·손해 보던 시장에 쉬면(기본) +48.0%(앞 8개월 +20.5%, 최근 7개월 +23.1%, 가장 크게 빠진 폭 -9.2%). 5종목이면 +37.1%(-7.5%), 15종목 넘게 늘려도 수익은 그대로고 낙폭만 -12%로 커졌어요. 5종목 기준으로 매일 사면 +21.4%, 시장 -2% 넘게 빠진 날만 사면 +29.5%(앞 8개월은 +9.4%로 낮음). 이익은 대부분 시장 전체가 크게 빠진 날에 산 거래에서 나왔고, 시장이 크게 오른 뒤 혼자 빠진 종목은 손해가 컸어요. 기한 없이 들고 가면 +18.6%로 낮았어요.' },
+      detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 10개, 한 종목에 처음 6%씩 사요. 평단보다 2.3% 오르면 팔아요(비용 빼고 약 2%). 산 값보다 3% 더 빠지거나 다음 날까지 안 오르면 "스윙"으로 바꿔요: 마지막으로 산 값보다 5% 더 빠질 때마다 같은 금액을 더 사고(하루 1번, 최대 2번) 평단보다 3.3% 오르면 다 팔아요. 손절은 없고 10거래일이 지나면 팔아요. 과열기·시장이 조금씩 내려가는 시기엔 자동으로 새로 사지 않아요(설정에서 바꿀 수 있어요). 더 사야 해서 이 전략만 스윙 보유 한도를 30% 대신 90%로 두고, 장 마감 전 위험 줄이기를 뺐어요. 끄면 들고 있는 주식을 바로 팔지 않고, 새로 사거나 더 사지 않으며 원래 규칙대로 팔아요.' },
     { id:'inverse', horizon:'swing', bear:true, name:'인버스 ETF(하락장)', tag:'하락장',
       easy:'하락장이 확인되면 시장이 떨어질수록 오르는 상품을 사요. 하락장이 풀리면 팔아요.',
       rules:'KODEX 인버스 · 하락장 확인될 때만 · 손절 3% · 익절 15%',
       detail:'코스피200의 어제 종가가 60일 평균보다 낮고, 최근 20거래일 동안 -5% 이상 빠졌으면 "하락장"으로 보고 KODEX 인버스(코스피200이 떨어지는 만큼 오르는 상품)를 사요. 하락장 판단이 풀리면 팔고, 그 전에 -3%면 손절·+15%면 익절해요. 장중에 빠질 때 바로 사는 방식은 과거 시험에서 반등에 자주 속아 손해였어요. ETF는 팔 때 거래세가 없어서 비용 계산도 그렇게 해요.' }
   ];
+  // 전략마다 잘 맞는 시장과 시험 성적. 숫자는 설명 글에 섞어 쓰지 말고 여기에만 적어요(글 속의 옛 숫자가 남던 문제, 2026-12-20).
+  // recent: [전체, 가장 크게 빠진 폭, 앞 기간, 뒤 기간] (5분봉) / old: [합계, 가장 크게 빠진 폭] (일봉)
+  // 규칙을 바꾸면 tests/strategy-text.test.mjs가 실패해요 → 다시 시험해서 여기와 설명을 고쳐요.
+  var AT_TEST_INFO = { from:'2025-09-24', mid:'2026-05-01', to:'2026-12-18', kospi:65.7, oldSpan:'2018-04~2025-08' };
+  var AT_TESTS = {
+    selective:{ recent:[14.6,-7.4,11.7,1.8], old:[-20.7,-15.3], market:'오르는 시장에서 벌어요. 약한 시장에선 손해라 쉬어요.' },
+    breakout:{ recent:[15.4,-3.6,13.4,1.2], market:'오르는 시장에서 벌어요. 약한 시장에선 손해라 쉬어요.' },
+    momentum:{ recent:[5.9,-3.2,7.8,-1.2], old:[3.2,-6.6], market:'오르는 시장에서 벌어요. 약한 시장에선 쉬어요.' },
+    pullback:{ recent:[8.3,-5.4,11.6,-1.3], old:[-4.5,-17.2], market:'오르는 시장에서 벌고, 최근처럼 내리는 시장에선 손해였어요.' },
+    wideswing:{ recent:[15.3,-6.7,17.4,-4.3], old:[17,-15.4], market:'오르는 시장에서 벌고, 최근처럼 내리는 시장에선 손해였어요.' },
+    reversal:{ recent:[-5.5,-8.5,-3.3,-3], old:[1.6,-15.4], market:'최근엔 오르는 시장과 내리는 시장 모두 손해였어요.' },
+    evolved:{ recent:[16.6,-7.3,11.6,6.7], old:[65.4,-7.8], oldSpan:'2020~2026년, 해마다 그 전 기록만 보고 고르기', market:'오르는 시장에선 강한 종목, 내리는 시장에선 급락한 종목을 사서 양쪽을 노려요. 2022년처럼 오래 내리면 조금 손해였어요.' },
+    'dip-avg':{ recent:[50,-9.2,20.2,24.9], old:[9.1,-31.9], market:'시장 전체가 크게 빠졌다가 되돌아올 때 가장 많이 벌어요. 과열기와 조금씩 내려가는 시기엔 손해라 쉬어요. 2020년 폭락처럼 계속 빠지면 크게 잃어요.' },
+    'dip-solo':{ recent:[7.4,-2.2,3,3.5], old:[-10.8,-5.9], market:'시장은 버티는데 한 종목만 빠진 날에만 사요. 최근엔 벌었지만 예전 기간엔 손해였어요.' },
+    'crash-rebound':{ recent:[-0.1,-6.5,4.5,-4.6], old:[1,-4.6], market:'급락 다음 날 바로 되돌아오면 벌고, 며칠 더 빠지면 손해예요.' },
+    'staged-dip':{ recent:[13.2,-5.2,3.7,8.1], old:[-69.3,-32], market:'최근에만 벌었고, 예전엔 어느 시장에서도 손해였어요.' },
+    'dip-nextday':{ recent:[0.9,-7.5,6,-3.5], old:[-16.3,-10.1], market:'오르는 시장에서만 조금 벌었어요.' },
+    inverse:{ recent:[5,-7,-1.3,6.5], old:[-6,-7.9], market:'길게 내리는 시장에서 벌고, 반등이 잦으면 손해예요.' },
+    daytrade:{ recent:[-36.8,-36.8,-21.2,-21], market:'어느 시장에서도 비용을 못 이겼어요.' },
+    scalp:{ recent:[-27.6,-27.6,-13.8,-14.7], market:'어느 시장에서도 비용을 못 이겼어요.' },
+    'opening-breakout':{ recent:[-57.7,-57.9,-35.6,-35.6], market:'어느 시장에서도 비용을 못 이겼어요.' },
+    'vwap-pullback':{ recent:[-61.9,-61.9,-38.3,-41.2], market:'어느 시장에서도 비용을 못 이겼어요.' },
+    'dip-rebound':{ recent:[-40,-40.4,-14.1,-30.1], market:'내리는 시장에서도 비용을 못 이겼어요.' }
+  };
+  function atTestHtml(id){
+    var t = AT_TESTS[id], i = AT_TEST_INFO;
+    if(!t) return '<p style="margin:0 0 6px;"><b>시험 성적</b> 아직 없어요.</p>';
+    var p = function(v){ return '<span class="'+(v>=0?'up':'down')+'">'+(v>=0?'+':'')+fmt(v,1)+'%</span>'; };
+    return '<p style="margin:0 0 6px;"><b>시장</b> '+escapeHtml(t.market)+'</p>' +
+      '<p style="margin:0 0 6px;"><b>최근 시험</b> '+p(t.recent[0])+' · 가장 크게 빠진 폭 '+p(t.recent[1])+' · 오르던 앞 기간 '+p(t.recent[2])+' · 내리던 뒤 기간 '+p(t.recent[3])+'</p>' +
+      (t.old ? '<p style="margin:0 0 6px;"><b>예전 시험</b> '+p(t.old[0])+' · 가장 크게 빠진 폭 '+p(t.old[1])+' <span style="color:var(--muted-2);">('+escapeHtml(t.oldSpan||i.oldSpan)+')</span></p>' : '') +
+      '<p style="margin:0 0 6px; font-size:12px; color:var(--muted-2);">최근 시험 '+i.from+'~'+i.to+', 같은 기간 코스피200 +'+fmt(i.kospi,0)+'%. 기본 설정으로 잰 값이고, 지금의 큰 회사 50곳으로 시험해서 실제보다 좋게 나온 면이 있어요.</p>';
+  }
   var AT_STRATEGY_NAMES = {};
   var AT_STRATEGY_DESC = {};
   var AT_STRATEGY_DEF = {};
@@ -4699,7 +4737,7 @@
         : s.kind === 'custom'
         ? '전략연구실의 "진화형 탐색" 결과를 이름 붙여 저장한 전략이에요. 여러 지표에 점수를 매겨서 점수가 기준을 넘으면 사요. 저장한 순간의 규칙을 그대로 써서, 탐색 결과가 바뀌어도 이 전략은 안 바뀌어요. 국내 주식만 해요.'
         : (def ? def.detail : '');
-      el.innerHTML = '<p style="margin:0 0 6px;">'+escapeHtml(text)+'</p>' + (s.risk ? '<p style="margin:0;">지금 규칙: '+atRiskWords(s.risk)+'</p>' : '') +
+      el.innerHTML = '<p style="margin:0 0 6px;">'+escapeHtml(text)+'</p>' + (s.kind !== 'custom' && !s.isRule && def ? atTestHtml(id) : '') + (s.risk ? '<p style="margin:0;">지금 규칙: '+atRiskWords(s.risk)+'</p>' : '') +
         '<div class="st-actions" style="margin-top:8px;"><button type="button" data-act="scorecard">📊 상세 성적표 보기 →</button></div>' +
         '<div class="st-lessons"></div>';
       if(s.kind === 'builtin' && s.id !== 'baseline') atLoadLessons(id, el.querySelector('.st-lessons'));
@@ -4850,9 +4888,9 @@
       document.getElementById('atEnabled').checked = !!cfg.enabled;
       document.getElementById('atUseAi').checked = cfg.useAiCandidates !== false;
       document.getElementById('atAdjustInterval').value = cfg.adjustIntervalHours || 24;
-      document.getElementById('atEvolveInterval').value = cfg.evolveIntervalHours || 24;
       document.getElementById('atNewsMode').value = ['record','on','off'].indexOf(cfg.newsMode) >= 0 ? cfg.newsMode : 'record';
       document.getElementById('atDipAvgDays').value = ['auto','all','drop'].indexOf(cfg.dipAvgDays) >= 0 ? cfg.dipAvgDays : (cfg.dipAvgDropOnly ? 'drop' : 'auto');
+      document.getElementById('atTrendRest').value = cfg.trendRest === 'all' ? 'all' : 'auto';
       loadNewsCompare();
       atLoaded = true;
     }).catch(function(e){ console.error('auto-trade config load failed', e); });
@@ -6347,9 +6385,9 @@
       symbols: state.watchlist || [],
       // 전략 켜기/끄기와 손절·익절 등은 "내 전략" 카드에서 바로 저장되니, 여기서는 안 보내요(서버가 기존 값을 그대로 둬요).
       adjustIntervalHours: Number(document.getElementById('atAdjustInterval').value) || 24,
-      evolveIntervalHours: Number(document.getElementById('atEvolveInterval').value) || 24,
       newsMode: document.getElementById('atNewsMode').value,
-      dipAvgDays: document.getElementById('atDipAvgDays').value
+      dipAvgDays: document.getElementById('atDipAvgDays').value,
+      trendRest: document.getElementById('atTrendRest').value
     };
     msg.textContent = '저장 중…';
     msg.style.color = 'var(--muted)';
@@ -7139,93 +7177,27 @@
       });
   });
 
-  /* ---------------- Backtest Evolve ---------------- */
-  function evRun(reset){
-    var box = document.getElementById('evResult');
-    var runBtn = document.getElementById('evRunBtn');
-    var resetBtn = document.getElementById('evResetBtn');
-    var symbols = (state.watchlist || []).filter(function(s){ return /^\d{6}$/.test(s); });
-    if(symbols.length === 0){
-      box.innerHTML = '<div style="color:var(--muted-2); font-size:13px;">관심종목에 국내 종목을 먼저 추가해주세요.</div>';
-      return;
-    }
-    runBtn.disabled = true; resetBtn.disabled = true;
-    box.innerHTML = '<div style="color:var(--muted); font-size:13px;"><span class="spinner"></span>&nbsp; '+(reset?'초기화하고 새로 탐색 중…':'다음 세대를 탐색하고 있어요…')+'</div>';
-    var url = '/api/backtest?mode=evolve&symbols='+encodeURIComponent(symbols.join(','))+'&days=730'+(reset?'&reset=1':'');
-    fetch(url).then(function(r){ return r.json().then(function(data){ return { ok:r.ok, data:data }; }); })
-      .then(function(res){
-        runBtn.disabled = false; resetBtn.disabled = false;
-        if(!res.ok){
-          box.innerHTML = '<div style="color:var(--muted-2); font-size:13px;">'+escapeHtml(res.data.error||'탐색에 실패했어요.')+'</div>';
-          return;
-        }
-        var data = res.data;
-        var html = '';
-        html += '<div class="stat-grid" style="margin-bottom:14px;">';
-        html += statCell('전역 최고 (계보 '+data.globalBest.lineage+')', (data.globalBest.stats.totalReturnPct>=0?'+':'')+fmt(data.globalBest.stats.totalReturnPct,2)+'%');
-        html += statCell('이번 세대 결과', data.globalImproved ? '<span class="up">전역 기록 갱신!</span>' : '기존 유지(개선 못함)');
-        html += statCell('승률 / 손익비', (data.globalBest.stats.winRate ?? '—')+'% / '+(data.globalBest.stats.profitFactor ?? '—'));
-        html += '</div>';
-        html += '<div style="color:var(--muted-2); font-size:11.5px; margin-bottom:10px;">전역 최고 전략: '+escapeHtml(data.globalBest.description)+'</div>';
-        html += '<button class="btn ghost" id="evSaveCustomBtn" style="margin-bottom:14px;">이 전역 최고 전략을 새 전략으로 저장</button>' +
-          '<span id="evSaveCustomMsg" style="margin-left:10px; font-size:12px; color:var(--muted-2);"></span>';
-        window.__evLastStrategy = data.globalBest.strategy || null;
-        if(data.feedback){
-          html += '<div class="signal-card" style="margin-bottom:14px;"><div class="signal-icon">✦</div><div class="signal-body"><span class="signal-tag">AI 피드백</span><div class="signal-text">'+escapeHtml(data.feedback).replace(/\n/g,'<br>')+'</div></div></div>';
-        }
-        html += '<div style="font-size:13px; font-weight:600; margin-bottom:8px;">계보별 현황 (서로 다른 출발점에서 독립 탐색 중)</div>';
-        html += '<table style="margin-bottom:14px;"><thead><tr><th>계보</th><th>세대</th><th>최고 수익률</th><th>이번 세대</th></tr></thead><tbody>';
-        data.lineages.forEach(function(l){
-          var flag = l.improved ? '<span class="up">갱신</span>' : (l.wandered ? '<span style="color:var(--muted-2);">배회 중</span>' : '유지');
-          html += '<tr><td>'+l.id+' ('+escapeHtml(l.label)+')</td><td>'+l.generation+'</td>' +
-            '<td class="'+(l.bestStats.totalReturnPct>=0?'up':'down')+'">'+(l.bestStats.totalReturnPct>=0?'+':'')+fmt(l.bestStats.totalReturnPct,2)+'%</td>' +
-            '<td>'+flag+'</td></tr>';
-        });
-        html += '</tbody></table>';
-        if(data.history && data.history.length){
-          html += '<div style="font-size:13px; font-weight:600; margin-bottom:8px;">전역 최고 기록 추이</div>';
-          html += '<table><thead><tr><th>누적 세대</th><th>당시 전역 최고 수익률</th><th>MDD</th></tr></thead><tbody>';
-          data.history.slice().reverse().slice(0,10).forEach(function(h){
-            html += '<tr><td>'+h.generation+(h.auto?' <span style="color:var(--muted-2); font-size:10px;">(자동)</span>':'')+'</td><td class="'+(h.totalReturnPct>=0?'up':'down')+'">'+(h.totalReturnPct>=0?'+':'')+fmt(h.totalReturnPct,2)+'%</td><td>'+fmt(h.maxDrawdownPct,2)+'%</td></tr>';
-          });
-          html += '</tbody></table>';
-        }
-        html += '<p style="color:var(--muted-2); font-size:11px; margin-top:10px;">서로 다른 출발점의 계보 3개가 동시에 탐색하고, 매 세대 일부 후보는 완전 무작위, 탐색 기준점도 가끔(15%) 무작위로 옮겨 다녀서 한 조합에 갇히지 않게 했어요. "지금까지 찾은 최고"는 절대 후퇴하지 않고 유지돼요.</p>';
-        box.innerHTML = html;
-      }).catch(function(e){
-        runBtn.disabled = false; resetBtn.disabled = false;
-        box.innerHTML = '<div style="color:var(--muted-2); font-size:13px;">'+errMsg(e)+'</div>';
-      });
-  }
-  document.getElementById('evRunBtn').addEventListener('click', function(){ evRun(false); });
-  document.getElementById('evResetBtn').addEventListener('click', function(){
-    if(!confirm('지금까지 탐색한 최고 기록을 초기화하고 처음부터 다시 시작할까요?')) return;
-    evRun(true);
-  });
-  document.getElementById('evResult').addEventListener('click', function(e){
-    if(!e.target.closest('#evSaveCustomBtn')) return;
-    var msg = document.getElementById('evSaveCustomMsg');
-    if(!currentUser){ msg.textContent = '로그인 후 저장할 수 있어요.'; msg.style.color = 'var(--down)'; return; }
-    var strategy = window.__evLastStrategy;
-    if(!strategy){ msg.textContent = '저장할 전략 정보가 없어요.'; msg.style.color = 'var(--down)'; return; }
-    var name = prompt('새 전략 이름을 입력해주세요 (예: 2026-10 진화형 A)');
-    if(!name) return;
-    var horizonNo = prompt('어느 갈래로 쓸까요? 숫자를 입력해 주세요.\n1 = 단타(그날 15:10까지 모두 팔아요)\n2 = 스윙(최대 20거래일)\n3 = 장기(보유 기한 없음)', '2');
-    if(horizonNo === null) return;
-    var horizon = { '1':'day', '2':'swing', '3':'long' }[String(horizonNo).trim()];
-    if(!horizon){ msg.textContent = '1, 2, 3 중 하나를 입력해 주세요.'; msg.style.color = 'var(--down)'; return; }
-    msg.textContent = '저장 중…'; msg.style.color = 'var(--muted-2)';
-    currentUser.getIdToken().then(function(token){
-      return fetch('/api/auto-trade-status?action=custom', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-        body: JSON.stringify({ op: 'save', name: name, weights: strategy.weights, buyThreshold: strategy.buyThreshold, exit: strategy.exit, sizing: strategy.sizing, horizon: horizon })
-      });
-    }).then(function(r){ return r.json().then(function(d){ return {ok:r.ok, d:d}; }); }).then(function(res){
-      if(!res.ok){ msg.textContent = res.d.error || '저장 실패'; msg.style.color = 'var(--down)'; return; }
-      msg.textContent = '"'+name+'" 전략으로 저장했어요. 설정 탭에서 켜고 끄거나 삭제할 수 있어요.';
-      msg.style.color = 'var(--up)';
-    }).catch(function(){ msg.textContent = '저장 중 오류가 발생했어요.'; msg.style.color = 'var(--down)'; });
+  /* ---------------- 진화형 사이클 지도 (서버 mode=evolve) ---------------- */
+  document.getElementById('evRunBtn').addEventListener('click', function(){
+    var box = document.getElementById('evResult'), btn = this;
+    var pctOf = function(v){ return '<span class="'+(v>=0?'up':'down')+'">'+(v>=0?'+':'')+fmt(v,1)+'%</span>'; };
+    btn.disabled = true;
+    box.innerHTML = '<div style="color:var(--muted); font-size:13px;"><span class="spinner"></span>&nbsp; 불러오는 중…</div>';
+    fetch('/api/backtest?mode=evolve').then(function(r){ return r.json().then(function(d){ return { ok:r.ok, d:d }; }); }).then(function(res){
+      btn.disabled = false;
+      var d = res.d;
+      if(!res.ok){ box.innerHTML = '<div style="color:var(--muted-2); font-size:13px;">'+escapeHtml(d.error||'불러오지 못했어요.')+'</div>'; return; }
+      var strong = d.sectors.filter(function(x){ return x.strong; }).slice(0,3).map(function(x){ return x.name; }).join(', ');
+      box.innerHTML = '<div class="stat-grid" style="margin-bottom:14px;">' +
+          statCell(Number(d.date.slice(5,7))+'/'+Number(d.date.slice(8))+' 시장', escapeHtml(d.stateName)) +
+          statCell('강한 업종', '<span style="font-size:14px;">'+escapeHtml(strong||'없음')+'</span>') +
+          statCell('살 만한 종목', d.picks.length+'개') + '</div>' +
+        (d.picks.length ? '<div style="overflow-x:auto;"><table style="margin-bottom:14px;"><thead><tr><th>종목</th><th>업종</th><th>이유</th><th>예전 열흘 평균</th></tr></thead><tbody>' +
+          d.picks.slice(0,10).map(function(p){ return '<tr><td style="white-space:nowrap;">'+escapeHtml(p.name)+'</td><td style="white-space:nowrap;">'+escapeHtml(p.sector||'-')+'</td><td style="font-size:12px; color:var(--muted); white-space:nowrap;">'+escapeHtml(p.why)+'</td><td>'+pctOf(p.avgPct)+'</td></tr>'; }).join('') +
+        '</tbody></table></div>' : '<div style="color:var(--muted-2); font-size:13px; margin-bottom:14px;">지금 시장에서 이익이 컸던 모양의 종목이 없어서 새로 사지 않아요.</div>') +
+        '<details class="more"><summary>업종 흐름</summary><div class="more-body">' +
+          d.sectors.map(function(x){ return '<p>'+escapeHtml(x.name)+' · 최근 20거래일 '+pctOf(x.pct)+(x.strong?' · 강함':'')+'</p>'; }).join('') + '</div></details>';
+    }).catch(function(e){ btn.disabled = false; box.innerHTML = '<div style="color:var(--muted-2); font-size:13px;">'+errMsg(e)+'</div>'; });
   });
 
   /* ---------------- 시장 상황 적응형(regime) 탐색 ---------------- */

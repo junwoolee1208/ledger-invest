@@ -54,7 +54,7 @@ import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod
 import { EVENING_KEY, eveningDue, runEvening, fetchEveningQuote, eveningSummary } from './_evening.js'; // 저녁 가격 기록(매매엔 안 씀)
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
-import { clipRisk, DIP_AVG_DAYS, dipAvgDaysOf } from './_entryrules.js';
+import { clipRisk, DIP_AVG_DAYS, dipAvgDaysOf, TREND_REST, trendRestOf } from './_entryrules.js';
 import { MATCH_KEY, addMatchDay, comparableRows, compareRow, judgeMatch } from './_match.js'; // 실제와 백테스트 비교(매일 밤)
 import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
@@ -187,6 +187,7 @@ async function handleConfig(req, res) {
       // 뉴스·공시 판단을 매매에 쓰는 방식(record 기록만 / on 켜기 / off 끄기). 요청에 없으면 이어받아요.
       newsMode: NEWS_MODES.includes(body.newsMode) ? body.newsMode : newsModeOf(prev),
       // 급락 평단 낮추기 "사는 날"(auto 과열기엔 쉬기 / all 매일 / drop 시장 -2% 넘게 빠진 날만). 요청에 없으면 이어받아요.
+      trendRest: TREND_REST.includes(body.trendRest) ? body.trendRest : trendRestOf(prev),
       dipAvgDays: DIP_AVG_DAYS.includes(body.dipAvgDays) ? body.dipAvgDays : dipAvgDaysOf(prev),
       strategies: STRATEGY_IDS.reduce((acc, id) => {
         acc[id] = strategiesIn[id] !== false;
@@ -479,11 +480,11 @@ async function handleStrategyToggle(req, res) {
    strategyIds에 전략을 연결해 두면, 그 전략을 켤 때 화면이 "피해야 할 전략에 있어요" 확인을 한 번 더 물어요.
    매매 엔진은 이 목록을 읽지 않아요(켜고 끄기는 사용자가 정해요). */
 const AVOID_KEY = 'autotrade:avoid-list';
-const DAY_IDS = ['daytrade', 'scalp', 'opening-breakout', 'vwap-pullback', 'staged-dip', 'dip-rebound'];
+const DAY_IDS = ['daytrade', 'scalp', 'opening-breakout', 'vwap-pullback', 'dip-rebound'];
 const DEFAULT_AVOID = [
   { id: 'a1', title: '단타 전략 전부(당일에 사고팔기)', result: '과거 시험 모두 손해', strategyIds: DAY_IDS,
     reason: '한 번 사고팔 때 수수료·세금이 약 0.33%라, 조금 번 것을 비용으로 다 까먹어요. 1분봉으로 다시 계산해도 결론이 같았어요.' },
-  { id: 'a2', title: '하루에 여러 번 나눠 사기', result: '거래 횟수만큼 비용이 쌓여 손해', strategyIds: ['staged-dip'],
+  { id: 'a2', title: '하루에 여러 번 나눠 사기', result: '거래 횟수만큼 비용이 쌓여 손해', strategyIds: [],
     reason: '나눠 살수록 수수료·세금이 여러 번 나가요. 꼭 한다면 하루 1번으로 제한해야 해요.' },
   { id: 'a3', title: '크게 빠진 날 바로 인버스 사기', result: '-6.7% ~ -45%', strategyIds: [],
     reason: '하루 -2%·-3%, 이틀 -4% 빠진 뒤 사는 방식을 시험했어요. 크게 빠진 다음 날 반등이 많아서 바로 손절당해요.' },
@@ -2380,6 +2381,7 @@ async function handleGateRun(req, res) {
     // 같은 기간 백테스트: 과거 가격을 오늘 것까지 준비한 뒤, 시작일이 같은 전략끼리 한 번에 계산해요.
     const api = callBacktest, ready = await prepareBars(t0, 30_000);
     if (ready) {
+      await callBacktest('mode=evolve', 15_000); // 진화형: 다음 거래일에 살 종목을 정해요(이미 정했으면 바로 끝나요)
       const groups = {};
       list.filter((s) => s.real.sells > 0).forEach((s) => { (groups[s.since] = groups[s.since] || []).push(s); });
       for (const since of Object.keys(groups)) for (let i = 0; i < groups[since].length; i += 4) {

@@ -22,7 +22,7 @@ export const DEFAULT_METHODS = {
   baseline: SINGLE,
   'vwap-pullback': { buy: { type: 'single' }, sell: SPLIT('take') },
   'opening-breakout': { buy: { type: 'single' }, sell: SPLIT('take') },
-  'staged-dip': { buy: { type: 'ladder', steps: [2, 4], tranches: 3 }, sell: SPLIT('take') },
+  'staged-dip': SINGLE, // 하룻밤만 들고 가서 나눠 살 틈이 없어요(나눠 사기로 시험해도 결과가 같았어요)
   momentum: { buy: { type: 'pyramid', addAtPct: 3, times: 1 }, sell: { type: 'trail', trailPct: 5, activatePct: 3 } },
   evolved: { buy: { type: 'single' }, sell: SPLIT('take') },
   'dip-rebound': { buy: { type: 'single' }, sell: SPLIT('take') },

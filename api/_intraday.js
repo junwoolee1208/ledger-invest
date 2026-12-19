@@ -6,7 +6,7 @@
 // 그래서 오늘 변동폭에 맞춰 손절을 넓히되, 그만큼 사는 금액을 줄여서 한 번 손절로 잃는 돈은 비슷하게 맞춰요.
 
 import { normalizeDaytrade, daytradeSignal } from './_daytrade.js';
-import { stagedDipSignal, dipReboundSignal } from './_bear.js';
+import { dipReboundSignal } from './_bear.js';
 
 export const INTRADAY_STATE_KEY = 'autotrade:intraday-state'; // { date, ranges: {종목:{high,low}}, touches: {종목:시각} }
 
@@ -103,7 +103,6 @@ export function dayRulesFor(id, daytradeCfg) {
   if (id === 'scalp') return DAY_CLOSE_RULES;
   if (id === 'opening-breakout') return Object.assign({}, INTRADAY_RULES, { buyStart: '09:45' });
   if (id === 'vwap-pullback') return INTRADAY_RULES;
-  if (id === 'staged-dip') return { buyStart: '09:15', buyEnd: '14:30', closeAt: '15:10', dailyLossLimitPct: 1.5, cooldownMin: 10 };
   if (id === 'dip-rebound') return { buyStart: '10:00', buyEnd: '14:30', closeAt: '15:10', dailyLossLimitPct: 1.5, cooldownMin: 10 };
   return null;
 }
@@ -116,7 +115,6 @@ export function intradayBuySignal(id, q, minutes, state, nowMs, daytradeCfg) {
     case 'scalp': return q.changePct !== null && q.changePct >= SCALP_MIN_CHANGE_PCT;
     case 'opening-breakout': return breakoutSignal(q, state);
     case 'vwap-pullback': return pullbackSignal(q, state, nowMs);
-    case 'staged-dip': return stagedDipSignal(q, minutes);
     case 'dip-rebound': return dipReboundSignal(q, minutes);
     default: return false;
   }

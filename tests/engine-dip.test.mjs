@@ -44,6 +44,11 @@ function reset() {
   // 새 전략이 없던 때 저장된 설정 그대로(나머지 전략은 꺼서 이 둘만 봐요)
   store.set('autotrade:config', JSON.stringify({ enabled: true, newsMode: 'off', lineup: LINEUP_VERSION, strategies: { selective: false, breakout: false, inverse: false, 'dip-avg': false } }));
 }
+function setOn(on) {
+  const c = JSON.parse(store.get('autotrade:config'));
+  Object.assign(c.strategies, { 'dip-solo': false, 'crash-rebound': false }, on);
+  store.set('autotrade:config', JSON.stringify(c));
+}
 
 test('혼자 급락: 15시에 사서 다음 날 +5%에 판다', async () => {
   reset(); index = -0.5; prices[A] = -6;
@@ -61,6 +66,36 @@ test('급락장 반등: 급락일에 사고, 사자마자 팔지 않고, 이틀 
   index = 0; prices[A] = -4; // 산 값보다 +2%라 아직 안 팔려요
   assert.deepEqual(await run('2026-12-15T15:10'), []);
   assert.deepEqual(await run('2026-12-16T09:01'), [`crash-rebound MAX_HOLD ${A}`]);
+});
+
+test('단계별 저점 매수: 15시에 사서 다음 날 아침에 판다', async () => {
+  reset(); index = 0; prices[A] = -3;
+  setOn({ 'staged-dip': true });
+  assert.deepEqual(await run('2026-12-21T10:00'), []); // 예전처럼 장중에 사지 않아요
+  assert.deepEqual(await run('2026-12-21T15:01'), [`staged-dip BUY ${A}`]);
+  assert.deepEqual(await run('2026-12-21T15:12'), []); // 당일에 정리하지 않아요
+  index = -2.5; // 시장이 크게 빠져도 "위험 줄이기"로 반만 팔지 않아요
+  assert.deepEqual(await run('2026-12-21T15:14'), []);
+  assert.deepEqual(await run('2026-12-22T09:01'), [`staged-dip MAX_HOLD ${A}`]);
+});
+
+test('진화형: 오늘 날짜로 정한 종목만 사고, 어제 목록으로는 사지 않는다', async () => {
+  for (const [date, want] of [['2026-12-21', [`evolved BUY ${A}`]], ['2026-12-18', []]]) {
+    reset(); index = 0; prices[A] = 0;
+    setOn({ evolved: true });
+    store.set('backtest:evolution:v2', JSON.stringify({ date, state: 'downFall', picks: [{ symbol: A, cell: 'drop|downFall|S', avgPct: 1.6 }] }));
+    assert.deepEqual(await run('2026-12-21T10:00'), want);
+  }
+});
+
+test('오르면 사는 전략: 코스피200이 60일 평균 아래면 새로 사지 않는다', async () => {
+  for (const [vsMa, n] of [[-8.6, 0], [3, 1]]) {
+    reset(); index = 0.5; prices[A] = 3;
+    setOn({ selective: true });
+    store.set('autotrade:bear-trend', JSON.stringify({ date: '2026-12-21', on: false, vsMa, ret10: 1, ret20: 1 }));
+    assert.equal((await run('2026-12-21T10:00')).length, n);
+  }
+  prices[A] = 0;
 });
 
 test('코스피200 값을 못 받으면 사지 않고, 점검표용 기록에 남긴다', async () => {

@@ -66,11 +66,13 @@ export function marketGate(kind, idx, regime) {
 
 const fromOpen = (q) => (q.open ? ((q.price - q.open) / q.open) * 100 : null);
 
-// 새 단타: 단계별 저점 매수 — 시가보다 -2~-4% 내려온 종목의 첫 1/3을 사요(나머지는 매매 방식이 더 떨어지면 나눠 사요).
-export const STAGED_DIP = { startMin: 9 * 60 + 15, minFromOpen: -4, maxFromOpen: -2, minChangePct: -8 };
+// 단계별 저점 매수 — 15:00~15:15에 시가보다 -2~-4% 내려와 있는 종목을 사서 다음 거래일 아침에 팔아요.
+// 2026-12-20까지는 09:15부터 나눠 사고 15:10에 모두 파는 단타였어요. 2025-09~2026-12 5분봉 시험에서 -16.5%였고, 조건 1,440가지를 바꿔 봐도
+// 앞뒤 기간 모두 +1%를 넘는 단타가 없었어요(장중 반등이 비용만큼도 안 나와요). 하룻밤 들고 가면 앞뒤 기간 모두 이익이라 이렇게 바꿨어요.
+export const STAGED_DIP = { startMin: 15 * 60, endMin: 15 * 60 + 15, minFromOpen: -4, maxFromOpen: -2, minChangePct: -8, maxHoldDays: 1 };
 export function stagedDipSignal(q, minutes) {
   const fo = fromOpen(q);
-  if (fo === null || q.changePct === null || minutes < STAGED_DIP.startMin) return false;
+  if (fo === null || q.changePct === null || !(minutes >= STAGED_DIP.startMin && minutes < STAGED_DIP.endMin)) return false;
   return fo <= STAGED_DIP.maxFromOpen && fo >= STAGED_DIP.minFromOpen && q.changePct >= STAGED_DIP.minChangePct;
 }
 
