@@ -312,7 +312,7 @@ async function buildStrategyList() {
         daytrade = normalizeDaytrade(cfg.daytrade);
         risk = { positionPct: daytrade.positionPct, stopLossPct: daytrade.stopLossPct, takeProfitPct: daytrade.takeProfitPct, maxTradesPerDay: daytrade.maxBuysPerDay };
       } else {
-        const base = id === 'momentum' ? Object.assign({}, BASE_RISK.momentum, cfg.risk || {}) : BASE_RISK[id];
+        const base = BASE_RISK[id];
         risk = clipRisk(Object.assign({}, base, overrides[id] || {}), base);
       }
       const method = WEIGHT_BASED_IDS.includes(id) && id !== 'evolved' || id === 'longterm' ? null : methodOf(id, methods);
@@ -784,7 +784,7 @@ async function buildScorecard() {
     if (horizon === 'long') res.cats = {};
     const total = horizon === 'long' ? null : totalOf(res.cats, weights);
     let risk = null;
-    if (BASE_RISK[id]) risk = Object.assign({}, id === 'momentum' ? Object.assign({}, BASE_RISK.momentum, cfg.risk || {}) : BASE_RISK[id], overrides[id] || {});
+    if (BASE_RISK[id]) risk = Object.assign({}, BASE_RISK[id], overrides[id] || {});
     const prev = weekAgo && weekAgo.totals ? weekAgo.totals[id] : null;
     return {
       id, name: names[id], horizon, enabled: custom ? custom.enabled !== false : enabledMap[id] !== false,
@@ -889,7 +889,7 @@ async function buildScorecardDetail(id, period) {
 
   const total = totalOf(mine.cats, weights);
   let risk = null;
-  if (BASE_RISK[id]) risk = Object.assign({}, id === 'momentum' ? Object.assign({}, BASE_RISK.momentum, cfg.risk || {}) : BASE_RISK[id], overrides[id] || {});
+  if (BASE_RISK[id]) risk = Object.assign({}, BASE_RISK[id], overrides[id] || {});
   if (flags[id]) mine.analysis.guides.unshift({ cat: 'entry', level: 'bad', text: '⚠️ ' + flags[id].note });
 
   return {

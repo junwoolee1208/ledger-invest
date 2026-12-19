@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { walletFree, walletOrder, walletSummary } from '../api/_wallet.js';
 import { checkWallet } from '../api/_healthcheck.js';
 import { prepareData, simulateStrategy, simulateTogether } from '../api/_strategy-sim.js';
+import fs from 'node:fs';
+import { clampProposal, liftToFloors } from '../api/_learning.js';
 import { FIXED_UNIVERSE, INVERSE_ETF } from '../api/_universe.js';
 
 test('남은 돈 = 1천만원 + 전략마다 늘거나 준 만큼의 합(0보다 작아지지 않음)', () => {
@@ -60,4 +62,20 @@ test('백테스트: 함께 쓰면 주식에 든 돈이 지갑을 넘지 않고, 
   assert.ok(Math.abs(sum - t.total.profit) < 10);
   assert.ok(t.total.shortBuys > 0, '돈이 모자란 상황이 있어야 시험이 돼요');
   assert.ok(t.total.equity.every((e) => e.usedPct <= 55), '남은 400만원보다 많이 썼어요');
+});
+
+test('돈 나누기: 한 번 사는 돈(비중)은 AI 자동조정이 바꾸지 않는다', () => {
+  const cur = { stopLossPct: 5, takeProfitPct: 10, positionPct: 2.5, maxTradesPerDay: 3 };
+  assert.equal(clampProposal(cur, { stopLossPct: 6, takeProfitPct: 10, positionPct: 9, maxTradesPerDay: 3 }).positionPct, 2.5);
+  assert.equal(clampProposal(cur, { stopLossPct: 6 }).stopLossPct, 6);
+  assert.deepEqual(liftToFloors(cur), cur); // 예전 최소값 3%로 끌어올리지 않아요
+});
+
+test('돈 나누기: 전략 숫자를 적는 곳은 한 군데(설정의 옛 risk 값이 새 비중을 덮지 않음), 보유 한도는 자동매매도 같은 값', () => {
+  for (const f of ['auto-trade-check', 'auto-trade-status', 'backtest']) {
+    const src = fs.readFileSync(new URL('../api/' + f + '.js', import.meta.url), 'utf8');
+    assert.ok(!/cfg\.risk\b/.test(src), f + '에서 cfg.risk를 다시 쓰고 있어요');
+  }
+  const engine = fs.readFileSync(new URL('../api/auto-trade-check.js', import.meta.url), 'utf8');
+  assert.ok(engine.includes('maxExposurePct: STRATEGY_RULES.evolved.maxExposurePct'), '진화형은 따로 만드는 정의라 한도를 빠뜨리기 쉬워요');
 });

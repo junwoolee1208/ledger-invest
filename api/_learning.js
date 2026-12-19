@@ -24,14 +24,16 @@ export const LEARN = {
   firstExperimentTrades: 30, // 초기화 뒤 첫 실험은 매도가 이만큼 쌓인 뒤에(관찰 표본은 최근 50건까지 보관)
   effectPctPoint: 0.5, // 평균 손익이 이만큼(%p) 이상 달라져야 "효과 있음/나빠짐"으로 봐요(그보다 작으면 우연일 수 있어서)
   maxStepRatio: 0.3, // 한 번에 바꿀 수 있는 폭: 지금 값의 ±30%
-  floors: { positionPct: 3, maxTradesPerDay: 2, stopLossPct: 1, takeProfitPct: 1 }, // 이 밑으로는 안 내려가요(바닥까지 줄어 멈추는 것 방지)
-  ceilings: { positionPct: 15, maxTradesPerDay: 10, stopLossPct: 20, takeProfitPct: 40 },
+  floors: { maxTradesPerDay: 2, stopLossPct: 1, takeProfitPct: 1 }, // 이 밑으로는 안 내려가요(바닥까지 줄어 멈추는 것 방지)
+  ceilings: { maxTradesPerDay: 10, stopLossPct: 20, takeProfitPct: 40 },
   buyRuleWinRate: 20, // 최근 거래 20건의 승률이 이보다 낮으면 "숫자 문제가 아니라 사는 조건 문제"로 표시
   buyRuleWindow: 20,
   forbidAfterWorse: 2 // 같은 방향으로 바꿔서 2번 나빠졌으면 그 방향은 더 시도하지 않아요
 };
 
 export const RISK_FIELDS = ['stopLossPct', 'takeProfitPct', 'positionPct', 'maxTradesPerDay'];
+// AI가 바꿀 수 있는 숫자. 비중은 1천만원을 전략끼리 나눈 값이라(2026-12-20) 한 전략만 보고 바꾸지 않아요.
+export const TUNE_FIELDS = RISK_FIELDS.filter((f) => f !== 'positionPct');
 export const RISK_LABELS = { stopLossPct: '손절', takeProfitPct: '익절', positionPct: '비중', maxTradesPerDay: '하루 횟수' };
 
 // 거래 표본(손익률 목록)을 요약해요. samples: [{ pnlPct, side, entryChangePct? }]
@@ -55,8 +57,8 @@ export function summarize(samples) {
 
 // 서버가 직접 지키는 안전장치: AI가 뭐라고 하든 한 번에 ±30% 안, 바닥·천장 안으로 자릅니다.
 export function clampProposal(current, proposed) {
-  const out = {};
-  for (const f of RISK_FIELDS) {
+  const out = { positionPct: current.positionPct };
+  for (const f of TUNE_FIELDS) {
     const cur = Number(current[f]);
     let v = Number(proposed[f]);
     if (!Number.isFinite(v)) v = cur;
@@ -71,10 +73,10 @@ export function clampProposal(current, proposed) {
   return out;
 }
 
-// 바닥 아래로 내려가 있는 옛 설정(예: 비중 1%, 하루 1번)을 바닥으로 끌어올려요.
+// 바닥 아래로 내려가 있는 옛 설정(예: 하루 1번)을 바닥으로 끌어올려요.
 export function liftToFloors(risk) {
   const out = Object.assign({}, risk);
-  for (const f of RISK_FIELDS) out[f] = Math.max(LEARN.floors[f], Math.min(LEARN.ceilings[f], Number(out[f]) || LEARN.floors[f]));
+  for (const f of TUNE_FIELDS) out[f] = Math.max(LEARN.floors[f], Math.min(LEARN.ceilings[f], Number(out[f]) || LEARN.floors[f]));
   return out;
 }
 

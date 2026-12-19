@@ -655,7 +655,7 @@ async function loadSimInputs() {
     kvGetJson(CONFIG_KEY, null), kvGetJson(METHODS_KEY, {}), loadCosts(), kvGetJson('autotrade:strategy-overrides', {}),
     kvGetJson(CUSTOM_KEY, [])
   ]);
-  // 실제 매매와 같은 숫자: 모멘텀은 설정의 손절/익절, 자동조정 값이 있으면 그 위에 덮어써요.
+  // 실제 매매와 같은 숫자: 자동조정 값이 있으면 그 위에 덮어써요.
   const riskOverrides = {};
   Object.keys(overrides || {}).forEach((id) => {
     if (OWN_SETTINGS_IDS.includes(id) || WEIGHT_BASED_IDS.includes(id)) return; // 실제 매매도 이 전략들엔 자동조정 값을 안 써요
@@ -663,7 +663,6 @@ async function loadSimInputs() {
     riskOverrides[id] = {};
     ['positionPct', 'stopLossPct', 'takeProfitPct', 'maxTradesPerDay'].forEach((f) => { if (typeof o[f] === 'number') riskOverrides[id][f] = o[f]; });
   });
-  if (cfg && cfg.risk) riskOverrides.momentum = Object.assign({}, cfg.risk, riskOverrides.momentum || {});
   return {
     bars, indexRows, missing, barsClosed: (day) => oldest >= Date.parse(day + 'T15:40:00+09:00'), customs: Array.isArray(customs) ? customs : [],
     opts: {

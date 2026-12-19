@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 Object.assign(process.env, { KV_REST_API_URL: 'http://kv.test', KV_REST_API_TOKEN: 't', KIS_APP_KEY: 't', KIS_APP_SECRET: 't', AUTO_TRADE_SECRET: 't', ANTHROPIC_API_KEY: '' });
 
 const store = new Map(), prices = {};
-let clock = 0, index = 0, dieAtLog = false, busy = false;
+let clock = 0, index = 0, dieAtLog = false, busy = false, base = 10000;
 const realNow = Date.now;
 Date.now = () => clock;
 const J = (o) => new Response(JSON.stringify(o), { headers: { 'content-type': 'application/json' } });
@@ -23,8 +23,8 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes('/oauth2/')) return J({ access_token: 'tok', expires_in: 86400 });
   if (u.includes('inquire-index-price')) return index === null ? new Response('', { status: 500 }) : J({ rt_cd: '0', output: { bstp_nmix_prpr: String(100 + index), bstp_nmix_oprc: '100', bstp_nmix_prdy_ctrt: String(index) } });
   if (u.includes('/inquire-price?')) {
-    const chg = prices[new URL(u).searchParams.get('FID_INPUT_ISCD')] ?? 0, p = String(10000 * (1 + chg / 100));
-    return J({ rt_cd: '0', output: { stck_prpr: p, prdy_ctrt: String(chg), stck_oprc: '10000', stck_hgpr: '10000', stck_lwpr: p, wghn_avrg_stck_prc: p } });
+    const chg = prices[new URL(u).searchParams.get('FID_INPUT_ISCD')] ?? 0, p = String(base * (1 + chg / 100));
+    return J({ rt_cd: '0', output: { stck_prpr: p, prdy_ctrt: String(chg), stck_oprc: String(base), stck_hgpr: String(base), stck_lwpr: p, wghn_avrg_stck_prc: p } });
   }
   return J({});
 };
@@ -132,6 +132,17 @@ test('실행이 중간에 끊겨도 매도 기록이 사라지지 않고, 두 �
   }
   assert.equal(JSON.parse(store.get('autotrade:realized:2026'))['dip-solo'].krTrades, 1);
   prices[A] = 0;
+});
+
+test('한 번 살 돈보다 한 주가 비싸면 건너뛴다(정한 비중을 넘겨 사지 않음)', async () => {
+  for (const [id, price, want] of [['momentum', 2_000_000, 0], ['momentum', 100_000, 1], ['selective', 2_000_000, 0]]) {
+    reset(); index = 0.5; prices[A] = 3; base = price; setOn({ [id]: true });
+    store.set('autotrade:bear-trend', JSON.stringify({ date: '2026-12-21', on: false, vsMa: 3, ret10: 1, ret20: 1 }));
+    await run('2026-12-21T10:00');
+    const held = JSON.parse(store.get(keysFor(id, 'KR').positionsKey) || '{}')[A];
+    assert.equal(held ? held.qty : 0, want, id);
+  }
+  prices[A] = 0; base = 10000;
 });
 
 const KR = STRATEGY_IDS.map((id) => keysFor(id, 'KR'));

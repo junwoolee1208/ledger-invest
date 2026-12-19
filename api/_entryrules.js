@@ -14,16 +14,21 @@ const VOL_SIZED_RISK = { positionPct: 10, stopLossPct: 2, takeProfitPct: 4, maxT
 // band: 어제 종가보다 몇 %일 때 사는지(min~max). from:'down'이면 내려오면서 닿는 전략이에요.
 // moment: 등락률만이 아니라 시각·저가 등 "그 순간"을 봐야 하는 전략(백테스트가 분봉을 따라가며 swingBuySignal을 불러요).
 // gate: 시장 필터 종류(_bear.js marketGate), maxPositions: 동시에 들 수 있는 종목 수, maxHoldDays: 최대 보유 평일 수
+// maxExposurePct: 이 전략이 들고 있을 수 있는 주식(원금 대비 %). 없으면 공통 30%.
+// 돈 나누기(2026-12-20 사용자 요청): 1천만원을 함께 쓰면서 급락 평단·진화형을 1.5배로 늘리고 모멘텀·신중한 선별을 절반으로 줄였어요.
+// 한 번 사는 돈(positionPct)과 한도(maxExposurePct)를 같은 비율로 바꿔요. 40여 가지 중 2018년부터 네 기간이 모두 나아진 조합이에요.
+// 한 번 살 돈보다 한 주가 비싸면 건너뛰어요(사용자 결정 2026-12-20). 모멘텀이 비싼 종목을 한 주씩 사게도 시험했는데, 최근 15개월은 더 벌었지만
+// 그 이익의 88%가 SK하이닉스·삼성전기였고 2018~2025년엔 비싼 종목에서 손해였어요. 2018년부터 이어 보면 건너뛰기와 같았어요.
 export const STRATEGY_RULES = {
-  momentum: { swing: true, gate: 'swing', band: { min: 1 } },
+  momentum: { swing: true, gate: 'swing', band: { min: 1 }, maxExposurePct: 15 },
   pullback: { swing: true, gate: 'swing', band: { min: 0.01, max: 2 } }, // 0%보다 크고 2% 이하
   breakout: { swing: true, gate: 'swing', band: { min: 4 } },
   reversal: { swing: true, gate: 'dip', band: { min: -6, max: -2, from: 'down' } },
-  selective: { swing: true, gate: 'swing', band: { min: 2.5 } },
+  selective: { swing: true, gate: 'swing', band: { min: 2.5 }, maxExposurePct: 15 },
   wideswing: { swing: true, gate: 'swing', band: { min: 1.5 } },
   // 진화형(사이클 지도, _cycle.js): 내리는 장의 급락 종목도 사야 해서 시장 필터는 'dip'(-2% 넘게 무너진 날만 쉬기), 성적표와 같은 10거래일 보유.
   // 손절·익절·필터·보유일을 바꾼 23가지 시험에서 5분봉 성적이 모두 이익이라, 그중 처음 정한 값을 그대로 써요.
-  evolved: { swing: true, gate: 'dip', maxHoldDays: 10, risk: { positionPct: 8, stopLossPct: 12, takeProfitPct: 30, maxTradesPerDay: 5 } },
+  evolved: { swing: true, gate: 'dip', maxHoldDays: 10, maxExposurePct: 45, risk: { positionPct: 12, stopLossPct: 12, takeProfitPct: 30, maxTradesPerDay: 5 } },
   baseline: { gate: 'none' },
   'dip-nextday': { swing: true, moment: true, gate: 'dip', maxPositions: 5, maxHoldDays: DIP_NEXTDAY.maxHoldDays },
   'dip-solo': { swing: true, moment: true, gate: 'solo', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays },
@@ -31,7 +36,7 @@ export const STRATEGY_RULES = {
   'crash-rebound': { swing: true, moment: true, gate: 'crash', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays, noRiskCut: true },
   // 급락 평단 낮추기(2026-12-13): 시장과 상관없이 15시대에 -5% 넘게 빠진 종목을 사요(켜고 끄기는 사용자가 시장을 보고 정해요).
   // 추가매수가 있어서 공통 안전장치 두 개를 이 전략만 바꿔요:
-  //  - 스윙 보유 30% 한도 → 90%(5종목 × 처음 6% × 최대 3번). 30%면 더 사기가 막혀요.
+  //  - 스윙 보유 30% 한도 → 90%(한 종목 처음 9% × 최대 3번). 30%면 더 사기가 막혀요.
   //  - 장 마감 전 위험 줄이기 빼기(사는 시각과 겹쳐서 사자마자 팔려요).
   //  - 끄면 들고 있는 주식을 바로 팔지 않고, 새로 사거나 더 사지만 않고 규칙대로 마무리해요(keepOnOff). 하락 중에 끄면 바닥에서 팔게 되니까요.
   //  - 보유 기한 10거래일: 기한 없이 들고 가 보기도 했는데(2026-12-13) +18.6%로 10일(+21.4%)보다 낮았고, 물린 종목이

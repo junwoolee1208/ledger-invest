@@ -118,7 +118,7 @@ async function classifyTodayRegime(token, krCandidates, today, cached) {
 // krOnly: 미국장은 한국 날짜가 자정에 바뀌어 "오늘 산 종목" 판단이 어긋나서 국내만 하는 전략.
 const DAY = { horizon: 'day', ownRules: true, intraday: true, krOnly: true };
 const STRATEGY_DEFS = [
-  { id: 'momentum', name: '모멘텀(추세 추종)', horizon: 'swing' }, // 금액·손절·익절은 설정 화면의 cfg.risk를 따라요
+  { id: 'momentum', name: '모멘텀(추세 추종)', horizon: 'swing' },
   { id: 'pullback', name: '눌림목(과열 회피)', horizon: 'swing' }, // 많이 오른 종목보다 완만하게 움직이기 시작한 종목
   { id: 'breakout', name: '강한 돌파', horizon: 'swing' }, // 더 강한 상승만 골라 추세를 오래 타요
   { id: 'reversal', name: '역추세(저가 반등)', horizon: 'swing' }, // 조금 빠진 종목의 단기 반등. 틀리면 빨리 손절
@@ -195,7 +195,7 @@ STRATEGY_DEFS.forEach((d) => {
   if (r.keepOnOff) d.keepOnOff = true;
   if (r.noMaxHold) d.noMaxHold = true;
   if (r.sizeVol) d.sizeFor = sizeByVolatility;
-  d.getRisk = (cfg) => (d.id === 'momentum' ? Object.assign(baseRiskOf('momentum'), cfg.risk || {}) : baseRiskOf(d.id, cfg.daytrade));
+  d.getRisk = (cfg) => baseRiskOf(d.id, cfg.daytrade);
   if (r.day) {
     d.dayRules = (cfg) => dayRulesFor(d.id, cfg.daytrade);
     d.shouldBuy = (cand, q, cfg) => intradayBuySignal(d.id, q, cfg._minutes, cfg._intraday, Date.now(), cfg.daytrade);
@@ -363,7 +363,7 @@ ${lessons}
 주간 AI 심층 평가서의 제안(참고만, 위 규칙이 우선): ${weeklyAdvice || '없음'}
 
 규칙:
-- 한 번에 바꿀 수 있는 폭은 지금 값의 ±30%, 하루 횟수는 ±1회. 비중은 최소 3%, 하루 횟수는 최소 2회.
+- 한 번에 바꿀 수 있는 폭은 지금 값의 ±30%, 하루 횟수는 ±1회. 비중은 전략끼리 돈을 나눠 정한 값이라 바꾸지 마. 하루 횟수는 최소 2회.
 - 결과를 해석할 수 있게, 가능하면 한두 개 값만 바꿔.
 - 승률이 매우 낮고(20% 미만) 손절 비율이 높거나 고점 매수가 많으면, 손절·익절 숫자보다 "사는 조건"이 문제일 가능성이 커. 그럴 땐 숫자를 바꾸지 말고 buy-rule-problem을 골라.
 - 지금 설정이 괜찮아 보이면 hold를 골라도 돼.
@@ -421,7 +421,7 @@ async function maybeRunLearningCycle(cfg, today, log, snap) {
       if (RISK_FIELDS.some((f) => lifted[f] !== current[f])) {
         pushChange(changes, {
           date: today, strategyId: def.id, strategyName: def.name, source: 'system',
-          diagnosis: '비중·하루 횟수가 너무 작아져서 거의 매매를 하지 않는 상태였어요. 배울 데이터가 쌓이도록 최소값(비중 3%, 하루 2번)까지 올렸어요.',
+          diagnosis: '하루 횟수가 너무 작아져서 거의 매매를 하지 않는 상태였어요. 배울 데이터가 쌓이도록 최소값(하루 2번)까지 올렸어요.',
           before: current, after: lifted
         });
         overrides[def.id] = Object.assign({}, lifted, { updatedAt: now });
@@ -439,7 +439,7 @@ async function maybeRunLearningCycle(cfg, today, log, snap) {
         running.result = Object.assign({}, res, { judgedAt: now });
         let rolledBack = null;
         if (res.verdict === 'worse') {
-          rolledBack = (best[def.id] && best[def.id].risk) || running.before;
+          rolledBack = Object.assign({}, (best[def.id] && best[def.id].risk) || running.before, { positionPct: current.positionPct }); // 비중은 전략끼리 돈을 나눈 값이라 옛값으로 되돌리지 않아요
           overrides[def.id] = Object.assign({}, rolledBack, { updatedAt: now });
           running.result.rolledBackTo = rolledBack;
         }
@@ -1324,7 +1324,7 @@ export default async function handler(req, res) {
     if (evolvedOn) {
       const bySymbol = new Map(krCandidates.map((c) => [c.symbol, c]));
       const list = evolvedPicks.filter((p) => bySymbol.has(p.symbol)).map((p) => Object.assign({}, bySymbol.get(p.symbol), { reason: cycleReason(p.cell) }));
-      const def = { id: 'evolved', name: '진화형(자동탐색)', horizon: 'swing', maxHoldDays: STRATEGY_RULES.evolved.maxHoldDays, candidates: () => list, shouldBuy: () => true };
+      const def = { id: 'evolved', name: '진화형(자동탐색)', horizon: 'swing', maxHoldDays: STRATEGY_RULES.evolved.maxHoldDays, maxExposurePct: STRATEGY_RULES.evolved.maxExposurePct, candidates: () => list, shouldBuy: () => true };
       const result = await processStrategyMarket(def, 'KR', fetchKrQuote, cfg, list, today, baseRiskOf('evolved'), apiKey, log, costs, accounts);
       results.evolved = { kr: { cash: result.cash, positions: result.positions }, us: { cash: STARTING_CASH_US, positions: {} } };
       allActions.push(...result.actions);

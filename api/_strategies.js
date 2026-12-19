@@ -98,15 +98,15 @@ export const NO_AUTO_ADJUST_IDS = ['selective', 'breakout'];
 export const FIXED_RULE_IDS = ['opening-breakout', 'vwap-pullback', 'longterm', 'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse', 'dip-solo', 'crash-rebound', 'dip-avg'];
 export const OWN_SETTINGS_IDS = ['daytrade', ...FIXED_RULE_IDS];
 
-// 고정 규칙 전략들의 기본값. momentum은 자동매매 설정(cfg.risk)을 기본으로 쓰고, 없을 때만 아래 값을 씁니다.
+// 고정 규칙 전략들의 기본값. 예전엔 momentum만 설정의 cfg.risk를 먼저 봤는데, 숫자를 적는 곳이 두 군데라 여기를 바꿔도 안 바뀌어서 2026-12-20에 없앴어요.
 // 실제 매매에는 이 위에 "수동 수정/AI 자동조정" 값(오버라이드)이 덮어써져요.
 export const BASE_RISK = {
-  momentum: { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 },
+  momentum: { positionPct: 2.5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 },
   pullback: { positionPct: 5, stopLossPct: 4, takeProfitPct: 8, maxTradesPerDay: 3 },
   breakout: { positionPct: 5, stopLossPct: 3, takeProfitPct: 15, maxTradesPerDay: 2 }, // 2026-12-03 백테스트: 손절 -3%가 가장 안정적
   reversal: { positionPct: 4, stopLossPct: 3, takeProfitPct: 6, maxTradesPerDay: 3 },
   scalp: { positionPct: 3, stopLossPct: 2, takeProfitPct: 3, maxTradesPerDay: 8 },
-  selective: { positionPct: 8, stopLossPct: 4, takeProfitPct: 15, maxTradesPerDay: 2 }, // 2026-12-03 백테스트: 손절 -4%·익절 15%가 가장 좋음
+  selective: { positionPct: 4, stopLossPct: 4, takeProfitPct: 15, maxTradesPerDay: 2 }, // 2026-12-03 백테스트: 손절 -4%·익절 15%가 가장 좋음
   wideswing: { positionPct: 5, stopLossPct: 10, takeProfitPct: 25, maxTradesPerDay: 2 },
   baseline: { positionPct: 5, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3 },
   // 단계별 저점 매수는 다음 날 아침에 무조건 팔아서, 손절·익절은 장 마감 직전 몇 분 동안의 안전장치예요.
@@ -114,8 +114,8 @@ export const BASE_RISK = {
   'dip-nextday': { positionPct: 10, stopLossPct: 4, takeProfitPct: 8, maxTradesPerDay: 3 },
   'dip-solo': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
   'crash-rebound': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
-  // 처음 6%, 더 살 때도 그때 현금의 6%씩. 손절·익절은 매매 방식(_methods.js avgdown)이 정해서 여기 값은 화면 표시용이에요.
-  'dip-avg': { positionPct: 6, stopLossPct: 5, takeProfitPct: 3.3, maxTradesPerDay: 10 },
+  // 처음 9%, 더 살 때도 같은 금액씩. 손절·익절은 매매 방식(_methods.js avgdown)이 정해서 여기 값은 화면 표시용이에요.
+  'dip-avg': { positionPct: 9, stopLossPct: 5, takeProfitPct: 3.3, maxTradesPerDay: 10 },
   inverse: { positionPct: 30, stopLossPct: 3, takeProfitPct: 15, maxTradesPerDay: 1 }
 };
 
