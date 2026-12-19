@@ -319,6 +319,8 @@
   .stat{ background:var(--panel); padding:16px 18px; }
   .stat .k{ font-size:12px; color:var(--muted-2); font-weight:500; margin-bottom:6px; }
   .stat .v{ font-size:19px; font-weight:700; }
+  .wl-bar{ height:8px; border-radius:99px; background:var(--line); margin-top:12px; overflow:hidden; }
+  .wl-bar i{ display:block; height:100%; border-radius:99px; background:var(--ink); }
 
   .banner{
     border:1px solid var(--brand-dim); background:var(--brand-dim);
@@ -918,17 +920,28 @@
 
     <div class="banner">
       <b>진짜 돈이 아니라 연습용 가짜 돈으로 사고팔아요</b><br>
-      전략마다 가짜 돈(국내 1,000만원, 해외 7,000달러)을 따로 주고, 누가 더 잘 버는지 겨루게 해요. 실제 주문은 들어가지 않아요.
+      가짜 돈 1,000만원 하나를 켜진 전략들이 함께 써요. 실제 주문은 들어가지 않아요.
       <details class="more" style="margin:8px 0 0;"><summary>자세히 보기</summary><div class="more-body">
         <p>지금은 한국투자증권의 "모의투자" 연결이 아직 없어서, 이 사이트 안에서 가짜 계좌를 직접 만들어 계산해요. 주식을 "샀다"고 기록하고, 가격이 오르내리면 그만큼 계좌 금액이 바뀌는 식이에요.</p>
-        <p>관심종목에 넣은 주식과(켜두면) 거래대금이 많은 안전한 국내 주식을 지켜봐요. 미국 주식은 관심종목만 봐요.</p>
-        <p>장이 열려 있는 시간(국내 평일 09:00~15:20, 미국 정규장)에만 사고팔아요. 장이 닫힌 밤에는 실제로 살 수 없는 가격이라 쉬어요.</p>
+        <p>미리 정한 국내 50종목(하락장 전략은 인버스 ETF)만 사고팔아요.</p>
+        <p>장이 열려 있는 시간(평일 09:00~15:20)에만 사고팔아요. 장이 닫힌 밤에는 실제로 살 수 없는 가격이라 쉬어요.</p>
         <p>모의투자 연결이 준비되면 같은 규칙으로 모의투자 계좌에 주문이 들어가게 바꿀 수 있어요.</p>
       </div></details>
     </div>
 
     <!-- AI 연결이 끊겼을 때만 보이는 경고 띠 (loadAiUsage가 채워요) -->
     <div id="atAiAlert" class="banner" style="display:none; border-color:var(--up); background:#FFF5F5;"></div>
+
+    <div class="panel pad" style="margin-bottom:20px;">
+      <h3 style="margin:0 0 10px; font-size:15px;">함께 쓰는 지갑</h3>
+      <div class="stat-grid" id="atWallet"><div class="stat"><div class="k">지금 총액</div><div class="v">—</div></div></div>
+      <div class="wl-bar" id="atWalletBar" title="지갑에서 주식에 들어간 비율"><i style="width:0"></i></div>
+      <details class="more" style="margin-top:8px;"><summary>자세히 보기</summary><div class="more-body">
+        <p>전략마다 사는 때가 달라서, 한 전략이 쉬는 동안 다른 전략이 그 돈을 써요. 조건에 맞는 종목이 없으면 돈이 남아 있어요.</p>
+        <p>전략 하나가 살 수 있는 주식은 30%까지예요("급락 평단 낮추기"만 90%). 남은 돈이 모자라면 남은 만큼만 사거나 건너뛰어요.</p>
+        <p>전략 카드의 수익률은 "그 전략이 번 돈 ÷ 1,000만원"이에요. 모두 더하면 지갑 수익률이 돼요.</p>
+      </div></details>
+    </div>
 
     <div class="panel pad" style="margin-bottom:20px;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
@@ -939,11 +952,10 @@
           <button class="btn ghost" id="atShowHidden" type="button" style="font-size:12px; padding:6px 12px;">숨긴 전략 보기</button>
         </div>
       </div>
-      <p class="easy" style="margin-top:6px;">전략마다 가짜 돈을 따로 갖고 겨뤄요. 스위치로 켜고 끄고, 버튼으로 바로 고칠 수 있어요.</p>
+      <p class="easy" style="margin-top:6px;">스위치로 켜고 끄고, 버튼으로 바로 고칠 수 있어요.</p>
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
         <p><b>스위치</b>: 누르는 순간 바로 저장돼요. 끄면 그 전략은 새로 사지 않고, 들고 있던 주식은 다음 장중 실행 때 정리(가상 매도)해요. "급락 평단 낮추기"만 바로 팔지 않고 원래 규칙대로 마무리해요.</p>
         <p><b>수정</b>: 언제 팔지(<span class="term" data-term="손절">손절</span>·<span class="term" data-term="익절">익절</span>), 한 번에 얼마나 살지(<span class="term" data-term="비중">비중</span>), 하루에 몇 번까지 살지 정해요. 바꾼 내용은 "전략 변경 이력"에 남아요.</p>
-        <p><b>기록 초기화</b>: 설정은 그대로 두고, 가짜 계좌만 처음 돈으로 되돌려요. 설정을 크게 바꾼 뒤 처음부터 다시 비교하고 싶을 때 써요. 지난 매매 기록과 달력은 지워지지 않아요.</p>
         <p><b>숨기기</b>: 처음부터 들어 있는 전략은 지울 수 없어서, 대신 끄고 목록에서 숨겨요. "숨긴 전략 보기"로 언제든 다시 꺼낼 수 있어요.</p>
         <p><b>삭제</b>: 내가 전략연구실에서 저장한 "커스텀 전략"만 완전히 지울 수 있어요.</p>
       </div></details>
@@ -1180,16 +1192,15 @@
 
     <div class="panel pad" style="margin-bottom:20px;">
       <h3 style="margin-top:0; font-size:15px;">전략 성적 순위</h3>
-      <p class="easy">처음 받은 가짜 돈에 비해 지금 몇 % 늘었는지(줄었는지) 비교해요. 1등에 표시가 붙어요.</p>
+      <p class="easy">전략마다 함께 쓰는 1,000만원에서 얼마를 벌거나 잃었는지 비교해요.</p>
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
-        <p>예를 들어 1,000만원으로 시작해서 지금 1,050만원이 됐으면 <span class="up">+5%</span>예요.</p>
+        <p>예를 들어 한 전략이 50만원을 벌었으면 <span class="up">+5%</span>예요. 모두 더하면 지갑 수익률이 돼요.</p>
         <p>지금 갖고 있는 주식은 "지금 바로 판다면 손에 남는 돈"(수수료·세금을 뺀 금액)으로 계산해요. 그래서 실제 계좌와 비슷해요.</p>
-        <p><b>종합</b>: 국내 계좌(원)와 해외 계좌(달러)는 돈 단위가 달라서 그냥 더할 수 없어요. 그래서 각 계좌의 % 성적을 시작 금액 크기에 맞춰 섞어서 하나의 %로 만들었어요.</p>
       </div></details>
-      <table id="atStrategyTable">
-        <thead><tr><th>전략</th><th>국내 손익률</th><th>해외 손익률</th><th>종합 손익률</th><th></th></tr></thead>
+      <div style="overflow-x:auto;"><table id="atStrategyTable">
+        <thead><tr><th>전략</th><th class="num">번 돈</th><th class="num">지갑 대비</th><th class="num">주식에 든 돈</th><th></th></tr></thead>
         <tbody id="atStrategyBody"></tbody>
-      </table>
+      </table></div>
     </div>
 
     <div class="panel pad" style="margin-bottom:20px;">
@@ -1198,7 +1209,7 @@
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
         <p><b>실현손익</b>: 주식을 팔아서 "확정된" 번 돈이나 잃은 돈이에요. 아직 갖고 있는 주식의 오르내림은 들어가지 않아요.</p>
         <p><b>해외주식 <span class="term" data-term="양도세">양도세</span></b>: 1년 동안 미국 주식으로 번 돈과 잃은 돈을 합친 뒤, 250만원을 빼고 남은 금액의 22%예요. 예를 들어 1년에 300만원을 벌었으면 (300만 − 250만) × 22% = 11만원이에요.</p>
-        <p>전략마다 계좌가 따로라서 "이 전략 하나만 썼다면 낼 세금"으로 계산했어요. 달러는 판 날의 환율로 원화로 바꿨어요.</p>
+        <p>"이 전략 하나만 썼다면 낼 세금"으로 계산했어요. 달러는 판 날의 환율로 원화로 바꿨어요.</p>
         <p>실제 신고할 금액은 꼭 증권사·국세청 안내로 다시 확인하세요.</p>
       </div></details>
       <table id="atTaxTable">
@@ -1443,6 +1454,7 @@
         <div><label style="font-size:11.5px; color:var(--muted-2); display:block; margin-bottom:4px;">종료일</label><input type="date" id="sbEnd" style="width:100%"></div>
         <div><label style="font-size:11.5px; color:var(--muted-2); display:block; margin-bottom:4px;">시작 금액(원)</label><input type="number" id="sbCash" style="width:100%" value="10000000" step="1000000" min="1000000"></div>
         <div><label style="font-size:11.5px; color:var(--muted-2); display:block; margin-bottom:4px;">체결 계산</label><select id="sbFill" style="width:100%"><option value="pct">비율 0.05% (자동매매와 같음)</option><option value="tick">호가 1칸 (더 엄격)</option></select></div>
+        <div><label style="font-size:11.5px; color:var(--muted-2); display:block; margin-bottom:4px;">돈 쓰는 방법</label><select id="sbMoney" style="width:100%"><option value="1">함께 쓰기 (자동매매와 같음)</option><option value="0">전략마다 따로</option></select></div>
         <div><button class="btn" id="sbRun" type="button" style="width:100%;">백테스트 실행</button></div>
       </div>
       <div id="sbMsg" style="font-size:12.5px; color:var(--muted);"></div>
@@ -4496,7 +4508,7 @@
       ? [btn('unhide','다시 보이기')]
       : (canEdit ? [btn('edit','수정')] : []).concat([btn('detail','자세히'), (s.kind === 'builtin' && s.id !== 'baseline' ? btn('learn','학습 기록') : ''),
           '<span class="st-more-wrap"><button type="button" data-act="more" aria-label="더보기" class="'+(menuOpen?'on':'')+'">⋯</button>' +
-          (menuOpen ? '<span class="st-menu">'+btn('reset','기록 초기화')+(s.kind === 'custom' ? btn('delete','삭제','danger') : btn('hide','숨기기'))+'</span>' : '') + '</span>']);
+          (menuOpen ? '<span class="st-menu">'+(s.kind === 'custom' ? btn('delete','삭제','danger') : btn('hide','숨기기'))+'</span>' : '') + '</span>']);
     var sw = s.hidden ? '<span style="font-size:11.5px; color:var(--muted-2);">숨김</span>'
       : '<label class="switch" title="켜기/끄기"><input type="checkbox" data-act="toggle" '+(s.enabled?'checked':'')+' aria-label="'+escapeHtml(s.name)+' 켜기"><span></span></label>';
     var editing = atOpen.id === s.id && atOpen.panel === 'edit';
@@ -4525,7 +4537,7 @@
     var m = atMetric(id), hold = atPerf[id] && atPerf[id].holding;
     if(!m) return '<div class="st-big" style="color:var(--muted-2);">—</div><div class="st-sub">수익률 · '+AT_PERIOD_TEXT[atPerfMode]+'</div>';
     var sub = atPerfMode === 'all'
-      ? '전체 기간 수익률(처음 돈 대비 지금 계좌)'+(hold ? ' · 보유 '+hold+'종목' : '')
+      ? '번 돈 '+(atPerf[id].pl>=0?'+':'')+fmt(atPerf[id].pl,0)+'원 · 지갑 대비'+(hold ? ' · 보유 '+hold+'종목' : '')
       : (m.none ? AT_PERIOD_TEXT[atPerfMode]+' 판 것 없음' : AT_PERIOD_TEXT[atPerfMode]+' 판 것 '+(m.pnl>=0?'+':'')+fmt(m.pnl,0)+'원 · '+m.wins+'/'+m.sells+'승');
     return '<div class="st-big '+(m.pct>=0?'up':'down')+'">'+(m.pct>=0?'+':'')+fmt(m.pct,2)+'%</div><div class="st-sub">'+sub+'</div>';
   }
@@ -4769,9 +4781,9 @@
   // 모든 전략의 숫자를 처음 값으로 되돌리고 실험을 새로 시작해요. 가짜 계좌까지 초기화할지는 한 번 더 물어봐요.
   document.getElementById('atResetAll').addEventListener('click', function(){
     if(!confirm('모든 전략의 손절·익절·비중·하루 횟수를 처음 값으로 되돌릴까요?\n\n· 진행 중인 AI 실험은 "중단됨"으로 닫혀요(지금까지 배운 기록은 남아요).\n· 그다음부터 새로 지켜보고 실험해요.\n· 데이트레이딩 설정은 그대로예요.')) return;
-    var withAccounts = confirm('가짜 계좌도 모두 처음 돈(국내 1,000만원 / 해외 7,000달러)으로 초기화할까요?\n\n[확인] 계좌도 초기화 — 깨끗하게 다시 비교해요\n[취소] 숫자만 되돌리고 계좌는 그대로');
+    var withAccounts = confirm('함께 쓰는 지갑도 처음 돈(1,000만원)으로 초기화할까요? 들고 있는 주식은 없어져요.\n\n[확인] 지갑도 초기화 — 깨끗하게 다시 시작해요\n[취소] 숫자만 되돌리고 지갑은 그대로');
     atPost('reset-all-risk', { resetAccounts: withAccounts }).then(function(d){
-      alert('되돌렸어요. ' + (withAccounts ? '가짜 계좌도 초기화했어요.' : '계좌는 그대로예요.'));
+      alert('되돌렸어요. ' + (withAccounts ? '지갑도 초기화했어요.' : '지갑은 그대로예요.'));
       loadStrategyCards();
       loadAutoTradeStatus();
     }).catch(function(err){ alert(err.message); });
@@ -4840,14 +4852,6 @@
         atOpen = { id:null, panel:null };
         renderStrategyCards();
       }).catch(function(err){ msg.textContent = err.message; msg.style.color = 'var(--down)'; });
-      return;
-    }
-    if(act === 'reset'){
-      if(!confirm('"'+s.name+'"의 가짜 계좌를 처음 상태로 되돌릴까요?\n\n· 현금이 처음 돈(국내 1,000만원 / 해외 7,000달러)으로 돌아가요.\n· 지금 갖고 있는 주식은 없어져요.\n· 전략 설정, 지난 매매 기록, 캘린더는 그대로 남아요.')) return;
-      atPost('reset-account', { strategyId: id }).then(function(){
-        loadAutoTradeStatus();
-        alert('초기화했어요. 다음 매매부터 처음 돈으로 다시 시작해요.');
-      }).catch(function(err){ alert(err.message); });
       return;
     }
     if(act === 'hide' || act === 'unhide'){
@@ -5096,6 +5100,18 @@
     btn.textContent = expanded ? '접기' : '더보기';
   });
 
+  // 함께 쓰는 지갑: 총액·번 돈·주식에 든 돈·남은 돈
+  function renderWallet(w){
+    var box = document.getElementById('atWallet');
+    if(!box || !w) return;
+    var won = function(v){ return fmt(v,0)+'원'; };
+    var cell = function(k, v, cls){ return '<div class="stat"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>'; };
+    box.innerHTML = cell('지금 총액', won(w.value)) +
+      cell('번 돈', (w.pnl>=0?'+':'')+won(w.pnl)+' <span style="font-size:13px;">('+(w.pct>=0?'+':'')+fmt(w.pct,2)+'%)</span>', w.pnl>=0?'up':'down') +
+      cell('주식에 든 돈', won(w.stocks)+' <span style="font-size:13px; color:var(--muted);">('+fmt(w.usedPct,0)+'%)</span>') +
+      cell('남은 돈', won(w.free));
+    document.querySelector('#atWalletBar i').style.width = Math.min(100, w.usedPct)+'%';
+  }
   function loadAutoTradeStatus(){
     fetchAtLog().then(function(data){
       var strategies = data.strategies || {};
@@ -5110,6 +5126,8 @@
           order.push(id);
         }
       });
+
+      renderWallet(data.wallet);
 
       // ---- 전략 경쟁 비교 테이블 ----
       var rows = order.map(function(id){
@@ -5130,7 +5148,7 @@
       atPerf = {};
       rows.forEach(function(r){
         var s = strategies[r.id];
-        atPerf[r.id] = { pct: r.combinedPct, holding: Object.keys((s.kr && s.kr.positions) || {}).length + Object.keys((s.us && s.us.positions) || {}).length };
+        atPerf[r.id] = { pct: r.combinedPct, pl: r.kr.pl, holding: Object.keys((s.kr && s.kr.positions) || {}).length + Object.keys((s.us && s.us.positions) || {}).length };
       });
       renderStrategyCards();
       renderRankRail();
@@ -5138,7 +5156,7 @@
       var stratBody = document.getElementById('atStrategyBody');
       stratBody.innerHTML = rows.map(function(r){
         var badge = r.id === bestId ? '<span style="background:#FFECEE; color:var(--up); font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px;">1위</span>' : '';
-        return '<tr><td>'+atStratLabel(r.id)+'</td><td>'+atPctBadge(r.kr.plPct)+'</td><td>'+atPctBadge(r.us.plPct)+'</td><td>'+atPctBadge(r.combinedPct)+'</td><td>'+badge+'</td></tr>';
+        return '<tr><td>'+atStratLabel(r.id)+'</td><td class="num"><span class="'+(r.kr.pl>=0?'up':'down')+'">'+(r.kr.pl>=0?'+':'')+fmt(r.kr.pl,0)+'원</span></td><td class="num">'+atPctBadge(r.combinedPct)+'</td><td class="num">'+(r.kr.posValue ? fmt(r.kr.posValue,0)+'원' : '—')+'</td><td>'+badge+'</td></tr>';
       }).join('');
 
       // ---- 보유 종목 (전략별로 묶어서 표시) ----
@@ -6464,20 +6482,22 @@
     var btn = this, msg = document.getElementById('sbMsg'), out = document.getElementById('sbResult');
     var ids = Array.prototype.slice.call(document.querySelectorAll('#sbStrategies input:checked')).map(function(x){ return x.value; });
     if(!ids.length){ msg.textContent = '전략을 하나 이상 골라 주세요.'; return; }
-    if(ids.length > 8){ msg.textContent = '한 번에 8개까지 비교할 수 있어요.'; return; }
+    if(ids.length > 12){ msg.textContent = '한 번에 12개까지 계산할 수 있어요.'; return; }
+    var together = document.getElementById('sbMoney').value === '1' && ids.length > 1;
     var start = document.getElementById('sbStart').value.replace(/-/g,''), end = document.getElementById('sbEnd').value.replace(/-/g,'');
     var cash = Number(document.getElementById('sbCash').value) || 10000000;
     btn.disabled = true; out.innerHTML = '';
     sbPrepare(msg).then(function(){
       msg.innerHTML = '<span class="spinner"></span>&nbsp; 계산 중…';
-      return fetch('/api/backtest?mode=strategy&ids='+encodeURIComponent(ids.join(','))+'&start='+start+'&end='+end+'&cash='+cash+'&fill='+sbFillVal())
+      return fetch('/api/backtest?mode=strategy&ids='+encodeURIComponent(ids.join(','))+'&start='+start+'&end='+end+'&cash='+cash+'&fill='+sbFillVal()+(together ? '&together=1' : ''))
         .then(function(r){ return r.json().then(function(d){ if(!r.ok) throw new Error(d.error || '계산하지 못했어요.'); return d; }); });
     }).then(function(d){
       btn.disabled = false;
       msg.innerHTML = '기간 '+sbYmdText(d.period[0])+' ~ '+sbYmdText(d.period[1])+' ('+d.tradingDays+'거래일) · 시작 금액 '+fmt(d.startingCash,0)+'원 · 볼 수 있는 기간 '+sbYmdText(d.available[0])+' ~ '+sbYmdText(d.available[1]);
       var bm = d.benchmark || {};
       var rows = d.results.slice().sort(function(a,b){ return (b.totalReturnPct||-999) - (a.totalReturnPct||-999); });
-      var html = sbVerdictCards(rows, bm) + '<div style="overflow-x:auto;"><table><thead><tr><th>전략</th><th>수익률(나쁜 쪽)</th><th>범위</th><th>최대 손실 폭</th><th>매수/매도</th><th>승률</th><th>비용</th><th>신뢰도</th></tr></thead><tbody>';
+      var T = d.total;
+      var html = sbVerdictCards(rows, bm) + (T ? '<div class="stat-grid" style="margin-bottom:12px;"><div class="stat"><div class="k">함께 쓴 결과</div><div class="v">'+sbPct(T.totalReturnPct)+'</div></div><div class="stat"><div class="k">최대 손실 폭</div><div class="v down">'+fmt(T.maxDrawdownPct,1)+'%</div></div><div class="stat"><div class="k">평균 사용률</div><div class="v">'+fmt(T.usedPct,0)+'%</div></div><div class="stat"><div class="k">돈이 꽉 찬 날</div><div class="v">'+fmt(T.fullDaysPct,0)+'%</div></div></div>' : '') + '<div style="overflow-x:auto;"><table><thead><tr><th>전략</th><th>수익률(나쁜 쪽)</th><th>범위</th><th>최대 손실 폭</th><th>매수/매도</th><th>승률</th><th>비용</th><th>신뢰도</th></tr></thead><tbody>';
       rows.forEach(function(r){
         if(r.skipped){ html += '<tr><td>'+escapeHtml(AT_STRATEGY_NAMES[r.id] || r.id)+'</td><td colspan="7" style="color:var(--muted-2);">'+escapeHtml(r.skipped)+'</td></tr>'; return; }
         html += '<tr><td><b>'+escapeHtml(AT_STRATEGY_NAMES[r.id] || r.name)+'</b><br><span style="color:var(--muted-2); font-size:11px;">'+escapeHtml(r.isRule ? (r.ruleText || '') : (r.methodText || ''))+'</span>'+(r.note ? '<br><span style="color:var(--up); font-size:11px;">'+escapeHtml(r.note)+'</span>' : '')+'</td>' +
@@ -6505,14 +6525,15 @@
       // 자산 변화 그래프(시작 금액 대비 %)
       if(sbChart){ sbChart.destroy(); sbChart = null; }
       var palette = ['#e5484d','#3e63dd','#30a46c','#f76b15','#8e4ec6','#12a594','#d6409f','#978365'];
+      var colorOf = function(r, i){ return r.id === '_all' ? '#1f2328' : palette[(d.total ? i - 1 : i) % palette.length]; }; // 지갑 선은 전략 색과 겹치지 않게 검정
       var valid = rows.filter(function(r){ return !r.skipped && r.equity && r.equity.length; });
       if(valid.length && window.Chart){
         var labels = valid[0].equity.map(function(e){ return sbYmdText(e.date); });
         sbChart = new Chart(document.getElementById('sbChart').getContext('2d'), {
           type: 'line',
-          data: { labels: labels, datasets: valid.map(function(r, i){
+          data: { labels: labels, datasets: (d.total ? [{ id:'_all', name:'함께 쓴 지갑', equity:d.total.equity }] : []).concat(valid).map(function(r, i){
             return { label: AT_STRATEGY_NAMES[r.id] || r.name, data: r.equity.map(function(e){ return Math.round((e.equity / d.startingCash - 1) * 10000) / 100; }),
-              borderColor: palette[i % palette.length], backgroundColor: palette[i % palette.length], pointRadius: 0, borderWidth: 2, tension: 0.15 };
+              borderColor: colorOf(r, i), backgroundColor: colorOf(r, i), pointRadius: 0, borderWidth: r.id === '_all' ? 3 : 2, tension: 0.15 };
           }) },
           options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
             plugins: { legend: { labels: { boxWidth: 10, font: { size: 11 } } } },

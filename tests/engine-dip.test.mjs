@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 Object.assign(process.env, { KV_REST_API_URL: 'http://kv.test', KV_REST_API_TOKEN: 't', KIS_APP_KEY: 't', KIS_APP_SECRET: 't', AUTO_TRADE_SECRET: 't', ANTHROPIC_API_KEY: '' });
 
 const store = new Map(), prices = {};
-let clock = 0, index = 0, dieAtLog = false;
+let clock = 0, index = 0, dieAtLog = false, busy = false;
 const realNow = Date.now;
 Date.now = () => clock;
 const J = (o) => new Response(JSON.stringify(o), { headers: { 'content-type': 'application/json' } });
@@ -15,6 +15,7 @@ globalThis.fetch = async (url, opts) => {
     const c = JSON.parse(opts.body);
     if (c[0] === 'GET') return J({ result: store.get(c[1]) ?? null });
     if (c[0] === 'MGET') return J({ result: c.slice(1).map((k) => store.get(k) ?? null) });
+    if (busy && c[1] === 'lock:auto-trade') return J({ result: null });
     if (dieAtLog && /^M?SET$/.test(c[0]) && c.some((x) => /^autotrade:(log|trades|realized|daily)/.test(String(x)))) return new Response('', { status: 500 });
     if (c[0] === 'SET' || c[0] === 'MSET') { for (let i = 1; i + 1 < c.length; i += 2) { store.set(c[i], c[i + 1]); if (c[0] === 'SET') break; } return J({ result: 'OK' }); }
     return J({ result: null });
@@ -30,7 +31,7 @@ globalThis.fetch = async (url, opts) => {
 const { default: engine } = await import('../api/auto-trade-check.js');
 const { recordGaps } = await import('../api/_healthcheck.js');
 const { FIXED_UNIVERSE } = await import('../api/_universe.js');
-const { LINEUP_VERSION } = await import('../api/_strategies.js');
+const { LINEUP_VERSION, STRATEGY_IDS, keysFor } = await import('../api/_strategies.js');
 const A = FIXED_UNIVERSE[0].symbol;
 
 async function run(at) {
@@ -130,6 +131,49 @@ test('실행이 중간에 끊겨도 매도 기록이 사라지지 않고, 두 �
     assert.equal(sells('autotrade:trades:2026-12-22'), 1);
   }
   assert.equal(JSON.parse(store.get('autotrade:realized:2026'))['dip-solo'].krTrades, 1);
+  prices[A] = 0;
+});
+
+const KR = STRATEGY_IDS.map((id) => keysFor(id, 'KR'));
+const book = (k, d) => JSON.parse(store.get(k) || d);
+const heldCost = () => KR.reduce((s, k) => s + Object.values(book(k.positionsKey, '{}')).reduce((t, p) => t + p.costBasis, 0), 0);
+const walletLeft = () => KR.reduce((s, k) => s + book(k.cashKey, '10000000') - 10_000_000, 10_000_000);
+
+test('함께 쓰는 지갑: 여러 전략이 한꺼번에 사도 모두 합쳐 1천만원을 넘지 않는다', async () => {
+  reset(); index = -4; setOn({ 'crash-rebound': true, 'dip-avg': true, 'staged-dip': true, 'dip-rebound': true });
+  FIXED_UNIVERSE.forEach((u) => { prices[u.symbol] = -6; });
+  store.set('autotrade:wallet', JSON.stringify({ date: '2026-12-21', extra: 0 }));
+  store.set(keysFor('longterm', 'KR').cashKey, '4000000'); // 꺼진 전략이 잃은 돈(600만원)도 지갑에서 빠져 있어야 해요
+  const bought = new Set((await run('2026-12-21T15:01')).map((a) => a.split(' ')[0]));
+  assert.ok(bought.size >= 2, '두 전략 이상이 사야 시험이 돼요');
+  for (const at of ['15:02', '15:03', '15:04', '15:05']) await run('2026-12-21T' + at);
+  assert.ok(heldCost() <= 4_000_000, '지갑보다 많이 샀어요: ' + heldCost());
+  assert.ok(walletLeft() >= 0 && Math.abs(walletLeft() + heldCost() - 4_000_000) < 100);
+  FIXED_UNIVERSE.forEach((u) => { prices[u.symbol] = 0; });
+});
+
+test('함께 쓰는 지갑: 처음 한 번만 옛 계좌를 보관하고 1천만원으로 새로 시작한다', async () => {
+  reset(); index = 0;
+  const k = keysFor('selective', 'KR'), old = { [A]: { qty: 10, avgPrice: 10000, costBasis: 100000, entryDate: '2026-12-17', name: '가' } };
+  store.set(k.positionsKey, JSON.stringify(old)); store.set(k.cashKey, '7000000');
+  store.set('autotrade:log', JSON.stringify([{ ts: 1, date: '2026-12-17', market: 'KR', strategy: 'selective', symbol: A, side: 'BUY', qty: 10 }]));
+  await run('2026-12-21T09:01');
+  assert.deepEqual(book(k.positionsKey), {}); assert.equal(book(k.cashKey), 10_000_000);
+  const kept = book('autotrade:wallet:before').accounts;
+  assert.deepEqual(kept[k.positionsKey], old); assert.equal(kept[k.cashKey], 7_000_000);
+  assert.equal(book('autotrade:log').length, 1); // 매매 기록은 그대로
+  store.set(k.cashKey, '9900000');
+  await run('2026-12-21T09:02');
+  assert.equal(book(k.cashKey), 9_900_000); // 두 번 초기화하지 않아요
+  assert.equal(book('autotrade:strategy-changes').filter((c) => /-reset-all/.test(c.id)).length, 1);
+});
+
+test('함께 쓰는 지갑: 앞 실행이 도는 중이면 쉬어서 같은 돈을 두 번 쓰지 않는다', async () => {
+  reset(); index = -0.5; prices[A] = -6; busy = true; clock = Date.parse('2026-12-21T15:01:00+09:00');
+  let out; const res = { status: () => res, json: (o) => { out = o; return res; }, setHeader() {} };
+  await engine({ query: { key: 't' }, headers: {}, method: 'GET' }, res);
+  busy = false;
+  assert.equal(out.reason, 'busy'); assert.equal(store.has('autotrade:log'), false);
   prices[A] = 0;
 });
 

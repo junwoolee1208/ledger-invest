@@ -35,6 +35,7 @@ import { dayRulesFor, intradayBuySignal, SCALP_MIN_CHANGE_PCT, sizeByVolatility,
 import { hhmmToMin } from './_daytrade.js';
 import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL } from './_minute-data.js';
 import { ruleSignal, ruleDayRules } from './_rules.js';
+import { walletFree, walletOrder } from './_wallet.js';
 
 export const SIM_STRATEGY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'momentum', 'evolved',
   'dip-rebound', 'dip-nextday', 'dip-solo', 'crash-rebound', 'dip-avg', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
@@ -480,6 +481,52 @@ function ruleEntryFlat(rule, f, bars, b, idxAt, gateKind, regimePrev) {
 // opts: { costs, startingCash, method, methods, daytrade, evolved, riskOverrides, keepTrades, pathMode, fill:'pct'|'tick', rule,
 //         startState: { cash, positions } — 빈 계좌 대신 이 계좌에서 시작(실제와 맞춰보기용) }
 export function simulateStrategy(id, data, dates, opts) {
+  const run = strategySteps(id, data, dates, opts);
+  let step = run.next();
+  while (!step.done) step = run.next();
+  return step.value;
+}
+
+// ---- 여러 전략이 1천만원을 함께 쓰는 시험 ----
+// 실제 매매처럼 시간 순서대로 번갈아 움직여요: 같은 시각이면 walletOrder 순서(자동매매와 같아요).
+// 전략마다 "장부"(처음 1천만원 + 번 돈 − 들고 있는 주식)를 따로 적고, 실제로 쓸 수 있는 돈은 모두 합친 지갑(_wallet.js)에 남은 만큼이에요.
+// each: { 전략: 덮어쓸 opts(조립한 전략의 rule, startState 등) }, opts.otherCash: 여기 없는 전략의 장부(맞춰보기용)
+export function simulateTogether(ids, data, dates, opts, each) {
+  const startCash = opts.startingCash || 10_000_000;
+  const books = [], days = new Map();
+  let short = 0;
+  const pool = {
+    join: (cashOf) => books.push(cashOf),
+    free: () => walletFree(books.map((cashOf) => cashOf()).concat(opts.otherCash || []), startCash),
+    short: () => { short++; },
+    mark: (date, gain, held) => { const d = days.get(date) || { gain: 0, held: 0 }; d.gain += gain; d.held += held; days.set(date, d); }
+  };
+  const runs = walletOrder(ids).map((id) => ({ id, it: strategySteps(id, data, dates, Object.assign({}, opts, (each || {})[id] || {}, { pool })), out: null, at: 0 }));
+  const advance = (x) => { const step = x.it.next(); if (step.done) { x.out = step.value; x.at = Infinity; } else x.at = step.value; };
+  runs.forEach(advance);
+  for (;;) {
+    let next = null;
+    for (const x of runs) if (x.at !== Infinity && (!next || x.at < next.at)) next = x;
+    if (!next) break;
+    advance(next);
+  }
+  let peak = startCash, mdd = 0, used = 0, full = 0;
+  const equity = Array.from(days.keys()).sort().map((date) => {
+    const d = days.get(date), value = startCash + d.gain, u = d.held / value;
+    peak = Math.max(peak, value); mdd = Math.min(mdd, (value - peak) / peak * 100);
+    used += u; if (u >= 0.95) full++;
+    return { date, equity: Math.round(value), usedPct: r2(u * 100) };
+  });
+  const last = equity.length ? equity[equity.length - 1].equity : startCash, n = equity.length || 1;
+  return {
+    results: runs.map((x) => x.out),
+    total: { totalReturnPct: r2((last / startCash - 1) * 100), profit: last - startCash, finalEquity: last, maxDrawdownPct: r2(mdd),
+      usedPct: r2(used / n * 100), fullDaysPct: r2(full / n * 100), shortBuys: short, equity }
+  };
+}
+
+// 한 전략의 하루하루. 함께 쓰는 시험(opts.pool)일 때만 "지금 몇 시"를 내보내며 멈춰서, 다른 전략과 시간 순서가 맞아요.
+function* strategySteps(id, data, dates, opts) {
   const rule = opts.rule || null;
   if (!rule && id === 'evolved' && !opts.evolvedPlan) return { id, skipped: '진화형이 살 종목 목록(_cycle.js cyclePlan)이 없어서 계산할 수 없어요.' };
   const tickMode = opts.fill === 'tick';
@@ -499,6 +546,10 @@ export function simulateStrategy(id, data, dates, opts) {
   const sellFill = (side, p) => (tickMode && side !== 'TAKE_PROFIT' && side !== 'PARTIAL_TAKE' ? Math.max(1, p - tickSize(p, prof.etf)) : p);
   let cash = opts.startState ? opts.startState.cash : startCash;
   const positions = opts.startState ? JSON.parse(JSON.stringify(opts.startState.positions)) : {};
+  const pool = opts.pool || null;
+  if (pool) pool.join(() => cash);
+  // 지금 쓸 수 있는 돈: 혼자면 내 현금, 함께 쓰면 지갑에 남은 돈까지만
+  const free = () => (pool ? Math.min(cash, pool.free()) : cash);
   const trades = [];
   const equity = [];
   let fees = 0, buysCount = 0, minuteDays = 0, curMinute = null;
@@ -516,6 +567,7 @@ export function simulateStrategy(id, data, dates, opts) {
     // 진화형: 그날 살 종목만, 성적 좋은 칸부터(실제 매매와 같은 순서)
     const candidates = id === 'evolved' && !rule ? opts.evolvedPlan.get(date) || [] : allCandidates;
     const di = allIdx.get(date);
+    if (pool) yield di * 10000;
     const prevDate = di > 0 ? data.allDates[di - 1] : null;
     const regimePrev = prevDate ? data.regimeByDate.get(prevDate) : null;
     const idx = data.index.get(date) || null;
@@ -554,7 +606,7 @@ export function simulateStrategy(id, data, dates, opts) {
       st.onAdd = (price) => {
         if (!st.pos.trancheBudget) return;
         if (realized <= -startCash * (COMMON_RULES.dailyLossLimitPct / 100)) return; // 하루 손실 한도면 더 사지 않아요(실제 매매와 같게)
-        const buy = planBuy(costs, 'KR', Math.min(st.pos.trancheBudget, cash, capRoom()), buyFill(price));
+        const buy = planBuy(costs, 'KR', Math.min(st.pos.trancheBudget, free(), capRoom()), buyFill(price));
         if (buy.qty < 1) return;
         cash -= buy.total; fees += buy.fee;
         const kind = m.buy.type === 'ladder' ? 'ladder' : m.buy.type === 'avgdown' ? 'avgdown' : 'pyramid';
@@ -596,7 +648,9 @@ export function simulateStrategy(id, data, dates, opts) {
       const exposure = Object.values(positions).reduce((s, p) => s + p.costBasis, 0);
       let budget = cash * (risk.positionPct / 100);
       if (prof.maxHold || prof.noMaxHold) budget = Math.max(0, Math.min(budget, (cash + exposure) * ((prof.maxExposurePct || COMMON_RULES.swingMaxExposurePct) / 100) - exposure));
-      return Math.min(budget, cash);
+      const can = Math.min(budget, free());
+      if (pool && can < budget) pool.short();
+      return can;
     };
 
     // S) 스윙 + 분봉이 있는 날: 5분마다 실제 매매와 같은 순서(보유 종목 점검 → 시장 필터 → 새로 사기)로 계산해요.
@@ -634,6 +688,7 @@ export function simulateStrategy(id, data, dates, opts) {
         const iq = idxAt ? idxAt(t) : null, iqEnd = idxAt ? idxAt(t, true) : null;
         for (let k = 0; k < 4; k++) {
           curMinute = t + PT_MIN[k];
+          if (pool) yield di * 10000 + curMinute;
           const nowIdx = k === 3 ? iqEnd : iq;
           for (const sym of Object.keys(positions)) {
             const day = dayOf(sym), bi = day ? day.slot[s] : -1;
@@ -747,6 +802,7 @@ export function simulateStrategy(id, data, dates, opts) {
         }
       };
       for (let t = DAY_START_MIN; t < DAY_END_MIN; t += BAR_MIN) {
+        if (pool) yield di * 10000 + t;
         for (const sym of Object.keys(positions)) {
           const s = sig.syms[sym], bar = s && s.byT.get(t);
           if (bar) stepHeld(sym, bar, 0);
@@ -765,7 +821,7 @@ export function simulateStrategy(id, data, dates, opts) {
             budget = sz.budget; extra = { stopPct: sz.stopPct, takePct: sz.takePct };
           } else budget = cash * (risk.positionPct / 100);
           curMinute = e.minute;
-          if (!openPos(e.sym, e.price, Math.min(budget, cash), data.maps[e.sym].get(date), e.vol, extra)) continue;
+          if (!openPos(e.sym, e.price, Math.min(budget, free()), data.maps[e.sym].get(date), e.vol, extra)) continue;
           buysM++;
           lastPx[e.sym] = e.price;
           stepHeld(e.sym, sig.syms[e.sym].byT.get(t), e.k + 1);
@@ -782,6 +838,7 @@ export function simulateStrategy(id, data, dates, opts) {
     // B) 새로 사기(스윙·기준선, 그리고 분봉이 없는 날의 기본 단타) — 분봉이 있으면 장중 언제 조건에 닿았는지까지 봐요.
     const lossLimit = startCash * (COMMON_RULES.dailyLossLimitPct / 100);
     let buysToday = 0;
+    if (pool && !useMinutes && !swingMinutes) yield di * 10000 + 1; // 분봉이 없는 날은 모두 팔 것부터 판 뒤에 사요
     const ruleIntradayNoMin = prof.intraday && rule;
     const idxAtDay = rule && !prof.intraday ? indexQuoteAt(data, date, prevDate) : null;
     const gateDaily = rule && idxAtDay ? true : gateOk(prof.gate, idx, regimePrev); // 조립한 스윙은 코스피 분봉이 있으면 순간마다 판단
@@ -815,7 +872,8 @@ export function simulateStrategy(id, data, dates, opts) {
           budget = Math.min(cash, accountValue * (Math.min(25, (0.5 / stopPct) * 100) / 100));
         } else budget = cash * (risk.positionPct / 100);
         if (prof.maxHold || prof.noMaxHold) budget = Math.max(0, Math.min(budget, accountValue * ((prof.maxExposurePct || COMMON_RULES.swingMaxExposurePct) / 100) - exposure));
-        budget = Math.min(budget, cash);
+        if (pool && free() < budget) pool.short();
+        budget = Math.min(budget, free());
         curMinute = f ? f.mins[hit.i] : null;
         if (!openPos(sym, hit.price, budget, b, f ? f.vols[hit.i] : undefined, extra)) { curMinute = null; continue; }
         buysToday++;
@@ -843,6 +901,7 @@ export function simulateStrategy(id, data, dates, opts) {
       value += planSell(costs, 'KR', positions[sym].qty, px, sellOpts).proceeds;
     });
     equity.push({ date, equity: Math.round(value) });
+    if (pool) pool.mark(date, value - startCash, value - cash);
   }
   const out = summarizeRun(rule ? id : id, m, startCash, equity, trades, fees, buysCount, opts.keepTrades);
   if (rule) out.name = rule.name;

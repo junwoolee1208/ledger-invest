@@ -17,10 +17,11 @@
 // 환경변수 AUTO_TRADE_SECRET과 일치할 때만 동작합니다.
 
 import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
-import { kvGetJson, kvSetJson, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
+import { kvCommand, kvGetJson, kvSetJson, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
 import { fetchSymbolHistory, scoreForStrategy, DAILY_LOOKBACK_DAYS, factorsAsOf, regimeAsOf } from './_backtest-core.js';
 import { normalizeCosts, COST_CONFIG_KEY, planBuy, planSell, positionCostBasis, fetchUsdKrw, REALIZED_KEY_PREFIX } from './_costs.js';
 import { hhmmToMin } from './_daytrade.js';
+import { WALLET_KEY, WALLET_CASH, walletFree, walletOrder, walletSetupKeys, walletSetupWrites } from './_wallet.js'; // 전략들이 함께 쓰는 1천만원
 import {
   BASE_RISK, keysFor, STARTING_CASH_US, SWING_MAX_HOLD_DAYS, weekdaysBetween, normalizeHorizon, COMMON_RULES, strategyEnabled,
   enabledMapOf, STRATEGY_IDS, STRATEGY_NAMES, LINEUP_VERSION, LINEUP_DATE, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
@@ -591,6 +592,14 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   const positions = accounts[keys.positionsKey] || {};
   let cash = accounts[keys.cashKey];
   if (typeof cash !== 'number') cash = keys.startingCash;
+  // 국내는 모든 전략이 1천만원 지갑을 함께 써요(_wallet.js). cash는 이 전략의 장부이고, 실제로 쓸 수 있는 돈은 지갑에 남은 만큼이에요.
+  const wallet = marketKey === 'KR' ? cfg._wallet : null;
+  const cashBefore = cash;
+  const freeCash = () => {
+    if (!wallet) return cash;
+    wallet.set(strategyDef.id, cash);
+    return Math.min(cash, walletFree([...wallet.values()]));
+  };
   const intraday = !!strategyDef.intraday;
   const dt = intraday ? strategyDef.dayRules(cfg) : null; // 단타 규칙(시간·손실한도·재매수 대기)
   const method = methodOf(strategyDef.id, cfg._methods); // 사는 방법·파는 방법(_methods.js)
@@ -710,12 +719,13 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
       // 단타는 손절이 자주 나서, 매번 AI에게 원인을 묻지 않습니다(API 비용 절약).
       if (decision.side === 'STOP_LOSS' && !intraday && !decision.breakeven) {
         const holdingDays = Math.max(0, Math.round((Date.parse(today) - Date.parse(pos.entryDate)) / 86400000));
-        entry.aiReason = await explainStopLoss({
+        // AI 설명은 늦을 수 있어서 모든 전략의 매매가 끝난 뒤에 한꺼번에 물어봐요(차례로 도는 다른 전략이 기다리지 않게).
+        (cfg._askLater = cfg._askLater || []).push(async () => { entry.aiReason = await explainStopLoss({
           strategyName: strategyDef.name, stopLossPct: stopPct,
           name: entry.name, symbol, buyReason: pos.reason,
           avgPrice: pos.avgPrice, price: q.price, pnlPct: entry.pnlPct,
           holdingDays, entryDate: pos.entryDate, today
-        }, apiKey);
+        }, apiKey); });
       }
       continue;
     }
@@ -746,9 +756,9 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   const accountValueNow = () => cash + exposureNow();
   // 며칠씩 들고 가는 전략은 계좌의 30%까지만 들고 있어요(밤사이 급락에 한꺼번에 물리지 않게).
   const capBudget = (budget) => {
-    if (strategyDef.horizon !== 'swing') return Math.min(budget, cash);
+    if (strategyDef.horizon !== 'swing') return Math.min(budget, freeCash());
     const room = accountValueNow() * ((strategyDef.maxExposurePct || COMMON_RULES.swingMaxExposurePct) / 100) - exposureNow();
-    return Math.max(0, Math.min(budget, cash, room));
+    return Math.max(0, Math.min(budget, freeCash(), room));
   };
 
   // 3) 나눠 사기·더 사기: 이미 산 종목이 정한 가격에 닿으면 남겨둔 몫을 더 사요.
@@ -851,10 +861,12 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
     const saved = await kvMSetJson(Object.assign({ [keys.positionsKey]: positions, [keys.cashKey]: cash }, actions.length ? { [pend]: (accounts[pend] || []).concat(actions) } : {}));
     if (!saved) {
       console.error('auto-trade-check.js: 계좌 저장 실패', strategyDef.id, marketKey);
+      if (wallet) wallet.set(strategyDef.id, cashBefore); // 매매가 없던 일이 됐으니 지갑도 되돌려요
       return { actions: [], cash: null, positions: null };
     }
   }
 
+  if (wallet) wallet.set(strategyDef.id, cash);
   return { actions, cash, positions, gate: gate.ok ? null : gate.why };
 }
 
@@ -979,6 +991,10 @@ async function runLongTermRebalance(token, today, savedState, fetchQuote, costs,
 
   const positions = accounts[keys.positionsKey] || {};
   let cash = typeof accounts[keys.cashKey] === 'number' ? accounts[keys.cashKey] : keys.startingCash;
+  // 다른 전략이 쓰고 있는 돈은 빼고 나눠요(지갑에 남은 만큼만). 장부에는 나중에 다시 더해요.
+  cfg._wallet.set('longterm', cash);
+  const usedByOthers = Math.max(0, cash - walletFree([...cfg._wallet.values()]));
+  cash -= usedByOthers;
   const targets = await fetchLongTermTargets(token);
   const prices = {};
   targets.forEach((t) => { prices[t.symbol] = t.price; });
@@ -1034,6 +1050,7 @@ async function runLongTermRebalance(token, today, savedState, fetchQuote, costs,
   state.startDate = state.startDate || today;
   state.rebalances = (state.rebalances || 0) + 1;
   if (index) { state.startIndex = state.startIndex || index; state.lastIndex = index; state.indexDate = today; }
+  cash += usedByOthers;
   // 계좌와 조정 기록을 함께 저장해요. 실패하면 이번 매매를 기록하지 않고, 다음 실행에서 다시 판단해요.
   const saved = await kvMSetJson({ [keys.positionsKey]: positions, [keys.cashKey]: cash, [LONGTERM_STATE_KEY]: state, [pendingKeyOf(keys)]: actions });
   if (!saved) {
@@ -1076,7 +1093,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY] : [])
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1095,6 +1112,11 @@ export default async function handler(req, res) {
   const cfg = snap[CONFIG_KEY];
   if (!cfg || !cfg.enabled) {
     res.status(200).json({ skipped: true, reason: 'disabled' });
+    return;
+  }
+  // 앞 실행이 아직 도는 중이면 쉬어요. 이제 돈을 함께 쓰니, 겹쳐 돌면 같은 돈을 두 번 쓸 수 있어요(실행은 길어야 30초).
+  if (krOpen && (await kvCommand(['SET', 'lock:auto-trade', '1', 'NX', 'EX', '35'])) !== 'OK') {
+    res.status(200).json({ skipped: true, reason: 'busy' });
     return;
   }
   cfg._krHoliday = krHoliday; // 이번 실행 동안만 쓰는 값(저장되지 않음)
@@ -1167,6 +1189,17 @@ export default async function handler(req, res) {
       : null;
 
     // 이번 실행에서 쓸 계좌를 명령 1번으로 함께 읽어요. 열린 시장의 계좌만 읽습니다.
+    // 지갑이 아직 없으면(함께 쓰기로 바꾼 뒤 첫 실행) 옛 계좌를 보관하고 새로 시작해요. 실패하면 이번 실행은 쉬어요.
+    const allIds = STRATEGY_IDS.concat((krOpen ? snap[CUSTOM_STRATEGIES_KEY] || [] : []).map((c) => c.id));
+    if (krOpen && !snap[WALLET_KEY]) {
+      const got = await kvMGetJson(walletSetupKeys(allIds));
+      const writes = got && walletSetupWrites(got, allIds, today, Date.now());
+      if (!got || (writes && !(await kvMSetJson(writes)))) {
+        res.status(503).json({ error: '지갑을 준비하지 못해 이번 실행을 건너뛰었어요.' });
+        return;
+      }
+      snap[WALLET_KEY] = (writes && writes[WALLET_KEY]) || got[WALLET_KEY];
+    }
     const accountKeys = [];
     const addAccount = (id, market) => { const k = keysFor(id, market); accountKeys.push(k.positionsKey, k.cashKey); };
     activeDefs.forEach((def) => {
@@ -1178,12 +1211,18 @@ export default async function handler(req, res) {
     if (regimeLabel) { addAccount('regime-adaptive', 'KR'); accountKeys.push(REGIME_KEY_PREFIX + regimeLabel); }
     // 끈 전략이 남긴 것도 되살리게 모든 전략의 "옮기지 못한 매매"를 같이 읽어요(명령 횟수는 그대로 1번).
     const pendingKeys = STRATEGY_IDS.concat(customList.map((c) => c.id)).flatMap((id) => [pendingKeyOf(keysFor(id, 'KR')), pendingKeyOf(keysFor(id, 'US'))]);
-    const accounts = await kvMGetJson(accountKeys.concat(pendingKeys));
+    // 꺼진 전략이 번 돈·잃은 돈도 지갑에 들어 있어서, 장부(현금)는 모든 전략 것을 읽어요.
+    const bookKeys = krOpen ? allIds.map((id) => keysFor(id, 'KR').cashKey).filter((k) => !accountKeys.includes(k)) : [];
+    const accounts = await kvMGetJson(accountKeys.concat(bookKeys, pendingKeys));
     if (!accounts) {
       res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
       return;
     }
 
+    if (krOpen) {
+      cfg._wallet = new Map(allIds.map((id) => [id, accounts[keysFor(id, 'KR').cashKey]]));
+      cfg._wallet.set('_extra', WALLET_CASH + ((snap[WALLET_KEY] || {}).extra || 0)); // 지운 전략이 남긴 손익
+    }
     const leftKeys = pendingKeys.filter((k) => Array.isArray(accounts[k]) && accounts[k].length);
     const recovered = recoverPending(leftKeys.map((k) => accounts[k]), log);
     recovered.forEach((e) => log.unshift(e));
@@ -1231,9 +1270,11 @@ export default async function handler(req, res) {
       cfg._daily = dailyObj;
     }
 
-    // 전략끼리는 서로 다른 KV 키(현금/보유종목)를 쓰기 때문에 서로 영향을 주지 않아, 동시에(병렬로)
-    // 처리해도 안전합니다 — 순서대로 하나씩 기다리던 것보다 전체 실행 시간이 훨씬 짧아집니다.
-    await Promise.all(activeDefs.concat(ruleDefs).map(async (def) => {
+    // 1천만원을 함께 쓰니 한 전략씩 차례로 돌아요(동시에 돌면 같은 돈을 두 번 쓸 수 있어요).
+    // 시세는 위에서 미리 받아 둬서 차례로 해도 빨라요. 순서는 백테스트와 같은 walletOrder예요.
+    const defOf = new Map(activeDefs.concat(ruleDefs).map((d) => [d.id, d]));
+    for (const id of walletOrder([...defOf.keys()])) {
+      const def = defOf.get(id);
       // 전략별로 AI가 자동 조정한 값(오버라이드)이 있으면 하드코딩된 기본값/사용자 설정 위에 덮어씁니다.
       // (규칙이 따로 정해진 전략은 오버라이드를 적용하지 않음)
       const risk = def.ownRules ? def.getRisk(cfg) : Object.assign({}, def.getRisk(cfg), overrides[def.id] || {});
@@ -1245,7 +1286,7 @@ export default async function handler(req, res) {
       ]);
       results[def.id] = { kr: { cash: krResult.cash, positions: krResult.positions }, us: { cash: usResult.cash, positions: usResult.positions } };
       allActions.push(...krResult.actions, ...usResult.actions);
-    }));
+    }
 
     // ---- 진화형(자동탐색) + 커스텀 전략 — 둘 다 "가중치 점수 ≥ 매수기준"이면 사는 같은 방식이라
     // (국내 종목만 지원), 종목별 팩터 계산을 한 번만 해서 같이 씁니다.
@@ -1297,7 +1338,7 @@ export default async function handler(req, res) {
       customList.filter((c) => c.type !== 'rule').forEach((c) => weightDefs.push({ id: c.id, name: c.name, strategy: c, horizon: normalizeHorizon(c.horizon) }));
       if (regimeStrategy) weightDefs.push({ id: 'regime-adaptive', name: '시장적응형(' + regimeLabelKo(regimeLabel) + ')', strategy: regimeStrategy, horizon: 'swing' });
 
-      await Promise.all(weightDefs.map(async (wd) => {
+      for (const wd of weightDefs) { // 지갑을 함께 쓰니 차례로
         const def = {
           id: wd.id, name: wd.name, horizon: wd.horizon, gate: wd.horizon === 'day' ? 'up' : 'swing',
           ...(wd.horizon === 'day' ? { intraday: true, dayRules: () => DAY_CLOSE_RULES } : {}),
@@ -1311,7 +1352,7 @@ export default async function handler(req, res) {
         const result = await processStrategyMarket(def, 'KR', fetchKrQuote, cfg, krCandidates, today, risk, apiKey, log, costs, accounts);
         results[wd.id] = { kr: { cash: result.cash, positions: result.positions }, us: { cash: STARTING_CASH_US, positions: {} } };
         allActions.push(...result.actions);
-      }));
+      }
     }
 
     // 장기 분산: 조정할 달이면 조정하고, 아니면 하루 한 번 코스피200만 적어요. 실패해도 다른 전략의 매매에는 영향이 없어요.
@@ -1337,6 +1378,9 @@ export default async function handler(req, res) {
         console.error('auto-trade-check.js(close disabled) error:', e);
       }
     }
+
+    // 손절 이유 AI: 매매는 이미 저장돼 있어서, 여기서 끊겨도 다음 실행이 기록을 되살려요(설명만 빠져요).
+    if (cfg._askLater && Date.now() - t0 < 12_000) await Promise.all(cfg._askLater.map((ask) => ask().catch(() => null)));
 
     // 이번 실행에서 생긴 모든 매매 기록을 한 번에 합쳐서 딱 한 번만 저장합니다.
     // 되살린 기록(recovered)은 이미 log에 있어요. 저장과 "옮기지 못한 매매" 비우기를 한 번에 해서 두 번 적히지 않아요.

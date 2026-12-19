@@ -22,9 +22,10 @@ import { tradingDayFn, lastClosedDay } from './_healthcheck.js';
 import { kvGetJson, kvSetJson, kvReady, kvMGetJson, kvMSetJson } from './_kv.js';
 import { FIXED_UNIVERSE, INVERSE_ETF, universeName } from './_universe.js';
 import { METHODS_KEY } from './_methods.js';
-import { prepareData, simulateStrategy, searchMethods, walkForward, benchmarks, SIM_STRATEGY_IDS, SIM_NOTES } from './_strategy-sim.js';
+import { WALLET_KEY, WALLET_CASH, WALLET_BEFORE_KEY } from './_wallet.js';
+import { prepareData, simulateStrategy, simulateTogether, searchMethods, walkForward, benchmarks, SIM_STRATEGY_IDS, SIM_NOTES } from './_strategy-sim.js';
 import { normalizeRule, describeRule } from './_rules.js';
-import { strategyEnabled, keysFor, OWN_SETTINGS_IDS, WEIGHT_BASED_IDS } from './_strategies.js';
+import { strategyEnabled, keysFor, STRATEGY_IDS, OWN_SETTINGS_IDS, WEIGHT_BASED_IDS } from './_strategies.js';
 import { startOfDay } from './_match.js'; // 실제와 맞춰보기: 그날 아침 계좌 되돌리기
 import { fetchIndexDaily } from './_bear.js';
 import { dipAvgDaysOf, trendRestOf } from './_entryrules.js'; // 급락 평단 낮추기 "사는 날" 설정을 백테스트에도 똑같이
@@ -835,7 +836,7 @@ async function handleStrategySim(req, res) {
   try {
     const input = await loadSimInputs();
     if (input.error) { res.status(503).json({ error: input.error }); return; }
-    const ids = String(req.query.ids || '').split(',').map((s) => s.trim()).filter((s) => isKnownId(s, input)).slice(0, 8);
+    const ids = String(req.query.ids || '').split(',').map((s) => s.trim()).filter((s) => isKnownId(s, input)).slice(0, 12);
     if (!ids.length) { res.status(400).json({ error: '전략을 하나 이상 골라 주세요.' }); return; }
     if (input.missing.length > 10) { res.status(409).json({ error: '과거 가격을 먼저 준비해야 해요.', needPrep: true, missing: input.missing.length }); return; }
     const data = prepareData(input.bars, input.indexRows);
@@ -847,7 +848,25 @@ async function handleStrategySim(req, res) {
     const fill = fillOf(req);
     // 하루 안의 가격 순서를 두 가지로 계산해서, 나쁜 쪽을 대표 결과로 쓰고 범위(range)를 같이 보여줘요.
     input.opts = withCycle(ids, data, input.opts);
-    const results = ids.map((id) => {
+    // together=1: 실제 매매처럼 고른 전략들이 시작 금액을 함께 써요. 결과의 total이 지갑 전체, results는 그 안에서 전략마다 번 몫이에요.
+    let total = null, results = null;
+    if (String(req.query.together || '') === '1') {
+      const each = {}, bad = [];
+      ids.forEach((id) => { const ro = ruleOptsFor(id, input, req.query); if (ro && ro.error) bad.push({ id, skipped: ro.error }); else each[id] = ro || {}; });
+      const good = Object.keys(each), base = Object.assign({}, input.opts, { startingCash: cash, keepTrades: true, fill });
+      const a = simulateTogether(good, data, dates, base, each), b = simulateTogether(good, data, dates, Object.assign({}, base, { pathMode: 'optimistic' }), each);
+      const main = b.total.totalReturnPct < a.total.totalReturnPct ? b : a, other = main === a ? b : a;
+      total = main.total;
+      total.range = { low: main.total.totalReturnPct, high: other.total.totalReturnPct };
+      const step = Math.max(1, Math.ceil(total.equity.length / 120));
+      total.equity = total.equity.filter((_, i) => i % step === 0 || i === total.equity.length - 1);
+      results = main.results.map((r) => {
+        const o = other.results.find((x) => x.id === r.id), rule = (each[r.id] || {}).rule;
+        if (!r.skipped && o && !o.skipped) r.range = { low: Math.min(r.totalReturnPct, o.totalReturnPct), high: Math.max(r.totalReturnPct, o.totalReturnPct) };
+        if (rule) { r.isRule = true; r.ruleText = describeRule(rule); }
+        return r;
+      }).concat(bad);
+    } else results = ids.map((id) => {
       const ro = ruleOptsFor(id, input, req.query);
       if (ro && ro.error) return { id, skipped: ro.error };
       const base = Object.assign({}, input.opts, { startingCash: cash, keepTrades: true, fill }, ro || {});
@@ -862,7 +881,7 @@ async function handleStrategySim(req, res) {
     res.status(200).json({
       ok: true, period: [dates[0], dates[dates.length - 1]], tradingDays: dates.length, startingCash: cash, fill,
       available: [data.allDates[25] || data.allDates[0], data.allDates[data.allDates.length - 1]],
-      results, benchmark: benchmarks(data, dates), missing: input.missing, notes: SIM_NOTES, hasMinutes: !!data.minute
+      results, total, benchmark: benchmarks(data, dates), missing: input.missing, notes: SIM_NOTES, hasMinutes: !!data.minute
     });
   } catch (e) {
     console.error('backtest.js(strategy) error:', e);
@@ -990,14 +1009,25 @@ async function handleReconcile(req, res) {
     const kstHm = (ts) => { const d = new Date(ts + 9 * 3600 * 1000); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
     // 그날이 마지막 매매일이면, 그날 아침 실제 계좌(들고 있던 종목·남은 돈)에서 시작해요. 더 옛날은 계좌를 되돌릴 수 없어 빈 계좌로 해요.
     const isLast = !(log || []).some((e) => e.market === 'KR' && e.date > date);
-    const acctKeys = isLast ? [].concat(...Array.from(ids).map((id) => { const k = keysFor(id, 'KR'); return [k.positionsKey, k.cashKey]; })) : [];
-    const acct = acctKeys.length ? await kvMGetJson(acctKeys) : null;
+    // 지갑을 함께 쓰기 시작한 뒤(_wallet.js)로는 백테스트도 전략들이 같은 돈을 나눠 쓰게 돌려요. 그 전 날짜는 보관해 둔 옛 계좌로, 전략마다 따로 비교해요.
+    const bookIds = SIM_STRATEGY_IDS.concat(STRATEGY_IDS, (input.customs || []).map((c) => c.id), Array.from(ids)).filter((x, i, a) => a.indexOf(x) === i);
+    const acctKeys = isLast ? [WALLET_KEY].concat(...bookIds.map((id) => { const k = keysFor(id, 'KR'); return [k.positionsKey, k.cashKey]; })) : [];
+    let acct = acctKeys.length ? await kvMGetJson(acctKeys) : null;
+    const wallet = acct && acct[WALLET_KEY], together = !!(wallet && date >= wallet.date);
+    if (wallet && !together) acct = ((await kvGetJson(WALLET_BEFORE_KEY, null)) || {}).accounts || null;
+    const startOf = (id) => { const k = keysFor(id, 'KR'); return acct ? startOfDay(acct[k.positionsKey], acct[k.cashKey], dayLog.filter((e) => e.strategy === id), date, k.startingCash) : null; };
+    let shared = null;
+    if (together) {
+      const each = {};
+      ids.forEach((id) => { const ro = ruleOptsFor(id, input, null); if (!(ro && ro.error)) each[id] = Object.assign({ startState: startOf(id) }, ro || {}); });
+      const otherCash = bookIds.filter((id) => !each[id]).map((id) => startOf(id).cash).concat([WALLET_CASH + (wallet.extra || 0)]);
+      shared = new Map(simulateTogether(Object.keys(each), data, [ymd], Object.assign({}, input.opts, { keepTrades: true, recordBuys: true, otherCash }), each).results.map((r) => [r.id, r]));
+    }
     const rows = Array.from(ids).map((id) => {
       const ro = ruleOptsFor(id, input, null);
       if (ro && ro.error) return null;
-      const mine = dayLog.filter((e) => e.strategy === id), k = keysFor(id, 'KR');
-      const startState = acct ? startOfDay(acct[k.positionsKey], acct[k.cashKey], mine, date, k.startingCash) : null;
-      const sim = simulateStrategy(id, data, [ymd], Object.assign({}, input.opts, { keepTrades: true, recordBuys: true, startState }, ro || {}));
+      const mine = dayLog.filter((e) => e.strategy === id), startState = startOf(id);
+      const sim = shared ? shared.get(id) : simulateStrategy(id, data, [ymd], Object.assign({}, input.opts, { keepTrades: true, recordBuys: true, startState }, ro || {}));
       if (sim.skipped) return null;
       const aBuys = mine.filter((e) => e.side === 'BUY' && !e.add).map((e) => ({ symbol: e.symbol, name: e.name, time: kstHm(e.ts), price: e.price }));
       const aSells = mine.filter((e) => e.side !== 'BUY');

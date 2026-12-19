@@ -60,6 +60,7 @@ import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
 } from './_universe.js';
 import { LONGTERM_STATE_KEY } from './_longterm.js';
+import { WALLET_KEY, walletSummary, walletSetupKeys, walletSetupWrites } from './_wallet.js'; // 전략들이 함께 쓰는 1천만원
 import { isSellSide, ensureBackfilled, DAILY_KEY_PREFIX, TRADES_KEY_PREFIX } from './_ledger.js';
 import { EXPERIMENTS_KEY, BEST_RISK_KEY, FLAGS_KEY, LEARN, lessonLine, VERDICT_TEXT } from './_learning.js';
 import {
@@ -534,41 +535,15 @@ async function handleAvoidList(req, res) {
 }
 
 /* ==================== action=reset-account (가상계좌 초기화) ====================
-   body: { strategyId } — 그 전략의 국내·해외 가상계좌를 처음 상태로 되돌립니다(현금=원금, 보유종목 없음).
+   2026-12-20부터 쓰지 않아요(지갑 하나를 함께 써서). 옛 화면에서 눌러도 이유를 알려주기만 해요.
    설정은 그대로 두고 "새 출발"만 하는 기능이라, 설정을 크게 바꾼 뒤 공정하게 다시 비교하고 싶을 때 써요.
    지난 매매 기록과 손익 캘린더는 지우지 않아요(그날그날 있었던 일이니까). "전략 변경 이력"에 기록을 남깁니다. */
 async function handleResetAccount(req, res) {
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST만 지원합니다.' }); return; }
   const uid = await requireUid(req, res);
   if (!uid) return;
-  const id = String(readBody(req).strategyId || '');
-  try {
-    const customList = await kvGetJson(CUSTOM_KEY, []);
-    const custom = customList.find((c) => c.id === id);
-    if (!STRATEGY_IDS.includes(id) && !custom) { res.status(400).json({ error: '알 수 없는 전략입니다.' }); return; }
-    const kr = keysFor(id, 'KR'), us = keysFor(id, 'US');
-    // 장기 전략은 계좌를 비우면 다음 달까지 기다리지 말고 바로 다시 담아야 해서 조정 기록도 지워요.
-    await Promise.all([kr.positionsKey, kr.cashKey, us.positionsKey, us.cashKey].concat(id === 'longterm' ? [LONGTERM_STATE_KEY] : []).map((k) => kvCommand(['DEL', k])));
-
-    const name = custom ? custom.name : STRATEGY_NAMES[id];
-    const changes = await kvGetJson(CHANGES_KEY, []);
-    changes.unshift({
-      id: Date.now() + '-reset-' + id,
-      ts: Date.now(), date: todayKST(),
-      strategyId: id, strategyName: name,
-      source: 'manual',
-      diagnosis: '사용자가 이 전략의 가상계좌를 처음 상태로 초기화했습니다. 전략 설정은 그대로예요.',
-      statsAtChange: null,
-      beforeDescription: '그동안 쌓인 가상계좌(현금·보유종목)',
-      afterDescription: `국내 ${kr.startingCash.toLocaleString()}원 · 해외 ${us.startingCash.toLocaleString()}달러, 보유종목 없음`
-    });
-    if (changes.length > MAX_CHANGES) changes.length = MAX_CHANGES;
-    await kvSetJson(CHANGES_KEY, changes);
-    res.status(200).json({ ok: true });
-  } catch (e) {
-    console.error('auto-trade-status.js(reset-account) error:', e);
-    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
-  }
+  // 이제 모든 전략이 1천만원을 함께 써서(_wallet.js), 한 전략만 되돌리면 지갑 돈이 갑자기 늘거나 줄어요. 처음부터 하려면 모두 함께 해요.
+  res.status(400).json({ error: '돈을 함께 써서 한 전략만 초기화할 수 없어요. "모든 전략 처음부터 다시"를 눌러 주세요.' });
 }
 
 /* ==================== action=calendar / calendar-day (손익 캘린더) ====================
@@ -1064,7 +1039,7 @@ const CHAT_TOOLS = [
 
 function chatSystemPrompt(today) {
   return `너는 LEDGER 사이트의 "AI 전략 상담"이야. 오늘은 ${today}야.
-사용자는 투자 초보이고, 이 사이트는 가짜 돈으로 여러 자동매매 전략을 겨루게 하는 시뮬레이션이야(실제 주문 없음).
+사용자는 투자 초보이고, 이 사이트는 가짜 돈 1천만원 하나를 여러 자동매매 전략이 함께 쓰는 시뮬레이션이야(실제 주문 없음).
 - 답하기 전에 도구로 실제 데이터를 확인하고, 숫자 근거를 들어 중학생도 알 수 있는 쉬운 한국어로 짧게 답해. 모르는 건 지어내지 마.
 - 데이터를 보여달라고 하거나 비교가 도움이 되면 show_chart / show_table로 그래프·표를 그리고, 글로는 핵심만 요약해.
 - 설정을 바꾸자는 요청에는 propose_change로 "제안"만 해. 너는 직접 바꿀 수 없어. 사용자가 화면의 [적용] 버튼을 눌러야 바뀐다고 말하고, 이미 바꿨다고 말하지 마.
@@ -1114,7 +1089,7 @@ async function handleChat(req, res) {
           learning: s.learning ? { active: s.learning.active ? { status: s.learning.active.status, progress: `${s.learning.active.sampleCount}/${s.learning.active.needed}`, hypothesis: s.learning.active.hypothesis || null } : null,
             lastVerdict: s.learning.lastJudged ? s.learning.lastJudged.verdictText : null, flag: s.learning.flag ? s.learning.flag.note : null } : null });
       }
-      return { note: '수익률은 보유 주식을 산 가격 기준으로 계산한 근사치', strategies: out };
+      return { note: '모든 전략이 1천만원 지갑 하나를 함께 써요. 전략 수익률은 그 전략이 번 돈을 1천만원으로 나눈 몫이고, 보유 주식을 산 가격 기준으로 계산한 근사치', wallet: walletSummary(all.accounts, await kvGetJson(WALLET_KEY, null)), strategies: out };
     }
     if (name === 'get_trades') {
       const days = Math.max(1, Math.min(60, Number(input.days) || 14));
@@ -1373,8 +1348,7 @@ async function handleCustom(req, res) {
       await kvSetJson(CUSTOM_KEY, next);
       // 그 전략이 쌓아둔 가상 현금/보유종목 기록도 같이 정리합니다.
       await Promise.all([
-        kvCommand(['DEL', `autotrade:strategy:${id}:positions:kr`]),
-        kvCommand(['DEL', `autotrade:strategy:${id}:cash:kr`]),
+        keepWalletGain(id).then(() => Promise.all([kvCommand(['DEL', `autotrade:strategy:${id}:positions:kr`]), kvCommand(['DEL', `autotrade:strategy:${id}:cash:kr`])])),
         kvCommand(['DEL', `autotrade:strategy:${id}:positions:us`]),
         kvCommand(['DEL', `autotrade:strategy:${id}:cash:us`])
       ]);
@@ -1477,6 +1451,14 @@ async function loadAccounts(ids, extraKeys) {
   const accounts = {};
   ids.forEach((id) => { accounts[id] = { kr: acc(keyOf[id].KR), us: acc(keyOf[id].US) }; });
   return { accounts, got };
+}
+
+// 내 전략을 지울 때 그 전략이 번 돈·잃은 돈은 지갑에 남겨요(들고 있던 주식은 산 값으로 쳐요). 안 남기면 지갑 돈이 이유 없이 바뀌어요.
+async function keepWalletGain(id) {
+  const a = await loadAccount(id, 'KR'), w = await kvGetJson(WALLET_KEY, null);
+  if (!w) return;
+  const held = Object.values(a.positions).reduce((s, p) => s + (p.costBasis || p.qty * p.avgPrice), 0);
+  await kvSetJson(WALLET_KEY, Object.assign({}, w, { extra: (w.extra || 0) + a.cash + held - a.startingCash }));
 }
 
 async function loadAccount(strategyId, marketKey) {
@@ -1865,7 +1847,7 @@ async function handleHome(req, res) {
 
 /* ==================== action=strategy-pnl (기간별 전략 손익) ====================
    days=1(오늘)·7·30: 그 기간에 판 것(실현 손익)만 전략별로 합쳐요. 아직 들고 있는 종목의 오르내림은 빠져요.
-   수익률은 전략 하나의 처음 돈(국내 1,000만원) 대비예요. */
+   수익률은 함께 쓰는 지갑의 처음 돈(1,000만원) 대비예요. */
 async function handlePeriodPnl(req, res) {
   try {
     const days = Math.max(1, Math.min(31, Number(req.query.days) || 1));
@@ -1895,7 +1877,7 @@ async function handleLog(req, res) {
   try {
     // 기본 전략 계좌 + 설정·기록을 한 번에, 커스텀 전략 계좌는 목록을 안 뒤에 한 번 더(저장소 명령 2번).
     const year = todayKST().slice(0, 4);
-    const first = await loadAccounts(STRATEGY_IDS, [CUSTOM_KEY, COST_CONFIG_KEY, LOG_KEY, REALIZED_KEY_PREFIX + year]);
+    const first = await loadAccounts(STRATEGY_IDS, [WALLET_KEY, CUSTOM_KEY, COST_CONFIG_KEY, LOG_KEY, REALIZED_KEY_PREFIX + year]);
     if (!first) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
     const customList = Array.isArray(first.got[CUSTOM_KEY]) ? first.got[CUSTOM_KEY] : [];
     const strategies = {};
@@ -1954,6 +1936,7 @@ async function handleLog(req, res) {
 
     res.status(200).json({
       strategies,
+      wallet: walletSummary(strategies, first.got[WALLET_KEY]), // 전략들이 함께 쓰는 1천만원
       costs,
       daytradeToday,
       taxSummary: { year, byStrategy: taxByStrategy },
@@ -2172,6 +2155,18 @@ async function handleHealth(req, res) {
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
+// 전략마다 1천만원이던 계좌를 지갑 하나로 바꿔요(딱 한 번, _wallet.js). 장이 열린 동안엔 매매 엔진이 하니 여기서는 쉬어요.
+async function setupWalletOnce() {
+  const now = kstNowParts();
+  if (now.min >= 8 * 60 + 50 && now.min < 15 * 60 + 40 && isWeekday(now.date)) return 'market-hours';
+  const ids = STRATEGY_IDS.concat((await kvGetJson(CUSTOM_KEY, [])).map((c) => c.id));
+  const got = await kvMGetJson(walletSetupKeys(ids));
+  if (!got) return 'read-failed';
+  const writes = walletSetupWrites(got, ids, now.date, Date.now());
+  if (!writes) return 'ready';
+  return (await kvMSetJson(writes)) ? 'created' : 'write-failed';
+}
+const isWeekday = (d) => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w >= 1 && w <= 5; };
 async function handleHealthRun(req, res) {
   try {
     // 누구나 부를 수 있는 주소라 2분에 한 번만 실제로 돌아요(저장소·한국투자증권 호출을 아끼려고).
@@ -2181,7 +2176,7 @@ async function handleHealthRun(req, res) {
       fetchIndex: async (from, to) => fetchIndexDaily(await getKisToken(), from, to)
     });
     if (out.error) { res.status(503).json(out); return; }
-    res.status(200).json({ ok: true, at: out.at, bad: out.log[0].bad, warn: out.log[0].warn });
+    res.status(200).json({ ok: true, wallet: await setupWalletOnce(), at: out.at, bad: out.log[0].bad, warn: out.log[0].warn });
   } catch (e) {
     console.error('auto-trade-status.js(health-run) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
@@ -2384,10 +2379,11 @@ async function handleGateRun(req, res) {
       await callBacktest('mode=evolve', 15_000); // 진화형: 다음 거래일에 살 종목을 정해요(이미 정했으면 바로 끝나요)
       const groups = {};
       list.filter((s) => s.real.sells > 0).forEach((s) => { (groups[s.since] = groups[s.since] || []).push(s); });
-      for (const since of Object.keys(groups)) for (let i = 0; i < groups[since].length; i += 4) {
-        const part = groups[since].slice(i, i + 4), left = 54_000 - (Date.now() - t0);
+      // 실제처럼 켜진 전략 모두가 1천만원을 함께 쓰게 돌리고, 그중 시작일이 같은 전략의 결과만 가져와요.
+      for (const since of Object.keys(groups)) {
+        const part = groups[since], left = 54_000 - (Date.now() - t0);
         if (left < 5000) break;
-        const d = await api('mode=strategy&ids=' + encodeURIComponent(part.map((s) => s.id).join(',')) + '&start=' + since + '&end=' + today + '&cash=10000000', left);
+        const d = await api('mode=strategy&ids=' + encodeURIComponent(ids.slice(0, 12).join(',')) + '&together=1&start=' + since + '&end=' + today + '&cash=10000000', left);
         ((d && d.results) || []).forEach((r) => {
           const s = part.find((x) => x.id === r.id);
           if (s && !r.skipped && typeof r.realizedPnl === 'number') s.sim = r.realizedPnl / 10_000_000 * 100; // 실제와 똑같이 "판 것"만 세요

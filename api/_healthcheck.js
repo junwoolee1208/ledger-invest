@@ -24,6 +24,7 @@ import { GATE_KEY } from './_gate.js';
 import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
 import { TRADES_KEY_PREFIX } from './_ledger.js';
+import { WALLET_KEY, WALLET_CASH } from './_wallet.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
 import { maxHoldOf, restOf } from './_entryrules.js';
 import { MARKET_STATES } from './_cycle.js';
@@ -40,7 +41,7 @@ const WATCH_SINCE = '2026-12-14'; // 뉴스 요약이 처음 도는 거래일
 const DROPS_SINCE = '2026-12-14'; // 급락 이유 정리가 처음 도는 거래일
 const NEW_SINCE = '2026-12-14'; // 하루 요약·합격 기준표가 처음 도는 거래일
 const TRACK_DAYS = 28; // 화면 여는 횟수를 이만큼은 세야 "안 쓴다"고 말할 수 있어요
-const CASH = 10_000_000; // 전략마다 가짜 계좌에 넣은 원화
+const CASH = 10_000_000; // 전략들이 함께 쓰는 가짜 돈
 
 const iso = (ms) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
 const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
@@ -273,11 +274,22 @@ async function checkRecords(now) {
   const month = addDays(today, -30), since = month > RECORDS_SINCE ? month : RECORDS_SINCE, days = [];
   for (let d = since; d <= today; d = addDays(d, 1)) days.push(TRADES_KEY_PREFIX + d);
   const posKey = Object.fromEntries(STRATEGY_IDS.filter((id) => !RETIRED_IDS.includes(id)).map((id) => [id, keysFor(id, 'KR').positionsKey]));
-  const got = await kvMGetJson(days.concat(Object.values(posKey), 'autotrade:strategy-changes'));
+  const cashKeys = STRATEGY_IDS.map((id) => keysFor(id, 'KR').cashKey);
+  const got = await kvMGetJson(days.concat(Object.values(posKey), cashKeys, WALLET_KEY, 'autotrade:strategy-changes'));
   if (!got) return it('warn', '저장소를 읽지 못했어요');
   const gaps = recordGaps(days.flatMap((k) => got[k] || []), Object.fromEntries(Object.entries(posKey).map(([id, k]) => [id, got[k] || {}])), got['autotrade:strategy-changes'], since);
-  if (!gaps.length) return it('ok', '매매 기록과 들고 있는 주식 수가 같아요');
-  return it('bad', `기록이 빠진 종목 ${gaps.length}개: ${gaps.slice(0, 3).map((g) => `${g.name}(${STRATEGY_NAMES[g.strategy]})`).join(', ')}`);
+  const wallet = checkWallet(cashKeys.map((k) => got[k]), Object.values(posKey).map((k) => got[k] || {}), got[WALLET_KEY]);
+  if (!gaps.length) return it('ok', '매매 기록과 들고 있는 주식 수가 같아요').concat(wallet);
+  return it('bad', `기록이 빠진 종목 ${gaps.length}개: ${gaps.slice(0, 3).map((g) => `${g.name}(${STRATEGY_NAMES[g.strategy]})`).join(', ')}`).concat(wallet);
+}
+// 함께 쓰는 지갑: 산 주식이 1천만원(+번 돈)보다 많으면 같은 돈을 두 번 쓴 거예요.
+export function checkWallet(cashes, positions, wallet) {
+  const it = (status, note) => ({ id: 'wallet', group: '자동매매', name: '함께 쓰는 지갑', status, note, home: true });
+  if (!wallet) return it('idle', '다음 장이 열리면 시작해요');
+  const left = cashes.concat([WALLET_CASH + (wallet.extra || 0)]).reduce((s, c) => s + (typeof c === 'number' ? c - WALLET_CASH : 0), WALLET_CASH);
+  const held = positions.reduce((s, p) => s + Object.values(p).reduce((t, x) => t + (x.costBasis || x.qty * x.avgPrice), 0), 0);
+  if (left < -1) return it('bad', `가진 돈보다 ${Math.round(-left).toLocaleString('ko-KR')}원 더 샀어요`);
+  return it('ok', `주식에 ${Math.round(held / (held + left || 1) * 100)}% 쓰는 중, 남은 돈 ${Math.round(left).toLocaleString('ko-KR')}원`);
 }
 
 export async function runHealthCheck({ base, env, fetchIndex, now = Date.now() }) {

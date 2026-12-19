@@ -9,7 +9,7 @@ import { enabledMapOf } from './_strategies.js';
 
 export const MATCH_KEY = 'match:v1'; // { at, days:[{ date, rows:[{id,name,a,s,both}] }], note }
 // 이날부터의 비교만 판단에 써요. 백테스트 계산을 고쳤으면 고친 다음 거래일로 올려요(고치기 전 기록 때문에 계속 울리지 않게).
-export const MATCH_SINCE = '2026-12-14';
+export const MATCH_SINCE = '2026-12-21'; // 1천만원을 함께 쓰기 시작한 날(_wallet.js)
 export const MATCH_RULE = {
   days: 5, // 최근 며칠을 합쳐 볼지
   toleranceMin: 15, // 같은 종목이라도 산 시각이 이보다 다르면 다른 것으로 봐요(시장 필터가 20분 늦던 문제를 잡으려고)
