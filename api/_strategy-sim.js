@@ -478,7 +478,7 @@ function ruleEntryFlat(rule, f, bars, b, idxAt, gateKind, regimePrev) {
 
 // ---- 한 전략을 기간 동안 돌려요 ----
 // data: prepareData 결과(+ data.minute: 분봉 조회기), dates: 시뮬레이션할 날짜(오름차순)
-// opts: { costs, startingCash, method, methods, daytrade, evolved, riskOverrides, keepTrades, pathMode, fill:'pct'|'tick', rule,
+// opts: { costs, startingCash, method, methods, daytrade, evolved, riskOverrides, keepTrades(true=최근 300건, 'all'=전부), universeOf, pathMode, fill:'pct'|'tick', rule,
 //         startState: { cash, positions } — 빈 계좌 대신 이 계좌에서 시작(실제와 맞춰보기용) }
 export function simulateStrategy(id, data, dates, opts) {
   const run = strategySteps(id, data, dates, opts);
@@ -565,7 +565,9 @@ function* strategySteps(id, data, dates, opts) {
 
   for (const date of dates) {
     // 진화형: 그날 살 종목만, 성적 좋은 칸부터(실제 매매와 같은 순서)
-    const candidates = id === 'evolved' && !rule ? opts.evolvedPlan.get(date) || [] : allCandidates;
+    // opts.universeOf(date): 시험대(tools/lab.mjs)의 "그해 실제 큰 회사" 시험용 — 그날 고를 수 있는 종목 목록. 자동매매는 안 써요.
+    const candidates = id === 'evolved' && !rule ? opts.evolvedPlan.get(date) || []
+      : !prof.candidates && opts.universeOf ? opts.universeOf(date) : allCandidates;
     const di = allIdx.get(date);
     if (pool) yield di * 10000;
     const prevDate = di > 0 ? data.allDates[di - 1] : null;
@@ -976,7 +978,7 @@ function summarizeRun(id, m, startCash, equity, trades, fees, buys, keepTrades) 
     equity: equity.filter((_, i) => i % step === 0 || i === equity.length - 1),
     reliability: INTRADAY_IDS.includes(id) ? 'low' : 'mid',
     realizedPnl: trades.reduce((s, t) => s + t.pnlAmount, 0), // 확정 손익 전체(아래 trades는 최근 300건만 담겨요)
-    ...(keepTrades ? { trades: trades.slice(-300).reverse() } : {})
+    ...(keepTrades ? { trades: (keepTrades === 'all' ? trades.slice() : trades.slice(-300)).reverse() } : {}) // 'all'은 시험대의 무작위 비교용
   };
 }
 

@@ -935,7 +935,8 @@ async function handleMinuteDay(req, res) {
   try {
     const sym = String(req.query.sym || '');
     const ymd = cleanYmd(req.query.date, '');
-    if (!minuteSymbols().includes(sym) || !ymd) { res.status(400).json({ error: '종목·날짜가 올바르지 않아요.' }); return; }
+    // KODEX 200(지수 대신 쓰는 분봉)도 읽게 해요: 토스가 끊긴 날의 지수를 시험대(tools/lab.mjs)가 받아 가요
+    if (!(minuteSymbols().includes(sym) || sym === INDEX_PROXY_SYMBOL) || !ymd) { res.status(400).json({ error: '종목·날짜가 올바르지 않아요.' }); return; }
     const doc = await kvGetJson(MIN5_PREFIX + sym + ':' + ymd.slice(0, 4) + '-' + ymd.slice(4, 6), null);
     const packed = doc && doc.days && doc.days[ymd];
     if (!packed) { res.status(404).json({ error: '그날 분봉이 없어요.' }); return; }

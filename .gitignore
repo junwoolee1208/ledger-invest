@@ -1,3 +1,4 @@
 node_modules/
 tools/toss.env
 tools/.toss-data/
+tools/.lab-data/
