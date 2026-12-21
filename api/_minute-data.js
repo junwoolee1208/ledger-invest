@@ -24,6 +24,42 @@ export const BAR_MIN = 5; // 묶음 크기(분)
 export const DAY_START_MIN = 9 * 60; // 09:00
 export const DAY_END_MIN = 15 * 60 + 30; // 15:30 (장전·장후 시간외는 빼요 — 자동매매는 정규장에서만 해요)
 
+// 엔진이 장중에 직접 받은 코스피200 값 기록(2026-12-22). 백테스트의 시장 필터가 실제 매매와 똑같은 값을 보게 하려고요.
+// 왜: 토스 분봉은 코스피200이 아니라 코스피이고, 토스가 끊기면 KODEX 200(ETF)으로 대신하는데, ETF는 지수와 0.2%p쯤 달라서
+//     기준선 근처에서 판단이 갈렸어요(2026-12-15 15시: 지수는 -3% 아래라 급락장 반등이 샀는데 ETF는 -2.84%).
+// { days: { 'YYYY-MM-DD': { prevClose, open, pts: [[분, 값], ...] } } } — 5분 묶음마다 처음 받은 값 하나(하루 약 78번 저장)
+export const INDEX_TAPE_KEY = 'index:tape:v1';
+export const TAPE_KEEP_DAYS = 20;
+// 새 값을 더한 기록을 돌려줘요. 이 5분 묶음에 이미 값이 있거나 값이 이상하면 null(저장하지 않음).
+export function tapeAdd(doc, date, minute, q) {
+  if (!q || !(q.price > 0) || typeof q.changePct !== 'number' || minute < DAY_START_MIN || minute >= DAY_END_MIN) return null;
+  const old = (doc && doc.days) || {};
+  const bucket = DAY_START_MIN + Math.floor((minute - DAY_START_MIN) / BAR_MIN) * BAR_MIN;
+  const prev = old[date];
+  const lastPt = prev && prev.pts[prev.pts.length - 1];
+  if (lastPt && lastPt[0] >= bucket) return null;
+  const day = prev
+    ? { prevClose: prev.prevClose, open: prev.open || q.open || null, pts: prev.pts.concat([[minute, q.price]]) }
+    : { prevClose: Math.round((q.price / (1 + q.changePct / 100)) * 100) / 100, open: q.open || null, pts: [[minute, q.price]] };
+  const days = Object.assign({}, old, { [date]: day });
+  const keep = Object.keys(days).sort().slice(-TAPE_KEEP_DAYS);
+  return { days: Object.fromEntries(keep.map((k) => [k, days[k]])) };
+}
+// 백테스트용: 그날 기록이 충분하면 (5분 묶음 시작 분, atEnd) → { price, open, changePct }, 아니면 null
+export function tapeQuoteFn(day) {
+  if (!day || !Array.isArray(day.pts) || day.pts.length < 10 || !(day.prevClose > 0)) return null;
+  const pts = day.pts, open = day.open || pts[0][1];
+  const q = (price) => ({ price, open, changePct: (price / day.prevClose - 1) * 100 });
+  return (t, atEnd) => {
+    // 그 5분 묶음이 시작할 때 = 그 묶음에서 엔진이 처음 받은 값(없으면 그 전 값). 끝날 때 = 다음 묶음의 첫 값.
+    let i = -1;
+    for (let k = 0; k < pts.length && pts[k][0] < t + BAR_MIN; k++) i = k;
+    if (i < 0) return q(pts[0][1]);
+    if (atEnd && i + 1 < pts.length) return q(pts[i + 1][1]);
+    return q(pts[i][1]);
+  };
+}
+
 const b36 = (n) => Math.round(n).toString(36);
 const p36 = (s) => parseInt(s, 36);
 

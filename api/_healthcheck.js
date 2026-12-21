@@ -10,7 +10,8 @@ import { AI_CONFIG_KEY, AI_FEATURES, AI_LAST_ERROR_KEY, AI_LAST_OK_KEY, AI_REASO
 // 저절로 풀릴 수 있는 AI 실패(시간 초과·연결·잠깐 막힘·답이 비었음)
 const AI_TRANSIENT = new Set(['timeout', 'network', 'rate', 'empty', 'error', 'refusal']);
 const FEATURE_LABEL = (f) => (AI_FEATURES[f] && AI_FEATURES[f].label) || f || 'AI';
-import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY } from './_minute-data.js';
+import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY } from './_minute-data.js';
+export const TAPE_SINCE = '2026-12-22'; // 엔진이 코스피200 값을 기록하기 시작한 날
 import { FILL_STATE_KEY } from './_minute-fill.js';
 import { SIGNALS_KEY, newsModeOf } from './_signals.js';
 import { WATCH_KEY } from './_newswatch.js';
@@ -67,7 +68,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, INDEX_TAPE_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -100,6 +101,13 @@ export function checkStored(got, aiUsage, env, now) {
   if (!on['dip-solo'] && !on['crash-rebound']) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '전략이 꺼져 있어요');
   else if (!cfg.enabled || !hb || hb.idx === undefined) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '아직 기록이 없어요');
   else add('dip-close', '자동매매', '급락 매수(코스피200 값)', hb.idx ? 'ok' : 'warn', hb.idx ? '장 마감 전 값을 받았어요' : `${md(iso(hb.at))} 장 마감 전에 값을 못 받아 사지 않았어요`);
+
+  // 코스피200 기록: 밤의 실제·백테스트 비교가 실제 매매와 같은 지수를 쓰게 엔진이 5분마다 남겨요. 모자라면 비교가 KODEX 200으로 대신해서 어긋날 수 있어요.
+  const tapeDay = ((got[INDEX_TAPE_KEY] || {}).days || {})[last], tapeN = tapeDay ? tapeDay.pts.length : 0;
+  if (!cfg.enabled) add('tape', '자동매매', '코스피200 기록', 'idle', '자동매매가 꺼져 있어요');
+  else if (last < TAPE_SINCE) add('tape', '자동매매', '코스피200 기록', 'idle', `${md(TAPE_SINCE)}부터 기록해요`);
+  else if (tapeN >= 60) add('tape', '자동매매', '코스피200 기록', 'ok', `${md(last)} ${tapeN}번 기록했어요`);
+  else add('tape', '자동매매', '코스피200 기록', 'warn', `${md(last)} 기록이 ${tapeN}번뿐이에요 — 그날 밤 비교는 KODEX 200으로 대신해요`);
 
   // 급락 평단 낮추기: 손절이 없어서 "보유 기한에 팔기"가 유일한 마무리예요. 기한이 지났는데 남아 있으면 알려요.
   // 끄면 바로 팔지 않고 마무리하는 전략이라, 꺼져 있어도 들고 있는 동안은 지켜봐요.

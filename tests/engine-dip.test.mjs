@@ -206,3 +206,18 @@ test('코스피200 값을 못 받으면 사지 않고, 점검표용 기록에 �
   assert.equal(JSON.parse(store.get('autotrade:heartbeat')).idx, false);
   Date.now = realNow;
 });
+
+test('코스피200 기록: 엔진이 받은 값을 5분 묶음마다 한 번만 남긴다(밤의 실제·백테스트 비교용)', async () => {
+  Date.now = () => clock;
+  reset(); index = -3.2; prices[A] = 0;
+  await run('2026-12-15T14:59'); // 14:55 묶음
+  await run('2026-12-15T15:01'); // 15:00 묶음
+  await run('2026-12-15T15:03'); // 같은 묶음 → 저장 안 함
+  index = -2.5;
+  await run('2026-12-15T15:06'); // 15:05 묶음
+  const day = JSON.parse(store.get('index:tape:v1')).days['2026-12-15'];
+  assert.deepEqual(day.pts.map((p) => p[0]), [899, 901, 906]);
+  assert.equal(day.prevClose, Math.round((96.8 / 0.968) * 100) / 100); // 값 ÷ (1 + 등락률)
+  assert.equal(day.open, 100);
+  Date.now = realNow;
+});

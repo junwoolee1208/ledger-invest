@@ -47,7 +47,7 @@ import { DEEPEVAL_LATEST_KEY } from './_deepeval.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, runNewsWatch, watchDue } from './_newswatch.js'; // 중요한 뉴스·관심종목 기사 요약(매매에는 쓰지 않아요)
 import { DROPS_KEY, dropBrief, dropEntries, dropsDue, runDrops, DROP_RULE } from './_drops.js'; // 급락 이유(기록만, 매매 판단에는 쓰지 않아요)
 import { tradingDayFn } from './_healthcheck.js';
-import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
+import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY, INDEX_TAPE_KEY, tapeAdd } from './_minute-data.js';
 import { normalizeRule, ruleSignal, ruleDayRules } from './_rules.js'; // 화면에서 조립한 전략(전략연구실 "전략 조립") // 토스증권 장 운영 달력에서 받아 둔 국내 휴장일(tools/toss-sync.mjs meta)
 
 export const config = { maxDuration: 30 };
@@ -1093,7 +1093,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY] : [])
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1141,6 +1141,12 @@ export default async function handler(req, res) {
     cfg._minutes = marketClock('KR').minutes;
     // 코스피200(시장 필터·인버스·위험 줄이기에 써요). 실행마다 한 번만 받아요.
     cfg._index = krOpen ? await fetchIndexQuote(token) : null;
+    // 받은 코스피200 값을 5분 묶음마다 한 번 남겨요(_minute-data.js INDEX_TAPE_KEY) — 밤의 실제·백테스트 비교가 같은 값을 쓰게.
+    // 묶음이 바뀔 때만 저장해서 하루 약 78번이에요. 실패해도 매매와 상관없어요.
+    if (krOpen && cfg._index) {
+      const tape = tapeAdd(snap[INDEX_TAPE_KEY], today, cfg._minutes, cfg._index);
+      if (tape) { try { await kvSetJson(INDEX_TAPE_KEY, tape); } catch (e) { /* 다음 묶음에 다시 */ } }
+    }
     // 종목 시그널(뉴스·공시 점수 + 외국인·기관 매매). 설정 newsMode: record(기록만, 기본) | on(악재 거르기·근거 우선) | off
     cfg._newsMode = newsModeOf(cfg);
     cfg._signals = krOpen && cfg._newsMode !== 'off' ? snap[SIGNALS_KEY] || null : null;

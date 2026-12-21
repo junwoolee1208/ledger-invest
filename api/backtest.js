@@ -23,15 +23,15 @@ import { kvGetJson, kvSetJson, kvReady, kvMGetJson, kvMSetJson } from './_kv.js'
 import { FIXED_UNIVERSE, INVERSE_ETF, universeName } from './_universe.js';
 import { METHODS_KEY } from './_methods.js';
 import { WALLET_KEY, WALLET_CASH, WALLET_BEFORE_KEY } from './_wallet.js';
-import { prepareData, simulateStrategy, simulateTogether, searchMethods, walkForward, benchmarks, SIM_STRATEGY_IDS, SIM_NOTES } from './_strategy-sim.js';
+import { prepareData, simulateStrategy, simulateTogether, searchMethods, walkForward, benchmarks, SIM_STRATEGY_IDS, SIM_NOTES, indexTapeOf } from './_strategy-sim.js';
 import { normalizeRule, describeRule } from './_rules.js';
 import { strategyEnabled, keysFor, STRATEGY_IDS, OWN_SETTINGS_IDS, WEIGHT_BASED_IDS } from './_strategies.js';
 import { startOfDay } from './_match.js'; // 실제와 맞춰보기: 그날 아침 계좌 되돌리기
 import { fetchIndexDaily } from './_bear.js';
 import { dipAvgDaysOf, trendRestOf } from './_entryrules.js'; // 급락 평단 낮추기 "사는 날" 설정을 백테스트에도 똑같이
 import {
-  MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY,
-  validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX
+  MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY,
+  validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX, tapeQuoteFn
 } from './_minute-data.js';
 import { saveMinuteDocs, runMinuteFill, FILL_STATE_KEY } from './_minute-fill.js'; // 토스가 멈췄을 때 한국투자증권으로 분봉 채우기
 const CUSTOM_KEY = 'autotrade:custom-strategies'; // auto-trade-status.js와 같은 키 — 조립한 전략(type:'rule')도 여기 있어요
@@ -775,7 +775,8 @@ async function handleTossStatus(req, res) {
 
 // 기간에 걸친 달의 분봉만 읽어요. 없으면 null → 하루 가격 4개 방식으로 계산해요.
 async function loadMinuteData(startYmd, endYmd) {
-  const index = await kvGetJson(MIN5_INDEX_KEY, null);
+  const head = await kvMGetJson([MIN5_INDEX_KEY, INDEX_TAPE_KEY]);
+  const index = head && head[MIN5_INDEX_KEY];
   if (!index || !index.months) return null;
   const months = new Set(monthsBetween(startYmd, endYmd));
   const syms = FIXED_UNIVERSE.map((u) => u.symbol).concat([INVERSE_ETF.symbol, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL]);
@@ -797,6 +798,7 @@ async function loadMinuteData(startYmd, endYmd) {
     got.forEach((g) => Object.values(g).forEach((d) => docs.push(d)));
   }
   const acc = minuteAccessor(docs);
+  acc.indexTape = head[INDEX_TAPE_KEY] || null; // 엔진이 받은 코스피200 기록(시장 필터가 실제와 같은 값을 보게)
   return acc.size ? acc : null;
 }
 
@@ -1044,12 +1046,16 @@ async function handleReconcile(req, res) {
     res.status(200).json({
       ok: true, date, hasMinutes: !!data.minute && FIXED_UNIVERSE.filter((u) => data.minute.has(u.symbol, ymd)).length >= FIXED_UNIVERSE.length * 0.8, rows, fromAccount: !!acct,
       // 코스피 분봉(토스)이 있었는지. 없으면 시장 필터를 KODEX 200 분봉으로 대신해서, 실제 매매(코스피200 지수)와 몇 분~한 시간 어긋날 수 있어요.
-      hasIndexMinute: !!data.minute && data.minute.has(INDEX_MIN_SYMBOL, ymd),
+      // 엔진의 코스피200 기록이 있으면 그날은 실제와 같은 지수로 계산돼요(토스가 끊겨도).
+      hasIndexMinute: !!data.minute && (!!tapeQuoteFn(indexTapeOf(data, ymd)) || data.minute.has(INDEX_MIN_SYMBOL, ymd)),
+      indexSource: !data.minute ? null : tapeQuoteFn(indexTapeOf(data, ymd)) ? 'engine' : data.minute.has(INDEX_MIN_SYMBOL, ymd) ? 'kospi' : 'etf',
       names: Object.fromEntries(FIXED_UNIVERSE.map((u) => [u.symbol, u.name]).concat([[INVERSE_ETF.symbol, INVERSE_ETF.name]])),
       notes: [
         ...(date < '2026-12-11' ? ['종목 목록을 12월 11일에 새로 골랐어요. 그전 날짜는 당시엔 없던 종목이 백테스트 쪽에 섞일 수 있어요.'] : []),
         acct ? '백테스트도 그날 아침 실제 계좌(들고 있던 종목·남은 돈)에서 시작했어요.' : '백테스트는 그날 아침 빈 계좌에서 시작해요. 스윙은 실제 계좌에 이미 들고 있던 종목 수·현금 때문에 산 종목이 다를 수 있어요.',
-        '실제 매매는 1분마다 코스피200을 보고, 백테스트는 5분 묶음 분봉과 코스피 분봉으로 판단해서 시각이 몇 분 다를 수 있어요.',
+        !data.minute ? '그날 분봉이 없어 하루 가격으로 계산했어요.' : tapeQuoteFn(indexTapeOf(data, ymd))
+          ? '시장 필터는 실제 매매가 그날 받은 코스피200 값(5분마다 기록)으로 판단했어요. 실제는 1분마다 봐서 시각이 몇 분 다를 수 있어요.'
+          : '시장 필터는 코스피 분봉(없으면 KODEX 200)으로 판단했어요. 실제 매매가 보는 코스피200과 조금 달라서 기준선 근처에선 판단이 갈릴 수 있어요.',
         '그날 분봉은 이 PC의 toss-sync가 장 마감 뒤 올린 다음부터 볼 수 있어요.'
       ]
     });

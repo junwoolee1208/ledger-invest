@@ -33,7 +33,7 @@ import { isBearRegime, DIP_NEXTDAY, DIP_CLOSE, STAGED_DIP, stagedDipSignal, inve
 import { STRATEGY_RULES, gateOf, restOf, maxHoldOf, baseRiskOf, swingBuySignal } from './_entryrules.js'; // 전략 규칙 한 곳(자동매매와 공용)
 import { dayRulesFor, intradayBuySignal, SCALP_MIN_CHANGE_PCT, sizeByVolatility, updateIntradayState } from './_intraday.js';
 import { hhmmToMin } from './_daytrade.js';
-import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL } from './_minute-data.js';
+import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, tapeQuoteFn } from './_minute-data.js';
 import { ruleSignal, ruleDayRules } from './_rules.js';
 import { walletFree, walletOrder } from './_wallet.js';
 
@@ -316,10 +316,20 @@ function flatOf(bars, mode) {
   return { pts, mins, vols, ts };
 }
 
+// 엔진의 코스피200 기록(INDEX_TAPE_KEY 모양, 날짜 YYYY-MM-DD)에서 그날 것. data.indexTape 또는 분봉과 함께 읽은 것.
+export function indexTapeOf(data, date) {
+  const t = data.indexTape || (data.minute && data.minute.indexTape);
+  const iso = date.length === 8 ? date.slice(0, 4) + '-' + date.slice(4, 6) + '-' + date.slice(6) : date;
+  return t && t.days ? t.days[iso] || null : null;
+}
 // 코스피 분봉 → 그 시각의 지수 {price, open, changePct}. 코스피가 없는 날은 코스피200 ETF로 대신하고,
 // 둘 다 (전날까지) 없으면 null(일봉 기준 필터로 대신해요). 전날과 오늘은 꼭 같은 종목끼리 비교해요.
-function indexQuoteAt(data, date, prevDate) {
-  if (!data.minute || !prevDate) return null;
+export function indexQuoteAt(data, date, prevDate) {
+  if (!data.minute) return null;
+  // 엔진이 그날 직접 받은 코스피200 기록이 있으면 그걸 먼저 써요(실제 매매와 같은 값). 없으면 코스피 분봉 → KODEX 200.
+  const tape = tapeQuoteFn(indexTapeOf(data, date));
+  if (tape) return tape;
+  if (!prevDate) return null;
   const usable = (s) => { const a = data.minute.get(s, date), p = data.minute.get(s, prevDate); return a && a.length && p && p.length ? { bars: a, prev: p } : null; };
   const real = usable(INDEX_MIN_SYMBOL), pick = real || usable(INDEX_PROXY_SYMBOL);
   if (!pick) return null;

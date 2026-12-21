@@ -2303,7 +2303,8 @@ async function handleMatchRun(req, res) {
     if (!(await prepareBars(t0, 35_000))) { res.status(503).json({ error: '과거 가격을 준비하지 못했어요.' }); return; }
     const d = await callBacktest('mode=reconcile&date=' + date, Math.max(5000, 55_000 - (Date.now() - t0)));
     if (!d || !d.ok) { res.status(503).json({ error: '백테스트를 돌리지 못했어요.' }); return; }
-    // 코스피 분봉이 없던 날(PC의 토스 받기가 멈춘 날)은 시장 필터를 대신 계산해서 멀쩡해도 어긋나 보여요(2026-12-14·15).
+    // 지수 값이 없던 날은 시장 필터를 KODEX 200으로 대신 계산해서 멀쩡해도 어긋나 보여요(2026-12-14·15).
+    // 2026-12-22부터는 엔진이 받은 코스피200 기록(INDEX_TAPE_KEY)이 있어 토스가 끊겨도 비교해요. 기록도 코스피 분봉도 없는 날만 빼요.
     // 다른 이유로 건너뛰는 날보다 먼저 봐요: 예전에 넣어 둔 그날 비교를 지워야 해서요.
     // 그런 날은 비교에서 빼고(예전에 넣었으면 지워요), 토스 연결 문제는 점검표 "토스 연결"이 알려요.
     if (d.hasIndexMinute === false) {
