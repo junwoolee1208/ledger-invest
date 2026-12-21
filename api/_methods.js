@@ -24,7 +24,7 @@ export const DEFAULT_METHODS = {
   'opening-breakout': { buy: { type: 'single' }, sell: SPLIT('take') },
   'staged-dip': SINGLE, // 하룻밤만 들고 가서 나눠 살 틈이 없어요(나눠 사기로 시험해도 결과가 같았어요)
   momentum: { buy: { type: 'pyramid', addAtPct: 3, times: 1 }, sell: { type: 'trail', trailPct: 5, activatePct: 3 } },
-  evolved: { buy: { type: 'single' }, sell: SPLIT('take') },
+  evolved: SINGLE, // +10%에 한 번에 팔기(2026-12-21, 숫자와 시험 결과는 _entryrules.js). 이미 나눠 팔기로 산 종목은 산 때 방식대로 끝까지
   'dip-rebound': { buy: { type: 'single' }, sell: SPLIT('take') },
   'dip-nextday': { buy: { type: 'single' }, sell: SPLIT('trail') },
   // 인버스: 2026-12-03 백테스트에서 "따라가는 손절 3%"는 하락장 안의 작은 반등에 자주 팔려서(-0.1%), 손절 -3%·익절 15%로

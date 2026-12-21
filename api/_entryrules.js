@@ -27,8 +27,10 @@ export const STRATEGY_RULES = {
   selective: { swing: true, gate: 'swing', band: { min: 2.5 }, maxExposurePct: 15 },
   wideswing: { swing: true, gate: 'swing', band: { min: 1.5 } },
   // 진화형(사이클 지도, _cycle.js): 내리는 장의 급락 종목도 사야 해서 시장 필터는 'dip'(-2% 넘게 무너진 날만 쉬기), 성적표와 같은 10거래일 보유.
-  // 손절·익절·필터·보유일을 바꾼 23가지 시험에서 5분봉 성적이 모두 이익이라, 그중 처음 정한 값을 그대로 써요.
-  evolved: { swing: true, gate: 'dip', maxHoldDays: 10, maxExposurePct: 45, risk: { positionPct: 12, stopLossPct: 12, takeProfitPct: 30, maxTradesPerDay: 5 } },
+  // 익절(2026-12-21 사용자 질문으로 다시 시험): 처음 값(+15% 절반·+30% 나머지)은 483번 판 중 82번만 닿아 거의 안 쓰였어요.
+  // +10%에 한 번에 다 팔기는 최근 15개월 수익은 같고(+19.2%) 크게 빠진 폭이 -15.6%→-9.7%, 2020~2026 일봉 +85.6%→+127.2%.
+  // 이웃 값(+9%·+11%)도 해마다 합이 지금보다 나아서(52 vs 44) 우연이 아니라고 봤어요. 10/20 나눠 팔기는 최근엔 좋았지만 이웃 값(8/16·12/24)이 나빠 안 씀.
+  evolved: { swing: true, gate: 'dip', maxHoldDays: 10, maxExposurePct: 45, risk: { positionPct: 12, stopLossPct: 12, takeProfitPct: 10, maxTradesPerDay: 5 } },
   baseline: { gate: 'none' },
   'dip-nextday': { swing: true, moment: true, gate: 'dip', maxPositions: 5, maxHoldDays: DIP_NEXTDAY.maxHoldDays },
   'dip-solo': { swing: true, moment: true, gate: 'solo', maxPositions: 5, maxHoldDays: DIP_CLOSE.maxHoldDays },
