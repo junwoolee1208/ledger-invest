@@ -14,7 +14,7 @@ export const STRATEGY_NAMES = {
   wideswing: '광폭 스윙(길게 보유)', baseline: '기준선(대조군)', daytrade: '데이트레이딩(당일 청산)',
   evolved: '진화형(자동탐색)', 'regime-adaptive': '시장적응형(구간별 자동전환)',
   'opening-breakout': '장 초반 돌파', 'vwap-pullback': '강한 종목 눌림', longterm: '장기 분산(시가총액 상위)',
-  'staged-dip': '단계별 저점 매수', 'dip-rebound': '급락 반등 단타', 'dip-nextday': '급락 다음날 매수', inverse: '인버스 ETF(하락장)',
+  'staged-dip': '단계별 저점 매수', 'dip-rebound': '급락 반등 단타', 'dip-nextday': '급락 다음날 매수', inverse: '인버스 ETF(폭락 보험)',
   'dip-solo': '혼자 급락 매수', 'crash-rebound': '급락장 반등', 'dip-avg': '급락 평단 낮추기'
 };
 
@@ -28,7 +28,7 @@ export const BEAR_IDS = ['dip-rebound', 'dip-nextday', 'inverse', 'crash-rebound
 // 화면(카드·순위·채점표·알림)에서도 보이지 않아요. 지난 매매 기록은 그대로 남아요.
 export const RETIRED_IDS = ['baseline'];
 // 구성 3(2026-12-03): 지금까지의 실제 기록·백테스트에서 결과가 좋았던 3개만 켜요.
-//   신중한 선별(스윙, 손절 -4%·익절 15%), 강한 돌파(스윙, 손절 -3%·익절 15%), 인버스(느린 하락장 판단).
+//   신중한 선별(스윙, 손절 -4%·익절 15%), 강한 돌파(스윙, 손절 -3%·익절 15%), 인버스(2026-12-22부터 폭락 보험, _bear.js INVERSE_RULE).
 //   단타는 과거 시험에서 모두 비용(왕복 약 0.33%)에 져서 꺼요. 꺼진 전략이 들고 있던 주식은 엔진이 한 번 정리해요.
 export const LINEUP_VERSION = 3;
 export const LINEUP_DATE = '2026-12-03';
@@ -44,7 +44,7 @@ export const LINEUP_DEFAULTS = {
 // 나중에 더한 전략이 처음 매매할 수 있는 날. 합격 기준표·밤 비교가 있지도 않던 날을 "안 샀다"고 세지 않게 해요.
 export const STRATEGY_SINCE = { 'dip-solo': '2026-12-14', 'crash-rebound': '2026-12-14', 'dip-avg': '2026-12-14',
   'staged-dip': '2026-12-21', evolved: '2026-12-21', // 규칙을 통째로 바꿔서 이날부터 새로 세요
-  selective: '2026-12-21', breakout: '2026-12-21', momentum: '2026-12-21' }; // 코스피200이 60일 평균 아래면 쉬기(TREND_REST_IDS)를 더한 날
+  selective: '2026-12-21', breakout: '2026-12-21', momentum: '2026-12-21', inverse: '2026-12-23' }; // 코스피200이 60일 평균 아래면 쉬기(TREND_REST_IDS)를 더한 날
 // 꺼진 전략이 들고 있던 주식을 정리해야 하는 목록 { lineup, ids } — 엔진(auto-trade-check.js)이 정리하고, 끄기 버튼이 더해요.
 export const CLOSE_PENDING_KEY = 'autotrade:close-pending';
 export function enabledMapOf(cfg) {
@@ -116,7 +116,7 @@ export const BASE_RISK = {
   'crash-rebound': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
   // 처음 9%, 더 살 때도 같은 금액씩. 손절·익절은 매매 방식(_methods.js avgdown)이 정해서 여기 값은 화면 표시용이에요.
   'dip-avg': { positionPct: 9, stopLossPct: 5, takeProfitPct: 3.3, maxTradesPerDay: 10 },
-  inverse: { positionPct: 30, stopLossPct: 3, takeProfitPct: 15, maxTradesPerDay: 1 }
+  inverse: { positionPct: 30, stopLossPct: 8, takeProfitPct: 100, maxTradesPerDay: 1 } // 폭락 보험: 폭락 중엔 끝까지 들고 가게 익절은 사실상 없음(파는 때는 _bear.js INVERSE_RULE)
 };
 
 // 모든 전략 공통 안전장치(2026-11 손실 분석에서 정한 값)

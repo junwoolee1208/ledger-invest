@@ -93,9 +93,9 @@ export function checkStored(got, aiUsage, env, now) {
     else add('engine', '자동매매', '자동매매 실행', 'ok', `${md(iso(hb.at))}까지 정상으로 돌았어요`);
   }
   const bear = got[BEAR_TREND_KEY], on = enabledMapOf(cfg);
-  if (!on.inverse) add('bear', '자동매매', '하락장 판단(인버스)', 'idle', '인버스 전략이 꺼져 있어요');
-  else if (!bear || bear.failed || behind(bear.date)) add('bear', '자동매매', '하락장 판단(인버스)', 'warn', '마지막 거래일에 계산하지 못했어요');
-  else add('bear', '자동매매', '하락장 판단(인버스)', 'ok', bear.on ? '지금 하락장으로 보고 있어요' : '하락장이 아니라 사지 않는 중이에요');
+  if (!on.inverse) add('bear', '자동매매', '폭락 판단(인버스)', 'idle', '인버스 전략이 꺼져 있어요');
+  else if (!bear || bear.failed || behind(bear.date)) add('bear', '자동매매', '폭락 판단(인버스)', 'warn', '마지막 거래일에 계산하지 못했어요');
+  else add('bear', '자동매매', '폭락 판단(인버스)', 'ok', bear.on ? '폭락 신호가 켜져 있어요' : '큰 폭락이 아니라 사지 않는 중이에요');
 
   // 급락 매수 두 전략은 코스피200 값을 모르면 조용히 쉬어요. 마지막 기록(15시대)에 값이 없었으면 알려요.
   if (!on['dip-solo'] && !on['crash-rebound']) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '전략이 꺼져 있어요');

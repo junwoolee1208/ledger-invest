@@ -104,13 +104,11 @@ export function dipCloseSignal(q, minutes) {
   return q.changePct <= DIP_CLOSE.maxChangePct;
 }
 
-// ---- 느린 하락장 판단(인버스용, 2026-12-03) ----
-// 코스피200 "어제 종가"가 60일 평균보다 낮고, 최근 20거래일 동안 -5% 이상 빠졌으면 하락장으로 봐요.
-// 과거 시험(2025-10~2026-11): 이 판단으로 인버스를 들고 있으면 +11.7%, 예전 방식(종목 흐름)은 -2.2%였어요.
-// 빠르게 판단하는 방법(하루 -2%·-3% 빠진 날 사기, 20일 평균 아래 등)은 반등에 자주 속아 -7% ~ -48%였어요.
-// 오늘 장중 값은 쓰지 않아요(하루에 한 번, 끝난 날 기준으로만 판단해서 자동매매와 백테스트가 같게).
-export const BEAR_TREND = { maDays: 60, retDays: 20, retPct: -5 };
-export const BEAR_TREND_KEY = 'autotrade:bear-trend'; // { date(오늘), asOf(판단에 쓴 마지막 날), on, close, ma60, ret20 }
+// ---- 시장 흐름(하루 한 번, 어제 종가까지) ----
+// 코스피200이 60일 평균보다 위인지, 최근 5·10·20거래일에 얼마나 움직였는지. 쉬는 날(_entryrules.js restOf)·진화형·인버스가 같이 써요.
+// 오늘 장중 값은 쓰지 않아요(끝난 날 기준으로만 판단해서 자동매매와 백테스트가 같게).
+export const BEAR_TREND = { maDays: 60, retDays: 20 };
+export const BEAR_TREND_KEY = 'autotrade:bear-trend'; // { date(오늘), asOf(판단에 쓴 마지막 날), on(인버스를 살 폭락인지), close, ma60, ret20, vsMa, ret10, ret5, up10 }
 const r2 = (v) => Math.round(v * 100) / 100;
 // closes: 오래된 날 → 최근 날 순서의 종가(마지막 값 = 판단 기준일)
 export function bearTrendOf(closes) {
@@ -120,8 +118,9 @@ export function bearTrendOf(closes) {
   const last = c[n - 1];
   const ma = c.slice(n - BEAR_TREND.maDays).reduce((s, v) => s + v, 0) / BEAR_TREND.maDays;
   const ret = (last / c[n - 1 - BEAR_TREND.retDays] - 1) * 100;
-  return { on: last < ma && ret <= BEAR_TREND.retPct, close: r2(last), ma60: r2(ma), ret20: r2(ret), vsMa: r2((last / ma - 1) * 100),
-    ret10: r2((last / c[n - 11] - 1) * 100) };
+  const t = { close: r2(last), ma60: r2(ma), ret20: r2(ret), vsMa: r2((last / ma - 1) * 100), ret10: r2((last / c[n - 11] - 1) * 100),
+    ret5: r2((last / c[n - 1 - INVERSE_RULE.dropDays] - 1) * 100), up10: r2((last / Math.min(...c.slice(n - INVERSE_RULE.lowDays)) - 1) * 100) };
+  return Object.assign({ on: inverseSignal(t) }, t);
 }
 
 // 급락 평단 낮추기의 "자동으로 쉬는 날"(2026-12-13 사용자 요청: 손해 보는 시장에선 자동으로 쓰지 않기).
@@ -182,14 +181,21 @@ export async function fetchIndexDaily(token, startYmd, endYmd) {
   return Array.from(uniq.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-// 하락장 스윙: 인버스 ETF — 느린 하락장 판단(bearTrendOf)이 "하락장"인 동안 들고 있고, 풀리면 팔아요.
-// 장중에 시장이 빠질 때 바로 사는 방식은 과거 시험에서 손해였어요(반등에 손절당함).
-export const INVERSE_RULE = { maxHoldDays: 60 };
+// 인버스 ETF = 큰 폭락 때만 켜지는 보험(2026-12-22 사용자 요청).
+//   사기: 코스피200이 60일 평균 아래이면서 5거래일 동안 -6% 넘게 빠졌을 때 / 팔기: 최근 10거래일 바닥에서 +5% 올랐거나 60일 평균 위로 돌아왔을 때.
+//   옛 규칙(20일 -5%면 사고 풀리면 팔기, 손절 3·익절 15)과 비교(2018~2026.10 일봉, 1천만원 지갑을 함께 쓴 해마다 수익의 합·나쁜 쪽):
+//   수익 +184 → +199%p, 가장 크게 빠진 폭 -30 → -22%(2020년). 인버스를 아예 안 쓰면 +200%p지만 -41%까지 빠졌어요.
+//   사는 기준 -5·-7%, 파는 기준 +5.5·+6·+7%도 비슷해요. +4.5% 아래로 낮추면 2020년에 일찍 팔려 낙폭이 -32%로 돌아가니 낮추지 말 것.
+//   약점: 낙폭이 준 건 사실상 2020년 한 번 덕이에요. 짧게 크게 출렁인 최근(2025.09~2026.12)엔 혼자 -8%(옛 규칙 +5%)였고,
+//   2002~2009년 코스피로는 옛 규칙과 비슷하거나 조금 못했어요. 그래서 수익용이 아니라 보험으로만 봐요.
+// 장중에 시장이 빠질 때 바로 사는 방식은 과거 시험에서 손해였어요(반등에 손절당함). 그래서 끝난 날 종가로만 판단해요.
+export const INVERSE_RULE = { dropDays: 5, dropPct: -6, lowDays: 10, reboundPct: 5, maxHoldDays: 60 };
+// 값이 빠진 예전 기록(ret5·up10 없음)이나 모르는 날엔 사지도 팔지도 않아요(손절은 그대로 작동).
 export function inverseSignal(trend) {
-  return !!(trend && trend.on);
+  return !!(trend && typeof trend.ret5 === 'number' && trend.vsMa < 0 && trend.ret5 <= INVERSE_RULE.dropPct && trend.up10 < INVERSE_RULE.reboundPct);
 }
 export function inverseShouldExit(trend) {
-  return trend ? !trend.on : false; // 판단을 모르면 팔지 않아요(손절·따라가는 손절은 그대로 작동)
+  return !!(trend && typeof trend.up10 === 'number') && (trend.vsMa >= 0 || trend.up10 >= INVERSE_RULE.reboundPct);
 }
 
 // 같은 날 판 종목을 다시 살 때의 "다른 근거"(재진입 규칙).

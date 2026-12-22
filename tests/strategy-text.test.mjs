@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { BASE_RISK, COMMON_RULES, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, SWING_MAX_HOLD_DAYS, horizonOf } from '../api/_strategies.js';
 import { STRATEGY_RULES, TREND_REST_IDS, baseRiskOf, maxHoldOf } from '../api/_entryrules.js';
 import { DEFAULT_METHODS } from '../api/_methods.js';
-import { AVG_REST, BEAR_TREND, DIP_CLOSE, DIP_NEXTDAY, DIP_REBOUND, INVERSE_RULE, STAGED_DIP, marketGate } from '../api/_bear.js';
+import { AVG_REST, BEAR_TREND, DIP_CLOSE, DIP_NEXTDAY, DIP_REBOUND, INVERSE_RULE, STAGED_DIP, inverseShouldExit, inverseSignal, marketGate } from '../api/_bear.js';
 import { SCALP_MIN_CHANGE_PCT, breakoutSignal, dayRulesFor, pullbackSignal, sizeByVolatility } from '../api/_intraday.js';
 import { CYCLE, cyclePicks } from '../api/_cycle.js';
 import { SIM_STRATEGY_IDS } from '../api/_strategy-sim.js';
@@ -54,12 +54,12 @@ test('설명 속 숫자가 실제 규칙과 같다', () => {
   has('crash-rebound', `${DIP_CLOSE.crashMaxIndexPct}% 아래`, `최대 ${R['crash-rebound'].maxPositions}개`, `비중 ${BASE_RISK['crash-rebound'].positionPct}%`);
   const m = DEFAULT_METHODS['dip-avg'].buy;
   has('dip-avg', `최대 ${R['dip-avg'].maxPositions}개`, `최대 ${maxHoldOf('dip-avg')}거래일`, `${m.quickTakePct}%`, `${m.swingTakePct}%`, `${m.addPct}% 더 빠질`, `최대 ${m.times}번`, `${R['dip-avg'].maxExposurePct}%`);
-  has('inverse', `${BEAR_TREND.maDays}일 평균`, `${BEAR_TREND.retPct}%`, `손절 ${BASE_RISK.inverse.stopLossPct}%`, `익절 ${BASE_RISK.inverse.takeProfitPct}%`);
+  has('inverse', `${BEAR_TREND.maDays}일 평균`, `${INVERSE_RULE.dropDays}거래일 동안 ${INVERSE_RULE.dropPct}%`, `${INVERSE_RULE.lowDays}거래일 바닥에서 +${INVERSE_RULE.reboundPct}%`, `비중 ${BASE_RISK.inverse.positionPct}%`, `손절 ${BASE_RISK.inverse.stopLossPct}%`);
 });
 
 // 규칙의 지문: 전략의 숫자나 판단 코드가 바뀌면 달라져요.
 const EXTRA = {
-  evolved: [CYCLE, cyclePicks], 'staged-dip': [STAGED_DIP], 'dip-nextday': [DIP_NEXTDAY], 'dip-rebound': [DIP_REBOUND, sizeByVolatility], inverse: [BEAR_TREND, INVERSE_RULE],
+  evolved: [CYCLE, cyclePicks], 'staged-dip': [STAGED_DIP], 'dip-nextday': [DIP_NEXTDAY], 'dip-rebound': [DIP_REBOUND, sizeByVolatility], inverse: [BEAR_TREND, INVERSE_RULE, inverseSignal, inverseShouldExit],
   'dip-solo': [DIP_CLOSE], 'crash-rebound': [DIP_CLOSE], 'dip-avg': [DIP_CLOSE, AVG_REST], scalp: [SCALP_MIN_CHANGE_PCT],
   'opening-breakout': [breakoutSignal, sizeByVolatility], 'vwap-pullback': [pullbackSignal, sizeByVolatility]
 };

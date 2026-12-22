@@ -111,7 +111,7 @@ export function baseRiskOf(id, daytradeCfg) {
 export const inBand = (band, changePct) => changePct !== null && changePct !== undefined &&
   (band.min === undefined || changePct >= band.min) && (band.max === undefined || changePct <= band.max);
 
-// 스윙·기준선의 "지금 살까?" (단타는 _intraday.js intradayBuySignal). daily: { d1 }, trend: 느린 하락장 판단
+// 스윙·기준선의 "지금 살까?" (단타는 _intraday.js intradayBuySignal). daily: { d1 }, trend: 시장 흐름(_bear.js bearTrendOf)
 export function swingBuySignal(id, q, { daily, minutes, trend } = {}) {
   if (id === 'baseline') return true;
   if (id === 'dip-nextday') return dipNextDaySignal(q, daily, minutes);

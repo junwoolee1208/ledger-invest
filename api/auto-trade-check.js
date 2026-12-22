@@ -142,9 +142,9 @@ const STRATEGY_DEFS = [
   { id: 'crash-rebound', name: '급락장 반등', horizon: 'swing', ownRules: true, krOnly: true },
   { id: 'dip-avg', name: '급락 평단 낮추기', horizon: 'swing', ownRules: true, krOnly: true },
   {
-    // 하락장 전략: 시장이 떨어질수록 오르는 상품을 사요. 느린 하락장 판단(_bear.js bearTrendOf)으로 사고팔아요.
+    // 하락장 전략: 시장이 떨어질수록 오르는 상품을 사요. 큰 폭락 때만 켜지는 보험이에요(_bear.js INVERSE_RULE).
     // 50종목 밖의 예외 상품이라 후보를 따로 줘요. 시장이 빠질수록 버는 상품이라 "위험 줄이기(절반 매도)"는 하지 않아요.
-    id: 'inverse', name: '인버스 ETF(하락장)', horizon: 'swing', ownRules: true, krOnly: true,
+    id: 'inverse', name: '인버스 ETF(폭락 보험)', horizon: 'swing', ownRules: true, krOnly: true,
     candidates: () => [Object.assign({ reason: '하락장 대비(인버스)' }, INVERSE_ETF)],
     exitSignal: (cfg) => inverseShouldExit(cfg._bearTrend)
   }
@@ -870,7 +870,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   return { actions, cash, positions, gate: gate.ok ? null : gate.why };
 }
 
-// ---- 인버스의 느린 하락장 판단: 하루 한 번(그날 첫 실행) 코스피200 일봉으로 계산해 저장하고, 그날은 저장된 값을 써요 ----
+// ---- 시장 흐름(인버스·쉬는 날·진화형): 하루 한 번(그날 첫 실행) 코스피200 일봉으로 계산해 저장하고, 그날은 저장된 값을 써요 ----
 // 실패하면 어제 판단을 그대로 쓰고 30분 뒤 다시 시도해요(1분마다 KIS를 부르지 않게).
 async function bearTrendToday(token, today, cached) {
   const prevOf = (c) => (c ? (c.failed ? c.prev || null : c) : null);
@@ -1151,7 +1151,7 @@ export default async function handler(req, res) {
     cfg._newsMode = newsModeOf(cfg);
     cfg._signals = krOpen && cfg._newsMode !== 'off' ? snap[SIGNALS_KEY] || null : null;
     cfg._drops = krOpen && cfg._newsMode !== 'off' ? snap[DROPS_KEY] || null : null; // 산 기록에 이유를 붙이는 용도로만
-    // 인버스용 느린 하락장 판단(하루 한 번 계산, 실패하면 어제 판단). 이번 실행 동안만 쓰는 값이에요.
+    // 시장 흐름(인버스·쉬는 날 판단, 하루 한 번 계산, 실패하면 어제 판단). 이번 실행 동안만 쓰는 값이에요.
     cfg._bearTrend = krOpen ? await bearTrendToday(token, today, snap[BEAR_TREND_KEY]) : null;
     // 전략 구성이 바뀐 뒤 첫 실행이면 예전 자동조정 값·실험을 정리해요(한 번만).
     const closePending = krOpen ? snap[CLOSE_PENDING_KEY] || null : null;

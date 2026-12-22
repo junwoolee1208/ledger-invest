@@ -92,7 +92,7 @@ export function prepareData(bars, indexRows) {
       if (n) index.set(d, { chg: sc / n, gap: sg / n, proxy: true });
     }
   }
-  // 인버스의 느린 하락장 판단(_bear.js bearTrendOf) — 날짜별 "그날 종가까지 본" 값. 자동매매와 같은 함수예요.
+  // 시장 흐름(인버스·쉬는 날, _bear.js bearTrendOf) — 날짜별 "그날 종가까지 본" 값. 자동매매와 같은 함수예요.
   const bearTrendByDate = bearTrendSeries(idxRows);
   return { maps, allDates, regimeByDate, index, indexIsProxy: !(idxRows.length >= 2), bearTrendByDate };
 }
@@ -146,9 +146,8 @@ function entrySpec(id, b, ctx) {
       return { atOpen: true }; // 살 종목은 그날 목록(candidates)으로 이미 걸러져 있어요(_cycle.js)
     }
     case 'inverse': {
-      // 어제 종가 기준 느린 하락장 판단이 켜져 있으면 시가에 사요(코스피200 일봉이 없으면 예전 시장 상황 분류로 대신).
-      const tr = ctx.trendPrev;
-      return (tr ? inverseSignal(tr) : isBearRegime(ctx.regimePrev)) ? { atOpen: true } : null;
+      // 어제 종가까지 폭락 신호가 켜져 있으면 시가에 사요. 코스피200 일봉이 없으면 실제 매매처럼 사지 않아요.
+      return inverseSignal(ctx.trendPrev) ? { atOpen: true } : null;
     }
     default: {
       // "어제보다 몇 %일 때"만 보는 스윙 전략: 조건 숫자는 자동매매와 같은 곳(_entryrules.js)에서 가져와요.
@@ -681,7 +680,7 @@ function* strategySteps(id, data, dates, opts) {
         pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
         if (shouldSwing(pos, m, Infinity, pos.heldDays)) pos.swing = true; // 평단 낮추기: 다음 날까지 못 올랐으면 스윙
         curMinute = DAY_START_MIN;
-        if (!rule && id === 'inverse' && (trendPrev ? inverseShouldExit(trendPrev) : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+        if (!rule && id === 'inverse' && inverseShouldExit(trendPrev)) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
         if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
         const day = dayOf(sym), first = day ? day.pts[0] : b.open;
         walk(makeState(sym, pos), b.prevClose || first, first, true);
@@ -762,7 +761,7 @@ function* strategySteps(id, data, dates, opts) {
       pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
       if (shouldSwing(pos, m, Infinity, pos.heldDays)) pos.swing = true; // 평단 낮추기: 다음 날까지 못 올랐으면 스윙
       curMinute = DAY_START_MIN;
-      if (!rule && id === 'inverse' && (trendPrev ? inverseShouldExit(trendPrev) : (regimePrev && !isBearRegime(regimePrev)))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+      if (!rule && id === 'inverse' && inverseShouldExit(trendPrev)) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
       if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
       const st = makeState(sym, pos);
       const bars = minuteBarsOf(data, sym, date, b);
