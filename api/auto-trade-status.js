@@ -37,10 +37,11 @@ import {
 import { DEFAULT_DAYTRADE, normalizeDaytrade, describeDaytrade } from './_daytrade.js';
 import {
   STRATEGY_IDS, STRATEGY_NAMES, WEIGHT_BASED_IDS, OWN_SETTINGS_IDS, FIXED_RULE_IDS, BASE_RISK, keysFor, horizonOf, normalizeHorizon,
-  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY, US_ONLY_IDS, STARTING_CASH_US
+  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY, US_ONLY_IDS
 } from './_strategies.js';
 import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진을 그대로 불러요
-import { US_INDEX_ID, US_INDEX_STATE_KEY, usIndexDue } from './_usindex.js';
+import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue } from './_usindex.js';
+import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan, strongRebalanceDue } from './_usstrong.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
@@ -70,7 +71,7 @@ import {
   normalizeWeights, scoreStrategy, scoreProfit, totalOf, gradeOf
 } from './_scorecard.js';
 import { runDeepEval, DEEPEVAL_LATEST_KEY, DEEPEVAL_HISTORY_KEY } from './_deepeval.js';
-import { fetchSymbolHistory } from './_backtest-core.js';
+import { fetchOverseasHistoryRange, fetchSymbolHistory } from './_backtest-core.js';
 import { PICK_REPORT_KEY, SCREEN_CACHE_KEY, DEFAULT_SCREEN, normalizeScreen } from './_picks.js';
 import { runChat } from './_chat.js';
 import { resetAllStrategies, cancelExperimentsFor, RESET_INFO_KEY } from './_reset.js';
@@ -280,10 +281,10 @@ async function handleStrategies(req, res) {
 // 카드 목록과 AI 상담(get_overview)이 같이 쓰는 "전략 목록 만들기"
 async function buildStrategyList() {
   {
-    const [cfgRaw, overrides, customList, experiments, flags, longterm, methods, bearTrendRaw, usIndex] = await Promise.all([
+    const [cfgRaw, overrides, customList, experiments, flags, longterm, methods, bearTrendRaw, usIndex, usStrong] = await Promise.all([
       kvGetJson(CONFIG_KEY, null), kvGetJson(OVERRIDES_KEY, {}), kvGetJson(CUSTOM_KEY, []),
       kvGetJson(EXPERIMENTS_KEY, []), kvGetJson(FLAGS_KEY, {}), kvGetJson(LONGTERM_STATE_KEY, null), kvGetJson(METHODS_KEY, {}),
-      kvGetJson(BEAR_TREND_KEY, null), kvGetJson(US_INDEX_STATE_KEY, null)
+      kvGetJson(BEAR_TREND_KEY, null), kvGetJson(US_INDEX_STATE_KEY, null), kvGetJson(US_STRONG_STATE_KEY, null)
     ]);
     // 인버스 카드에 보여줄 "지금 하락장 판단"(엔진이 하루 한 번 계산해 둔 값, 실패했으면 어제 값)
     const bearTrend = bearTrendRaw ? (bearTrendRaw.failed ? bearTrendRaw.prev || null : bearTrendRaw) : null;
@@ -327,7 +328,7 @@ async function buildStrategyList() {
       return { id, name: STRATEGY_NAMES[id], kind, horizon: horizonOf(id), bear: BEAR_IDS.includes(id), enabled: enabledMap[id] !== false, hidden: hidden.includes(id), risk, daytrade, learning: learningOf(id), off,
         locked: NO_AUTO_ADJUST_IDS.includes(id), ...(id === 'inverse' ? { bearTrend } : {}),
         method, methodText: method ? describeMethod(method) : null,
-        ...(id === 'longterm' ? { longterm } : {}), ...(id === US_INDEX_ID ? { usIndex } : {}) };
+        ...(id === 'longterm' ? { longterm } : {}), ...(id === US_INDEX_ID ? { usIndex } : {}), ...(id === US_STRONG_ID ? { usStrong } : {}) };
     });
     customList.forEach((c) => {
       const nr = c.type === 'rule' ? normalizeRule(c) : null;
@@ -1871,7 +1872,7 @@ async function handlePeriodPnl(req, res) {
     }));
     Object.keys(by).forEach((id) => {
       const us = US_ONLY_IDS.includes(id);
-      by[id].pct = Math.round((by[id].pnl / (us ? STARTING_CASH_US : 10_000_000)) * 10000) / 100;
+      by[id].pct = Math.round((by[id].pnl / (us ? keysFor(id, 'US').startingCash : 10_000_000)) * 10000) / 100;
       by[id].pnl = Math.round(by[id].pnl);
     });
     res.status(200).json({ ok: true, days, from: dates[dates.length - 1], to: today, strategies: by });
@@ -2370,14 +2371,25 @@ async function handleEvening(req, res) {
    판단은 엔진이 하루 한 번만 하니(usIndexDue) 여러 번 불러도 매매가 늘지 않아요. */
 async function handleUsRun(req, res) {
   try {
-    const got = await kvMGetJson([CONFIG_KEY, US_INDEX_STATE_KEY]);
+    const got = await kvMGetJson([CONFIG_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY, US_STRONG_PLAN_KEY]);
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
-    if (!usIndexDue(got[US_INDEX_STATE_KEY], enabledMapOf(got[CONFIG_KEY] || {})[US_INDEX_ID] !== false, Date.now())) { res.status(200).json({ ok: true, skipped: 'not-due' }); return; }
+    const cfg = got[CONFIG_KEY] || {}, on = enabledMapOf(cfg), ny = nyNow(Date.now()).date, strong = got[US_STRONG_STATE_KEY] || {}, plan = got[US_STRONG_PLAN_KEY];
+    // 강한 종목을 바꾸는 날이면 살 종목부터 정해요. 엔진(30초)이 하기엔 오래 걸려서 여기(60초)서 해 두고, 엔진은 읽기만 해요.
+    // 엔진이 먼저 돌아 "목록 없음"으로 10분 쉬고 있을 수 있어서, 그 쉬는 시간은 무시하고 확인해요.
+    const needPlan = cfg.enabled && on[US_STRONG_ID] !== false && usIndexDue(Object.assign({}, strong, { lastTryAt: 0 }), true, Date.now()) && strongRebalanceDue(strong, ny) && !(plan && plan.date === ny);
+    if (!needPlan && !usIndexDue(got[US_INDEX_STATE_KEY], on[US_INDEX_ID] !== false, Date.now()) && !usIndexDue(strong, on[US_STRONG_ID] !== false, Date.now())) { res.status(200).json({ ok: true, skipped: 'not-due' }); return; }
     if (!(await holdRun('us-run', 60))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    let planned = null;
+    if (needPlan) {
+      try {
+        const token = await getKisToken(), made = await buildStrongPlan((excd, sym, from, to) => fetchOverseasHistoryRange(token, excd, sym, from, to), ny);
+        planned = !!made && !!(await kvMSetJson({ [US_STRONG_PLAN_KEY]: made, [US_STRONG_STATE_KEY]: Object.assign({}, strong, { lastTryAt: 0 }) }));
+      } catch (e) { planned = false; console.error('auto-trade-status.js(us-strong plan) error:', e); }
+    }
     let code = 200, out = {};
     const inner = { status(c) { code = c; return inner; }, json(o) { out = o; return inner; }, setHeader() { return inner; } };
     await runEngine({ method: 'GET', headers: {}, query: { key: process.env.AUTO_TRADE_SECRET } }, inner);
-    res.status(code).json(out.error ? { error: out.error } : { ok: true, skipped: out.reason || null, trades: (out.actions || []).filter((a) => a.strategy === US_INDEX_ID).length });
+    res.status(code).json(out.error ? { error: out.error } : { ok: true, skipped: out.reason || null, trades: (out.actions || []).filter((a) => US_ONLY_IDS.includes(a.strategy)).length, ...(planned === null ? {} : { planned }) });
   } catch (e) {
     console.error('auto-trade-status.js(us-run) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });

@@ -48,7 +48,7 @@ async function run(ny) { // 겨울(뉴욕 = UTC-5)
 }
 function reset(on = true) {
   store.clear(); swing = 0.002; daily = true; exDiv = null; price = { SPYM: 85, QQQM: 275 };
-  store.set('autotrade:config', JSON.stringify({ enabled: true, newsMode: 'off', lineup: LINEUP_VERSION, strategies: { 'us-index': on } }));
+  store.set('autotrade:config', JSON.stringify({ enabled: true, newsMode: 'off', lineup: LINEUP_VERSION, strategies: { 'us-index': on, 'us-strong': false } }));
 }
 
 test('잔잔하면 반반 다 채우고, 하루 한 번만 판단한다', async () => {
@@ -133,5 +133,6 @@ test('화면 설명과 달러 전략 목록이 규칙과 같다', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const def = html.match(/id:'us-index'[\s\S]*?detail:'.*?' }/)[0];
   US_INDEX_ASSETS.forEach((a) => { assert.ok(def.includes(a.symbol)); assert.ok(def.includes(`${a.targetVol}%`)); assert.ok(def.includes(`${a.share * 100}%`)); });
-  US_ONLY_IDS.forEach((id) => { assert.ok(STRATEGY_IDS.includes(id)); assert.ok(html.includes(`var AT_US_ONLY = { '${id}': true }`)); });
+  const only = html.match(/var AT_US_ONLY = (\{.*?\});/)[1];
+  US_ONLY_IDS.forEach((id) => { assert.ok(STRATEGY_IDS.includes(id)); assert.ok(only.includes(`'${id}': true`)); });
 });

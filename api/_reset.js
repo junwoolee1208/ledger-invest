@@ -11,6 +11,7 @@ import { EXPERIMENTS_KEY, BEST_RISK_KEY, FLAGS_KEY } from './_learning.js';
 import { SCORECARD_CACHE_KEY, SCORECARD_HISTORY_KEY } from './_scorecard.js';
 import { LONGTERM_STATE_KEY } from './_longterm.js';
 import { US_INDEX_STATE_KEY } from './_usindex.js';
+import { US_STRONG_STATE_KEY } from './_usstrong.js';
 import { WALLET_KEY } from './_wallet.js';
 
 export const RESET_INFO_KEY = 'autotrade:reset-info'; // { learnSince, scoreSince }
@@ -49,7 +50,7 @@ export async function resetAllStrategies({ resetAccounts, reason, today, resetId
     const ids = STRATEGY_IDS.concat((await kvGetJson(CUSTOM_KEY, [])).map((c) => c.id));
     const keys = [];
     ids.forEach((id) => { const kr = keysFor(id, 'KR'), us = keysFor(id, 'US'); keys.push(kr.positionsKey, kr.cashKey, us.positionsKey, us.cashKey); });
-    keys.push(LONGTERM_STATE_KEY, US_INDEX_STATE_KEY); // 계좌를 비웠으니 장기 전략은 다음 실행에서 다시 담아야 해요
+    keys.push(LONGTERM_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY); // 계좌를 비웠으니 장기 전략은 다음 실행에서 다시 담아야 해요
     await Promise.all(keys.map((k) => kvCommand(['DEL', k])));
     await kvSetJson(WALLET_KEY, { startedAt: now, date: today, extra: 0 });
     nextInfo.scoreSince = now;

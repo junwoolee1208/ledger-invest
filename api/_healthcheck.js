@@ -28,7 +28,8 @@ import { TRADES_KEY_PREFIX } from './_ledger.js';
 import { WALLET_KEY, WALLET_CASH } from './_wallet.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
 import { maxHoldOf, restOf } from './_entryrules.js';
-import { US_INDEX_STATE_KEY, usIndexMissed } from './_usindex.js';
+import { US_INDEX_STATE_KEY, nyNow, usIndexMissed } from './_usindex.js';
+import { US_STRONG_SINCE, US_STRONG_STATE_KEY, strongPoolYears } from './_usstrong.js';
 import { MARKET_STATES } from './_cycle.js';
 import { CYCLE_TABLE } from './_cycle-table.js';
 import { EVENING_KEY, EVENING_SINCE, eveningSummary } from './_evening.js';
@@ -69,7 +70,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, INDEX_TAPE_KEY, US_INDEX_STATE_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, INDEX_TAPE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -129,6 +130,15 @@ export function checkStored(got, aiUsage, env, now) {
   else if (usMissed) add('us-index', '자동매매', '미국 지수 비중 맞추기', 'warn', usi && usi.date ? `미국 ${md(usi.date)} 뒤로 ${usMissed}거래일 동안 판단하지 못했어요` : '아직 한 번도 판단하지 못했어요');
   else if (!usi || !usi.date) add('us-index', '자동매매', '미국 지수 비중 맞추기', 'idle', '다음 미국 장에서 시작해요');
   else add('us-index', '자동매매', '미국 지수 비중 맞추기', 'ok', `미국 ${md(usi.date)}에 판단했어요`);
+
+  // 미국 강한 종목: 미국 장마다 한 번 점검하고 달마다 종목을 바꿔요. 새해 후보 목록은 사람이 만들어야 해서 1월 중순부터 알려요.
+  const uss = got[US_STRONG_STATE_KEY], strongMissed = usIndexMissed(uss, now, US_STRONG_SINCE), nyDate = nyNow(now).date;
+  const oldPool = nyDate.slice(5) >= '01-15' && !strongPoolYears().includes(nyDate.slice(0, 4)), S = ['us-strong', '자동매매', '미국 강한 종목 고르기'];
+  if (!cfg.enabled || !on['us-strong']) add(...S, 'idle', '꺼져 있어요');
+  else if (strongMissed) add(...S, 'warn', uss && uss.date ? `미국 ${md(uss.date)} 뒤로 ${strongMissed}거래일 동안 점검하지 못했어요` : '아직 한 번도 사지 못했어요');
+  else if (oldPool) add(...S, 'warn', '올해 후보 목록을 만들어야 해요(Claude에게 "미국 후보 목록 만들어줘")');
+  else if (!uss || !uss.date) add(...S, 'idle', '다음 미국 장에서 시작해요');
+  else add(...S, 'ok', `미국 ${md(uss.date)}에 점검했어요${uss.rebalanced ? ` · 종목은 ${md(uss.rebalanced)}에 정했어요` : ''}`);
 
   // 진화형: 밤마다 다음 거래일에 살 종목을 정해요. 못 정하면 그날은 새로 사지 않으니 알려요.
   const ev = got[EVOLVE_KEY], tableAge = CYCLE_TABLE.trainedTo ? Math.round((Date.parse(today) - Date.parse(CYCLE_TABLE.trainedTo.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))) / 86400000) : 9999;

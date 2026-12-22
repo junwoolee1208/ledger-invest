@@ -2990,7 +2990,7 @@
         return '<tr><td class="nw">'+escapeHtml(e.date || '')+'<br><span style="color:var(--muted);">'+escapeHtml(atFmtDate(e.ts).split(' ').pop())+'</span></td>' +
           '<td class="nw">'+escapeHtml(trName(e.strategy || 'momentum'))+'</td><td class="nw"><b>'+escapeHtml(e.name || e.symbol)+'</b>'+(e.market === 'US' ? ' <span class="tag">해외</span>' : '')+'</td>' +
           '<td class="nw '+(TR_SIDE_LOSS.indexOf(e.side) >= 0 ? 'down' : (e.side === 'TAKE_PROFIT' || e.side === 'PARTIAL_TAKE') ? 'up' : '')+'">'+atSideLabel(e.side)+(e.add ? ' (추가)' : '')+'</td>' +
-          '<td class="num nw">'+fmt(e.qty,0)+'주 × '+atFmtPrice(e.market||'KR', e.price)+'</td><td class="num nw">'+pnl+'</td>' +
+          '<td class="num nw">'+atQty(e.qty)+'주 × '+atFmtPrice(e.market||'KR', e.price)+'</td><td class="num nw">'+pnl+'</td>' +
           '<td class="ctx">'+(sell ? trCtxText(e) : '')+'</td>' +
           '<td class="rs"><span class="tr-reason" title="'+reason+'">'+reason+'</span></td></tr>';
       }).join('');
@@ -4221,6 +4221,10 @@
       easy:'미국 큰 회사 묶음 두 개를 들고 가면서, 시장이 심하게 출렁이면 줄이고 잔잔해지면 다시 늘려요.',
       rules:'S&P500 30% · 나스닥100 70% · 손절·익절 없음 · 달러 계좌',
       detail:'S&P500 ETF(SPYM)와 나스닥100 ETF(QQQM)를 30:70으로 담아요. 미국 장이 열린 날마다 한 번, 최근 20일 출렁임을 1년 크기로 바꿔서 S&P500은 15%, 나스닥100은 20%보다 크면 그만큼 비중을 줄여요. 목표와 10%p 넘게 벌어졌을 때만 사고팔아서 1년에 평균 19번쯤 움직여요. 국내 지갑 1천만원과 섞지 않고 따로 있는 7,000달러 가상 계좌만 써요. 끄면 다음 미국 장에서 모두 팔아요. 양도세는 "올해 실현손익"에서 따로 보여줘요.' },
+    { id:'us-strong', horizon:'long', name:'미국 강한 종목 따라가기', tag:'미국',
+      easy:'거래가 많은 미국 주식 중 1년 동안 가장 많이 오른 10개를 사고, 한 달에 한 번 바꿔요.',
+      rules:'후보 80개 · 10종목 · 매달 한 번 바꾸기 · 손절·익절 없음 · 달러 계좌',
+      detail:'전해에 거래대금이 컸던 미국 주식 80개 중 최근 1년 동안 가장 많이 오른 10개를 사요. 심하게 출렁이는 종목은 조금만, 잔잔한 종목은 더 담아요. 매달 첫 미국 거래일에 10위 밖으로 나간 종목을 팔고, 목표 금액에서 20% 넘게 벗어난 종목만 맞춰요. 비싼 주식은 1주보다 적게도 사요(소수점 매수). 1년에 평균 110번쯤 사고팔아요. 국내 지갑과 섞지 않고 따로 있는 3,000달러 가상 계좌만 써요. 끄면 다음 미국 장에서 모두 팔아요. 판단하려면 적어도 6개월은 봐야 해요.' },
     { id:'staged-dip', horizon:'swing', name:'단계별 저점 매수', tag:'스윙',
       easy:'오후 3시에 시가보다 내려와 있는 종목을 사서 다음 날 아침에 팔아요.',
       rules:'시가보다 -2~-4% · 하룻밤만 보유 · 최대 6종목 · 비중 7%',
@@ -4276,15 +4280,18 @@
   };
   // 미국 지수는 기간·비교 대상이 달라서 따로 적어요. [기간, 우리 방식 해마다, 낙폭, 그냥 보유 해마다, 낙폭] (달러, 수수료·환전·양도세·배당세 뺌, node tools/us-index-test.mjs)
   var AT_US_TESTS = [['2000~03',-7.4,-53,-14.0,-72],['2004~11',5.8,-39,4.8,-52],['2012~17',16.2,-14,15.5,-15],['2018~26',12.9,-25,14.4,-32]];
-  function atUsTestHtml(){
+  // 미국 강한 종목: 비교 대상은 나스닥100 그냥 보유(node tools/us-strong-test.mjs)
+  var AT_US_STRONG_TESTS = [['2010~13',20.9,-24,17.6,-16],['2014~17',12.0,-18,16.1,-16],['2018~21',24.2,-30,24.1,-29],['2022',-18.9,-28,-33.5,-35],['2023~26',33.9,-27,27.3,-23]];
+  function atUsTestHtml(rows, market, holdName){
     var p = function(v){ return '<span class="'+(v>=0?'up':'down')+'">'+(v>=0?'+':'')+fmt(v,1)+'%</span>'; };
-    return '<p style="margin:0 0 6px;"><b>시장</b> 폭락하거나 오래 흔들릴 때 덜 잃어요. 쭉 오르는 장과 폭락 뒤 급반등에서는 그냥 보유보다 덜 벌어요.</p>' +
-      '<div style="overflow-x:auto;"><table style="font-size:12.5px;"><thead><tr><th>기간</th><th class="num">이 전략</th><th class="num">그냥 보유</th></tr></thead><tbody>' +
-      AT_US_TESTS.map(function(r){ return '<tr><td style="white-space:nowrap;">'+r[0]+'</td><td class="num">'+p(r[1])+' <span style="color:var(--muted-2);">('+r[2]+'%)</span></td><td class="num">'+p(r[3])+' <span style="color:var(--muted-2);">('+r[4]+'%)</span></td></tr>'; }).join('') +
+    return '<p style="margin:0 0 6px;"><b>시장</b> '+market+'</p>' +
+      '<div style="overflow-x:auto;"><table style="font-size:12.5px;"><thead><tr><th>기간</th><th class="num">이 전략</th><th class="num">'+holdName+'</th></tr></thead><tbody>' +
+      rows.map(function(r){ return '<tr><td style="white-space:nowrap;">'+r[0]+'</td><td class="num">'+p(r[1])+' <span style="color:var(--muted-2);">('+r[2]+'%)</span></td><td class="num">'+p(r[3])+' <span style="color:var(--muted-2);">('+r[4]+'%)</span></td></tr>'; }).join('') +
       '</tbody></table></div><p style="margin:6px 0; font-size:12px; color:var(--muted-2);">1년 평균 수익(괄호는 가장 크게 빠진 폭) · 달러 · 수수료·환전·세금 뺀 값</p>';
   }
   function atTestHtml(id){
-    if(id === 'us-index') return atUsTestHtml();
+    if(id === 'us-index') return atUsTestHtml(AT_US_TESTS, '폭락하거나 오래 흔들릴 때 덜 잃어요. 쭉 오르는 장과 폭락 뒤 급반등에서는 그냥 보유보다 덜 벌어요.', '그냥 보유');
+    if(id === 'us-strong') return atUsTestHtml(AT_US_STRONG_TESTS, '몇몇 종목이 크게 끌고 가는 오르는 장에서 좋아요. 앞서가는 종목이 자주 바뀌는 장(2014~17년)에서는 나스닥100보다 못하고, 하락장에서는 같이 빠져요.', '나스닥100');
     var t = AT_TESTS[id], i = AT_TEST_INFO;
     if(!t) return '<p style="margin:0 0 6px;"><b>시험 성적</b> 아직 없어요.</p>';
     var p = function(v){ return '<span class="'+(v>=0?'up':'down')+'">'+(v>=0?'+':'')+fmt(v,1)+'%</span>'; };
@@ -4512,6 +4519,7 @@
       : s.locked ? '<span style="color:var(--muted);">🔒 시험한 숫자로 고정 · AI 자동조정 안 함</span>' : atLearningLine(s);
     if(s.id === 'inverse') rules += atTrendLine(s.bearTrend);
     if(s.id === 'us-index') rules += atUsIndexLine(s.usIndex);
+    if(s.id === 'us-strong') rules += atUsStrongLine(s.usStrong);
     function btn(act, label, extra){
       var on = atOpen.id === s.id && atOpen.panel === act;
       return '<button type="button" data-act="'+act+'" class="'+(extra||'')+(on?' on':'')+'">'+label+'</button>';
@@ -4549,7 +4557,9 @@
     return p ? { pct: p.pct, pnl: p.pnl, sells: p.sells, wins: p.wins } : { pct: 0, pnl: 0, sells: 0, wins: 0, none: true };
   }
   // 달러 계좌만 쓰는 전략(_strategies.js US_ONLY_IDS와 같게)
-  var AT_US_ONLY = { 'us-index': true };
+  var AT_US_ONLY = { 'us-index': true, 'us-strong': true };
+  // 미국 강한 종목은 소수점으로 사서, 1주가 안 되는 수량이 0주로 보이지 않게 해요
+  function atQty(q){ return Number(q) % 1 ? fmt(q, 3) : fmt(q, 0); }
   function atSignedMoney(id, v){ return AT_US_ONLY[id] ? (v>=0?'+$':'-$')+fmt(Math.abs(v),0) : (v>=0?'+':'')+fmt(v,0)+'원'; }
   function atBigHtml(id){
     var m = atMetric(id), hold = atPerf[id] && atPerf[id].holding;
@@ -4622,6 +4632,15 @@
     var one = function(sym, name){ return name+' <b>'+fmt(w[sym]||0,0)+'%</b>'; };
     return '<div class="st-trend" title="최근 20일 출렁임(1년 크기): S&amp;P500 '+fmt(vol.SPYM||0,0)+'%, 나스닥100 '+fmt(vol.QQQM||0,0)+'%">목표 비중: '+one('SPYM','S&amp;P500')+' · '+one('QQQM','나스닥100')+'</div>' +
       '<div class="st-trend" title="'+escapeHtml(u.startDate||'')+'부터 '+escapeHtml(u.date||'')+'까지, 둘 다 배당(세금 15% 뺌)을 넣고 지금 팔 때 비용을 뺀 값">이 전략 '+pct(u.value)+' · 그냥 보유 '+pct(u.hold)+'</div>';
+  }
+
+  // ---- 미국 강한 종목: 이번 달 종목과, 같은 날 나스닥100을 사서 들고 있었을 때와의 비교 ----
+  function atUsStrongLine(u){
+    if(!u || !u.startPrice || !u.startValue) return '<div class="st-trend">다음 미국 장에서 시작해요</div>';
+    var pct = function(v){ var p = (v / u.startValue - 1) * 100; return '<b class="'+(p>=0?'up':'down')+'">'+(p>=0?'+':'')+fmt(p,2)+'%</b>'; };
+    var picks = u.picks || [], tip = picks.map(function(p){ return p.name+' 비중 '+p.weight+'% (1년 '+(p.ret>=0?'+':'')+p.ret+'%)'; }).join('\n');
+    return '<div class="st-trend" title="'+escapeHtml(tip)+'">이번 종목: <b>'+escapeHtml(picks.slice(0,3).map(function(p){ return p.name; }).join(' · '))+'</b>'+(picks.length>3 ? ' 외 '+(picks.length-3)+'개' : '')+'</div>' +
+      '<div class="st-trend" title="'+escapeHtml(u.startDate||'')+'부터 '+escapeHtml(u.date||'')+'까지, 둘 다 배당(세금 15% 뺌)을 넣고 지금 팔 때 비용을 뺀 값">이 전략 '+pct(u.value)+' · 나스닥100 '+pct(u.hold)+'</div>';
   }
 
   // ---- 꺼진 전략: 왜·언제 꺼졌는지 ----
@@ -4969,7 +4988,7 @@
     var pr = withSig(p.reason || '', p.signal, p.drop);
     var reasonCell = '<span class="pos-reason" title="'+escapeHtml(pr)+'">'+escapeHtml(pr || '—')+'</span>';
     return '<tr><td>'+stratLabel+'</td><td><b title="'+escapeHtml(sym)+'">'+escapeHtml(p.name||sym)+'</b>'+(marketCode === 'US' ? ' <span class="tag">해외</span>' : '')+'</td>' +
-      '<td class="num">'+fmt(p.qty,0)+'주 × '+atFmtPrice(marketCode, p.avgPrice)+'</td><td class="num">'+curCell+'</td><td class="num" title="평가금액 '+escapeHtml(hasLive ? atFmtPrice(marketCode, p.evalAmount) : '—')+'">'+plCell+'</td><td>'+reasonCell+'</td></tr>';
+      '<td class="num">'+atQty(p.qty)+'주 × '+atFmtPrice(marketCode, p.avgPrice)+'</td><td class="num">'+curCell+'</td><td class="num" title="평가금액 '+escapeHtml(hasLive ? atFmtPrice(marketCode, p.evalAmount) : '—')+'">'+plCell+'</td><td>'+reasonCell+'</td></tr>';
   }
 
   /* ---------------- 매매 기록: 날짜/전략/시장/종목/구분별로 묶어서 보기 ---------------- */
@@ -5027,7 +5046,7 @@
         // 금액·비용은 마우스를 올리면 보여요(매수는 비용 포함 지출액, 매도는 비용 뺀 입금액)
         var amount=(e.amount!==undefined&&e.amount!==null)?e.amount:(e.qty*e.price);
         var tip = '금액 '+atFmtPrice(e.market||'KR', amount)+((e.fee!==undefined && e.fee!==null) ? ' · 비용 '+atFmtPrice(e.market||'KR', e.fee) : '');
-        return '<span title="'+escapeHtml(tip)+'">'+fmt(e.qty,0)+'주 × '+atFmtPrice(e.market||'KR', e.price)+'</span>';
+        return '<span title="'+escapeHtml(tip)+'">'+atQty(e.qty)+'주 × '+atFmtPrice(e.market||'KR', e.price)+'</span>';
       } },
     { key:'pnl', label:'손익', render: atLogPnlCell },
     { key:'reason', label:'사유', render: atLogReasonCell, wide: true }
@@ -6363,7 +6382,7 @@
             var t = new Date(e.ts);
             var hhmm = String(t.getHours()).padStart(2,'0') + ':' + String(t.getMinutes()).padStart(2,'0');
             return '<tr><td>'+hhmm+'</td><td>'+atStratLabel(e.strategy || 'momentum')+'</td>' +
-              '<td>'+escapeHtml(e.name || e.symbol)+'</td><td>'+atSideLabel(e.side)+'</td><td>'+fmt(e.qty,0)+'</td>' +
+              '<td>'+escapeHtml(e.name || e.symbol)+'</td><td>'+atSideLabel(e.side)+'</td><td>'+atQty(e.qty)+'</td>' +
               '<td>'+atFmtPrice(e.market||'KR', e.price)+'</td><td>'+atLogPnlCell(e)+'</td>' +
               '<td style="color:var(--muted); font-size:12px; max-width:240px;">'+escapeHtml(e.aiReason || e.reason || '')+'</td></tr>';
           }).join('') + '</tbody></table></div></details>';

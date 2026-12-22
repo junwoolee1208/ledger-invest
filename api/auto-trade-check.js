@@ -36,6 +36,7 @@ import {
   LONGTERM_STATE_KEY, MIN_TARGETS, rebalanceDue, indexUpdateDue, planRebalance, fetchLongTermTargets, fetchKospi200
 } from './_longterm.js';
 import { US_INDEX_ID, US_INDEX_ASSETS, US_INDEX_STATE_KEY, US_DIVIDEND_TAX_PCT, applyUsIndex, dividendOf, holdUnits, holdValue, nyNow, recentCloses, planUsExit, planUsIndex, usIndexDue, volOf } from './_usindex.js'; // 미국 지수(출렁임 맞춤)
+import { US_STRONG_ID, US_STRONG_BENCH, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, applySplit, applyUsStrong, benchUnits, benchValue, planStrongExit, planUsStrong, splitOf, strongRebalanceDue } from './_usstrong.js'; // 미국 강한 종목
 import { isSellSide, recordEntries, ensureBackfilled } from './_ledger.js';
 import { askClaude, extractJson } from './_ai.js'; // AI 호출 공용 창구(사용량·예산·실패 이유 기록)
 import { RESET_INFO_KEY, cancelExperimentsFor } from './_reset.js';
@@ -1057,6 +1058,80 @@ async function runLongTermRebalance(token, today, savedState, fetchQuote, costs,
   return actions;
 }
 
+// 미국 강한 종목 따라가기: 미국 장이 열린 날 한 번 점검(쪼개기·배당·비교 값)하고, 달이 바뀌면 종목을 바꿔요(규칙은 _usstrong.js).
+// 살 종목은 auto-trade-status.js의 us-run이 미리 정해 둬요. 바꾸는 날인데 목록이 없으면 사지 않고 10분 뒤 다시 봐요.
+async function runUsStrong(token, today, on, fetchQuote, costs) {
+  const keys = keysFor(US_STRONG_ID, 'US'), now = Date.now(), ny = nyNow(now), B = US_STRONG_BENCH;
+  const got = await kvMGetJson([keys.positionsKey, keys.cashKey, US_STRONG_STATE_KEY, US_STRONG_PLAN_KEY]);
+  if (!got) return []; // 읽기 실패: 빈 계좌로 보고 사지 않게 다음 실행에서 다시 해요
+  const old = got[US_STRONG_STATE_KEY] || {}, state = Object.assign({}, old, { lastTryAt: now });
+  if (!usIndexDue(got[US_STRONG_STATE_KEY], on, now)) return [];
+  const later = async (why, unsure) => { // 이번엔 못 했어요: 계좌는 그대로 두고 10분 뒤 다시
+    console.error('auto-trade-check.js(us-strong): ' + why);
+    await kvSetJson(US_STRONG_STATE_KEY, Object.assign({}, old, { lastTryAt: now }, unsure ? { unsure } : {}));
+    return [];
+  };
+  const change = on && strongRebalanceDue(old, ny.date), plan = got[US_STRONG_PLAN_KEY];
+  if (change && !(plan && plan.date === ny.date)) return later('오늘 살 종목이 아직 정해지지 않았어요');
+
+  let positions = Object.assign({}, got[keys.positionsKey] || {}), cash = typeof got[keys.cashKey] === 'number' ? got[keys.cashKey] : keys.startingCash;
+  const picks = change ? plan.picks : [], excd = { [B.symbol]: B.excd };
+  Object.keys(positions).forEach((s) => { excd[s] = positions[s].excd; });
+  picks.forEach((p) => { excd[p.symbol] = p.excd; });
+  const names = Object.keys(excd), ymd = (n) => new Date(Date.parse(ny.date) - n * 86400000).toISOString().slice(0, 10).replace(/-/g, '');
+  const prices = {}, rowsOf = {};
+  await Promise.all([0, 1, 2, 3].map(async (k) => { // 한투 초당 호출 제한 때문에 4종목씩
+    for (let i = k; i < names.length; i += 4) {
+      const s = names[i], [q, rows] = await Promise.all([fetchQuote(s, excd[s]).catch(() => null), fetchOverseasHistoryRange(token, excd[s], s, ymd(12), ymd(1)).catch(() => [])]);
+      prices[s] = q && q.price > 0 ? q.price : null; rowsOf[s] = rows.filter((r) => r.close > 0);
+    }
+  }));
+  // 시세가 없거나 어제와 45% 넘게 다르면(쪼개기가 일봉에 아직 반영되지 않았거나 잘못된 값) 사고팔지 않고 미뤄요.
+  // 닷새째 그대로면 인수·상장폐지나 진짜 폭락으로 보고, 지금 값(없으면 마지막 종가)으로 진행해요. 한 종목 때문에 전체가 멈추지 않게요.
+  const unsure = {};
+  let wait = null;
+  names.forEach((s) => {
+    const last = rowsOf[s].length ? rowsOf[s][rowsOf[s].length - 1].close : null, saved = Object.values((old.closes || {})[s] || {}).pop();
+    if (prices[s] && last && Math.abs(prices[s] / last - 1) < 0.45) return;
+    unsure[s] = (old.unsure || {})[s] || ny.date;
+    const since = (Date.parse(ny.date) - Date.parse(unsure[s])) / 86400000, fallback = prices[s] || last || saved || (positions[s] && positions[s].avgPrice);
+    if (since >= 5 && fallback) prices[s] = fallback; else wait = s;
+  });
+  if (wait) return later(wait + ' 시세가 이상해요', unsure);
+  state.unsure = unsure;
+
+  // 지난번 점검 뒤의 주식 쪼개기와 배당(세금 뺌). 팔고 사기 전 주식 수로 세요.
+  const closes = {}, net = 1 - US_DIVIDEND_TAX_PCT / 100;
+  for (const s of names) {
+    const saved = (old.closes || {})[s], rows = rowsOf[s], k = splitOf(saved, rows), per = dividendOf(saved, rows) * net;
+    closes[s] = rows.length ? recentCloses(rows) : saved || null;
+    if (k !== 1 && positions[s]) positions[s] = applySplit(positions[s], k);
+    if (k !== 1 && s === B.symbol && state.startPrice) state.startPrice /= k;
+    if (per && positions[s]) { const paid = per * positions[s].qty; cash += paid; state.dividend = (state.dividend || 0) + paid; }
+    if (per && s === B.symbol && state.startPrice) state.holdDiv = (state.holdDiv || 0) + per * benchUnits(state.startValue, state.startPrice, costs);
+  }
+  let r = { positions, cash: Math.round(cash * 100) / 100, actions: [] };
+  const base = { ts: now, date: today, market: 'US', strategy: US_STRONG_ID, mode: 'dryrun', regime: null }, start = cash;
+  if (change || !on) {
+    const todo = on ? planUsStrong(positions, cash, picks, prices) : planStrongExit(positions, prices);
+    if (!todo) return later('가격을 모르는 종목이 있어요');
+    r = applyUsStrong(positions, cash, todo, picks, prices, costs, base);
+  }
+  state.date = ny.date;
+  state.held = Object.keys(r.positions).length > 0;
+  state.closes = Object.fromEntries(Object.keys(r.positions).concat(B.symbol).map((s) => [s, closes[s]]));
+  if (on) {
+    if (change) { state.rebalanced = ny.date; state.picks = picks.map((p) => ({ symbol: p.symbol, name: p.name, ret: Math.round(p.ret * 100), weight: Math.round(p.weight * 100) })); }
+    if (!state.startPrice) Object.assign(state, { startDate: ny.date, startValue: start, startPrice: prices[B.symbol], dividend: 0, holdDiv: 0 });
+    // 지금 모두 팔면 남는 돈과, 같은 돈으로 나스닥100을 들고 있었을 때를 같은 순간의 가격으로 비교해요(둘 다 비용 뺌)
+    state.value = Math.round((r.cash + Object.keys(r.positions).reduce((s, sym) => s + planSell(costs, 'US', r.positions[sym].qty, prices[sym]).proceeds, 0)) * 100) / 100;
+    state.hold = Math.round((benchValue(state.startValue, state.startPrice, prices[B.symbol], costs) + (state.holdDiv || 0)) * 100) / 100;
+  } else Object.assign(state, { startPrice: null, rebalanced: null, picks: [] }); // 다시 켜면 그날 새로 골라 처음부터 비교해요
+  const saved = await kvMSetJson({ [keys.positionsKey]: r.positions, [keys.cashKey]: r.cash, [US_STRONG_STATE_KEY]: state, ...(r.actions.length ? { [pendingKeyOf(keys)]: r.actions } : {}) });
+  if (!saved) { console.error('auto-trade-check.js(us-strong): 계좌 저장 실패'); return []; }
+  return r.actions;
+}
+
 // 미국 지수(출렁임 맞춤): 미국 장이 열린 날 한 번, 최근 20일 출렁임에 맞춰 비중을 고쳐요(규칙은 _usindex.js).
 // 하루 한 번만 계좌를 읽어서 평소 실행에는 저장소 호출이 늘지 않아요. 국내 지갑과는 돈을 섞지 않아요.
 async function runUsIndex(token, today, on, fetchQuote, costs) {
@@ -1148,7 +1223,7 @@ export default async function handler(req, res) {
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
     ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : []),
-    ...(usOpen ? [US_INDEX_STATE_KEY] : [])
+    ...(usOpen ? [US_INDEX_STATE_KEY, US_STRONG_STATE_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1170,9 +1245,10 @@ export default async function handler(req, res) {
     return;
   }
   // 앞 실행이 아직 도는 중이면 쉬어요. 이제 돈을 함께 쓰니, 겹쳐 돌면 같은 돈을 두 번 쓸 수 있어요(실행은 길어야 30초).
-  // 미국 지수는 하루 한 번 판단하는 그 실행만 잠가요(평소 밤 실행에서 저장소 명령이 늘지 않게).
+  // 미국 전략 둘은 하루 한 번 판단하는 그 실행만 잠가요(평소 밤 실행에서 저장소 명령이 늘지 않게).
   const usIndexNow = usOpen && usIndexDue(snap[US_INDEX_STATE_KEY], strategyEnabled(cfg, US_INDEX_ID), Date.now());
-  if ((krOpen || usIndexNow) && (await kvCommand(['SET', 'lock:auto-trade', '1', 'NX', 'EX', '35'])) !== 'OK') {
+  const usStrongNow = usOpen && usIndexDue(snap[US_STRONG_STATE_KEY], strategyEnabled(cfg, US_STRONG_ID), Date.now());
+  if ((krOpen || usIndexNow || usStrongNow) && (await kvCommand(['SET', 'lock:auto-trade', '1', 'NX', 'EX', '35'])) !== 'OK') {
     res.status(200).json({ skipped: true, reason: 'busy' });
     return;
   }
@@ -1439,6 +1515,13 @@ export default async function handler(req, res) {
         allActions.push(...await runUsIndex(token, today, isOn(US_INDEX_ID), fetchUsQuote, costs));
       } catch (e) {
         console.error('auto-trade-check.js(us-index) error:', e);
+      }
+    }
+    if (usStrongNow) {
+      try {
+        allActions.push(...await runUsStrong(token, today, isOn(US_STRONG_ID), fetchUsQuote, costs));
+      } catch (e) {
+        console.error('auto-trade-check.js(us-strong) error:', e);
       }
     }
 

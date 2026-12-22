@@ -135,11 +135,11 @@ export function usIndexDue(state, on, nowMs) {
   return ny.weekday && ny.minutes >= US_INDEX_RULE.startMin && ny.minutes < US_INDEX_RULE.endMin && s.date !== ny.date && !usHoliday(ny.date) && nowMs - (s.lastTryAt || 0) >= RETRY_MS;
 }
 
-// 점검표용: 판단 시간이 끝난 미국 거래일 중 놓친 날 수(0이면 정상)
-export function usIndexMissed(state, nowMs) {
+// 점검표용: 판단 시간이 끝난 미국 거래일 중 놓친 날 수(0이면 정상). since: 처음 매매하는 날
+export function usIndexMissed(state, nowMs, since = US_INDEX_SINCE) {
   const ny = nyNow(nowMs), from = state && state.date ? state.date : null;
   let n = 0;
-  for (let t = Date.parse(from || US_INDEX_SINCE) + (from ? 86400000 : 0); t <= Date.parse(ny.date); t += 86400000) {
+  for (let t = Date.parse(from || since) + (from ? 86400000 : 0); t <= Date.parse(ny.date); t += 86400000) {
     const d = new Date(t).toISOString().slice(0, 10);
     if (isWeekday(d) && !usHoliday(d) && (d < ny.date || ny.minutes >= US_INDEX_RULE.endMin)) n++;
   }
