@@ -37,8 +37,10 @@ import {
 import { DEFAULT_DAYTRADE, normalizeDaytrade, describeDaytrade } from './_daytrade.js';
 import {
   STRATEGY_IDS, STRATEGY_NAMES, WEIGHT_BASED_IDS, OWN_SETTINGS_IDS, FIXED_RULE_IDS, BASE_RISK, keysFor, horizonOf, normalizeHorizon,
-  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY
+  BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY, US_ONLY_IDS, STARTING_CASH_US
 } from './_strategies.js';
+import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진을 그대로 불러요
+import { US_INDEX_ID, US_INDEX_STATE_KEY, usIndexDue } from './_usindex.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
@@ -278,10 +280,10 @@ async function handleStrategies(req, res) {
 // 카드 목록과 AI 상담(get_overview)이 같이 쓰는 "전략 목록 만들기"
 async function buildStrategyList() {
   {
-    const [cfgRaw, overrides, customList, experiments, flags, longterm, methods, bearTrendRaw] = await Promise.all([
+    const [cfgRaw, overrides, customList, experiments, flags, longterm, methods, bearTrendRaw, usIndex] = await Promise.all([
       kvGetJson(CONFIG_KEY, null), kvGetJson(OVERRIDES_KEY, {}), kvGetJson(CUSTOM_KEY, []),
       kvGetJson(EXPERIMENTS_KEY, []), kvGetJson(FLAGS_KEY, {}), kvGetJson(LONGTERM_STATE_KEY, null), kvGetJson(METHODS_KEY, {}),
-      kvGetJson(BEAR_TREND_KEY, null)
+      kvGetJson(BEAR_TREND_KEY, null), kvGetJson(US_INDEX_STATE_KEY, null)
     ]);
     // 인버스 카드에 보여줄 "지금 하락장 판단"(엔진이 하루 한 번 계산해 둔 값, 실패했으면 어제 값)
     const bearTrend = bearTrendRaw ? (bearTrendRaw.failed ? bearTrendRaw.prev || null : bearTrendRaw) : null;
@@ -315,7 +317,7 @@ async function buildStrategyList() {
         const base = BASE_RISK[id];
         risk = clipRisk(Object.assign({}, base, overrides[id] || {}), base);
       }
-      const method = WEIGHT_BASED_IDS.includes(id) && id !== 'evolved' || id === 'longterm' ? null : methodOf(id, methods);
+      const method = WEIGHT_BASED_IDS.includes(id) && id !== 'evolved' || horizonOf(id) === 'long' ? null : methodOf(id, methods);
       // 꺼진 이유: 새 구성(LINEUP_DATE) 뒤에 직접 끈 기록이 있으면 그것, 아니면 새 구성에서 기본으로 꺼 둔 전략인지
       const own = cfg.offInfo && cfg.offInfo[id];
       const byLineup = LINEUP_DEFAULTS[id] === false && (!own || !own.date || own.date < LINEUP_DATE);
@@ -325,7 +327,7 @@ async function buildStrategyList() {
       return { id, name: STRATEGY_NAMES[id], kind, horizon: horizonOf(id), bear: BEAR_IDS.includes(id), enabled: enabledMap[id] !== false, hidden: hidden.includes(id), risk, daytrade, learning: learningOf(id), off,
         locked: NO_AUTO_ADJUST_IDS.includes(id), ...(id === 'inverse' ? { bearTrend } : {}),
         method, methodText: method ? describeMethod(method) : null,
-        ...(id === 'longterm' ? { longterm } : {}) };
+        ...(id === 'longterm' ? { longterm } : {}), ...(id === US_INDEX_ID ? { usIndex } : {}) };
     });
     customList.forEach((c) => {
       const nr = c.type === 'rule' ? normalizeRule(c) : null;
@@ -748,6 +750,7 @@ async function buildScorecard() {
   const pctOf = (id) => {
     const a = accounts[id];
     const krPct = accountPct(a.kr), usPct = accountPct(a.us);
+    if (US_ONLY_IDS.includes(id)) return usPct; // 안 쓰는 원화 계좌와 평균 내면 수익률이 절반으로 보여요
     return (krPct * a.kr.startingCash + usPct * a.us.startingCash) / (a.kr.startingCash + a.us.startingCash);
   };
 
@@ -847,6 +850,7 @@ async function buildScorecardDetail(id, period) {
   }
   const pctOf = (sid) => {
     const a = accounts[sid];
+    if (US_ONLY_IDS.includes(sid)) return accountPct(a.us);
     return (accountPct(a.kr) * a.kr.startingCash + accountPct(a.us) * a.us.startingCash) / (a.kr.startingCash + a.us.startingCash);
   };
   const mineTrades = trades.filter((t) => (t.strategy || 'momentum') === id);
@@ -1858,14 +1862,18 @@ async function handlePeriodPnl(req, res) {
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
     const by = {};
     dates.forEach((d) => (got[TRADES_KEY_PREFIX + d] || []).forEach((e) => {
-      if ((e.market || 'KR') !== 'KR') return;
-      const id = e.strategy || 'momentum';
+      const id = e.strategy || 'momentum', us = US_ONLY_IDS.includes(id); // 달러 계좌만 쓰는 전략은 달러로 세요
+      if ((e.market || 'KR') !== (us ? 'US' : 'KR')) return;
       if (RETIRED_IDS.includes(id)) return;
       const s = by[id] = by[id] || { pnl: 0, sells: 0, wins: 0, buys: 0 };
       if (e.side === 'BUY' && !e.add) s.buys++;
       if (isSellSide(e.side)) { s.pnl += e.pnlAmount || 0; if (!e.partial) { s.sells++; if ((e.pnlAmount || 0) > 0) s.wins++; } }
     }));
-    Object.keys(by).forEach((id) => { by[id].pnl = Math.round(by[id].pnl); by[id].pct = Math.round((by[id].pnl / 10_000_000) * 10000) / 100; });
+    Object.keys(by).forEach((id) => {
+      const us = US_ONLY_IDS.includes(id);
+      by[id].pct = Math.round((by[id].pnl / (us ? STARTING_CASH_US : 10_000_000)) * 10000) / 100;
+      by[id].pnl = Math.round(by[id].pnl);
+    });
     res.status(200).json({ ok: true, days, from: dates[dates.length - 1], to: today, strategies: by });
   } catch (e) {
     console.error('auto-trade-status.js(strategy-pnl) error:', e);
@@ -2357,6 +2365,24 @@ async function handleEvening(req, res) {
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
+/* ==================== action=us-run (미국 지수 전략 예비 실행) ====================
+   vercel.json 크론이 미국 장중(한국 밤 0시대·1시대)에 불러요. cron-job.org가 밤에 쉬거나 멈춰도 하루 한 번은 판단하게요.
+   판단은 엔진이 하루 한 번만 하니(usIndexDue) 여러 번 불러도 매매가 늘지 않아요. */
+async function handleUsRun(req, res) {
+  try {
+    const got = await kvMGetJson([CONFIG_KEY, US_INDEX_STATE_KEY]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    if (!usIndexDue(got[US_INDEX_STATE_KEY], enabledMapOf(got[CONFIG_KEY] || {})[US_INDEX_ID] !== false, Date.now())) { res.status(200).json({ ok: true, skipped: 'not-due' }); return; }
+    if (!(await holdRun('us-run', 60))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    let code = 200, out = {};
+    const inner = { status(c) { code = c; return inner; }, json(o) { out = o; return inner; }, setHeader() { return inner; } };
+    await runEngine({ method: 'GET', headers: {}, query: { key: process.env.AUTO_TRADE_SECRET } }, inner);
+    res.status(code).json(out.error ? { error: out.error } : { ok: true, skipped: out.reason || null, trades: (out.actions || []).filter((a) => a.strategy === US_INDEX_ID).length });
+  } catch (e) {
+    console.error('auto-trade-status.js(us-run) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
 async function handleGateRun(req, res) {
   try {
     if (!(await holdRun('gate', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
@@ -2366,7 +2392,7 @@ async function handleGateRun(req, res) {
     const got = await kvMGetJson([CONFIG_KEY, CUSTOM_KEY, CHANGES_KEY, GATE_KEY].concat(monthKeys));
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
     const customs = (got[CUSTOM_KEY] || []).filter((c) => c.enabled !== false), onMap = enabledMapOf(got[CONFIG_KEY] || {});
-    const ids = STRATEGY_IDS.filter((id) => onMap[id] && !RETIRED_IDS.includes(id)).concat(customs.map((c) => c.id));
+    const ids = STRATEGY_IDS.filter((id) => onMap[id] && !RETIRED_IDS.includes(id) && !US_ONLY_IDS.includes(id)).concat(customs.map((c) => c.id)); // 미국 지수는 코스피200과 견줄 수 없어서 카드의 "그냥 보유"와 비교해요
     const names = Object.assign({}, STRATEGY_NAMES);
     customs.forEach((c) => { names[c.id] = c.name; });
     const months = Object.fromEntries(monthKeys.map((k) => [k, got[k]]));
@@ -2454,5 +2480,6 @@ export default async function handler(req, res) {
   if (action === 'gate') return handleGate(req, res);
   if (action === 'evening-run') return handleEveningRun(req, res);
   if (action === 'evening') return handleEvening(req, res);
+  if (action === 'us-run') return handleUsRun(req, res);
   return handleConfig(req, res);
 }

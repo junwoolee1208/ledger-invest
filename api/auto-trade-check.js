@@ -18,7 +18,7 @@
 
 import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
 import { kvCommand, kvGetJson, kvSetJson, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
-import { fetchSymbolHistory, scoreForStrategy, DAILY_LOOKBACK_DAYS, factorsAsOf, regimeAsOf } from './_backtest-core.js';
+import { fetchOverseasHistoryRange, fetchSymbolHistory, scoreForStrategy, DAILY_LOOKBACK_DAYS, factorsAsOf, regimeAsOf } from './_backtest-core.js';
 import { normalizeCosts, COST_CONFIG_KEY, planBuy, planSell, positionCostBasis, fetchUsdKrw, REALIZED_KEY_PREFIX } from './_costs.js';
 import { hhmmToMin } from './_daytrade.js';
 import { WALLET_KEY, WALLET_CASH, walletFree, walletOrder, walletSetupKeys, walletSetupWrites } from './_wallet.js'; // 전략들이 함께 쓰는 1천만원
@@ -35,6 +35,7 @@ import { INTRADAY_STATE_KEY, INTRADAY_RULES, DAY_CLOSE_RULES, sizeByVolatility, 
 import {
   LONGTERM_STATE_KEY, MIN_TARGETS, rebalanceDue, indexUpdateDue, planRebalance, fetchLongTermTargets, fetchKospi200
 } from './_longterm.js';
+import { US_INDEX_ID, US_INDEX_ASSETS, US_INDEX_STATE_KEY, US_DIVIDEND_TAX_PCT, applyUsIndex, dividendOf, holdUnits, holdValue, nyNow, recentCloses, planUsExit, planUsIndex, usIndexDue, volOf } from './_usindex.js'; // 미국 지수(출렁임 맞춤)
 import { isSellSide, recordEntries, ensureBackfilled } from './_ledger.js';
 import { askClaude, extractJson } from './_ai.js'; // AI 호출 공용 창구(사용량·예산·실패 이유 기록)
 import { RESET_INFO_KEY, cancelExperimentsFor } from './_reset.js';
@@ -247,11 +248,7 @@ function marketClock(marketKey) {
     const minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
     return { open: day >= 1 && day <= 5 && minutes >= KR_OPEN_MIN && minutes < KR_CLOSE_MIN, minutes };
   }
-  const parts = {};
-  new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    .formatToParts(new Date()).forEach((p) => { parts[p.type] = p.value; });
-  const minutes = Number(parts.hour) * 60 + Number(parts.minute);
-  const weekday = parts.weekday !== 'Sat' && parts.weekday !== 'Sun';
+  const { minutes, weekday } = nyNow(Date.now());
   return { open: weekday && minutes >= US_OPEN_MIN && minutes < US_CLOSE_MIN, minutes };
 }
 
@@ -1060,6 +1057,63 @@ async function runLongTermRebalance(token, today, savedState, fetchQuote, costs,
   return actions;
 }
 
+// 미국 지수(출렁임 맞춤): 미국 장이 열린 날 한 번, 최근 20일 출렁임에 맞춰 비중을 고쳐요(규칙은 _usindex.js).
+// 하루 한 번만 계좌를 읽어서 평소 실행에는 저장소 호출이 늘지 않아요. 국내 지갑과는 돈을 섞지 않아요.
+async function runUsIndex(token, today, on, fetchQuote, costs) {
+  const keys = keysFor(US_INDEX_ID, 'US'), now = Date.now(), ny = nyNow(now);
+  const got = await kvMGetJson([keys.positionsKey, keys.cashKey, US_INDEX_STATE_KEY]);
+  if (!got) return []; // 읽기 실패: 빈 계좌로 보고 사지 않게 다음 실행에서 다시 해요
+  const state = Object.assign({}, got[US_INDEX_STATE_KEY] || {}, { lastTryAt: now });
+  if (!usIndexDue(got[US_INDEX_STATE_KEY], on, now)) return []; // 앞 실행이 방금 끝냈어요
+  const positions = got[keys.positionsKey] || {}, book = typeof got[keys.cashKey] === 'number' ? got[keys.cashKey] : keys.startingCash;
+
+  // 출렁임은 어제까지의 종가로만 계산해요(오늘 봉은 아직 덜 끝났어요).
+  const ymd = (daysAgo) => new Date(Date.parse(ny.date) - daysAgo * 86400000).toISOString().slice(0, 10).replace(/-/g, '');
+  const data = {};
+  await Promise.all(US_INDEX_ASSETS.map(async (a) => {
+    try {
+      const [q, rows] = await Promise.all([fetchQuote(a.symbol, a.excd), fetchOverseasHistoryRange(token, a.excd, a.symbol, ymd(50), ymd(1))]);
+      const fresh = rows.length && rows[rows.length - 1].date >= ymd(6); // 오래된 일봉이면 지금 출렁임이 아니에요
+      data[a.symbol] = { price: q && q.price, vol: fresh ? volOf(rows.map((r) => r.close)) : null, rows };
+    } catch (e) { data[a.symbol] = {}; }
+  }));
+  // 지난번 판단 뒤에 나온 배당(세금 뺀 금액)을 우리 계좌와 "그냥 보유" 양쪽에 넣어요. 팔고 사기 전 주식 수로 세요.
+  let cash = book;
+  const closes = {}, net = 1 - US_DIVIDEND_TAX_PCT / 100;
+  for (const a of US_INDEX_ASSETS) {
+    const rows = data[a.symbol].rows || [], per = dividendOf((state.closes || {})[a.symbol], rows) * net;
+    closes[a.symbol] = rows.length ? recentCloses(rows) : (state.closes || {})[a.symbol] || null;
+    if (!per) continue;
+    const got1 = per * (positions[a.symbol] ? positions[a.symbol].qty : 0);
+    cash += got1; state.dividend = (state.dividend || 0) + got1;
+    if (state.startPrices) state.holdDiv = (state.holdDiv || 0) + per * holdUnits(state.startValue, state.startPrices, a.symbol, costs);
+  }
+  const priced = Object.keys(positions).every((s) => data[s] && data[s].price > 0);
+  const plan = on ? planUsIndex(positions, cash, data) : priced ? planUsExit(positions) : null;
+  if (!plan) {
+    console.error('auto-trade-check.js(us-index): 시세나 일봉을 받지 못해 10분 뒤 다시 해요');
+    await kvSetJson(US_INDEX_STATE_KEY, Object.assign({}, got[US_INDEX_STATE_KEY] || {}, { lastTryAt: now })); // 배당은 계좌에 넣지 못했으니 센 것도 남기지 않아요
+    return [];
+  }
+  const r = applyUsIndex(positions, cash, plan, data, costs, { ts: now, date: today, market: 'US', strategy: US_INDEX_ID, mode: 'dryrun', regime: null });
+  state.date = ny.date;
+  state.closes = closes;
+  state.held = Object.keys(r.positions).length > 0;
+  if (on) {
+    const prices = Object.fromEntries(US_INDEX_ASSETS.map((a) => [a.symbol, data[a.symbol].price]));
+    if (!state.startPrices) Object.assign(state, { startDate: ny.date, startValue: plan.value, startPrices: prices, dividend: 0, holdDiv: 0 });
+    // 지금 모두 팔면 남는 돈(비용 뺌)과, 같은 돈으로 그냥 들고 있었을 때를 같은 가격으로 비교해요
+    state.value = Math.round((r.cash + Object.keys(r.positions).reduce((s, sym) => s + planSell(costs, 'US', r.positions[sym].qty, prices[sym]).proceeds, 0)) * 100) / 100;
+    state.hold = Math.round((holdValue(state.startValue, state.startPrices, prices, costs) + (state.holdDiv || 0)) * 100) / 100;
+    state.weights = Object.fromEntries(US_INDEX_ASSETS.map((a) => [a.symbol, Math.round(plan.weights[a.symbol] * a.share)])); // 전체 돈에서 차지하는 목표(%)
+    state.vols = Object.fromEntries(US_INDEX_ASSETS.map((a) => [a.symbol, Math.round(data[a.symbol].vol * 10) / 10]));
+  } else state.startPrices = null; // 다시 켜면 그날부터 새로 비교해요
+  // 계좌·판단·매매 기록을 함께 저장해요. 실패하면 이번 매매는 없던 일이 되고 다음 실행이 다시 해요.
+  const saved = await kvMSetJson({ [keys.positionsKey]: r.positions, [keys.cashKey]: r.cash, [US_INDEX_STATE_KEY]: state, ...(r.actions.length ? { [pendingKeyOf(keys)]: r.actions } : {}) });
+  if (!saved) { console.error('auto-trade-check.js(us-index): 계좌 저장 실패'); return []; }
+  return r.actions;
+}
+
 export default async function handler(req, res) {
   const t0 = Date.now(); // 실행 시간 제한(30초) 안에서 뉴스 모으기를 할지 판단해요
   if (!kvReady()) {
@@ -1093,7 +1147,8 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : [])
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : []),
+    ...(usOpen ? [US_INDEX_STATE_KEY] : [])
   ]);
   if (!snap) {
     res.status(503).json({ error: '저장소를 읽지 못해 이번 실행을 건너뛰었어요.' });
@@ -1115,7 +1170,9 @@ export default async function handler(req, res) {
     return;
   }
   // 앞 실행이 아직 도는 중이면 쉬어요. 이제 돈을 함께 쓰니, 겹쳐 돌면 같은 돈을 두 번 쓸 수 있어요(실행은 길어야 30초).
-  if (krOpen && (await kvCommand(['SET', 'lock:auto-trade', '1', 'NX', 'EX', '35'])) !== 'OK') {
+  // 미국 지수는 하루 한 번 판단하는 그 실행만 잠가요(평소 밤 실행에서 저장소 명령이 늘지 않게).
+  const usIndexNow = usOpen && usIndexDue(snap[US_INDEX_STATE_KEY], strategyEnabled(cfg, US_INDEX_ID), Date.now());
+  if ((krOpen || usIndexNow) && (await kvCommand(['SET', 'lock:auto-trade', '1', 'NX', 'EX', '35'])) !== 'OK') {
     res.status(200).json({ skipped: true, reason: 'busy' });
     return;
   }
@@ -1373,6 +1430,15 @@ export default async function handler(req, res) {
         }
       } catch (e) {
         console.error('auto-trade-check.js(longterm) error:', e);
+      }
+    }
+
+    // 미국 지수: 실패해도 다른 전략의 매매에는 영향이 없어요.
+    if (usIndexNow) {
+      try {
+        allActions.push(...await runUsIndex(token, today, isOn(US_INDEX_ID), fetchUsQuote, costs));
+      } catch (e) {
+        console.error('auto-trade-check.js(us-index) error:', e);
       }
     }
 

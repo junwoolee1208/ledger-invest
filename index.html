@@ -4217,6 +4217,10 @@
       easy:'시가총액 상위 10개에 나눠 담고 한 달에 한 번만 점검해요.',
       rules:'손절·익절 없음 · 매달 한 번 비중 조정 · 코스피200과 비교',
       detail:'우리나라에서 회사 가치가 가장 큰 보통주 중 안전 기준을 통과한 10개에 돈을 똑같이 나눠요. 매달 첫 거래일 10시 뒤에 점검해서, 10위 밖으로 나간 종목은 팔고 목표 금액에서 20% 넘게 벗어난 종목만 맞춰요. 며칠의 등락으로는 팔지 않아요. 성적은 같은 기간의 코스피200과 비교하고, 판단하려면 최소 1년은 봐야 해요. 국내 주식만 해요. (고정 50종목 전환 때 잠시 꺼 뒀어요.)' },
+    { id:'us-index', horizon:'long', name:'미국 지수(출렁임 맞춤)', tag:'미국',
+      easy:'미국 큰 회사 묶음 두 개를 들고 가면서, 시장이 심하게 출렁이면 줄이고 잔잔해지면 다시 늘려요.',
+      rules:'S&P500 30% · 나스닥100 70% · 손절·익절 없음 · 달러 계좌',
+      detail:'S&P500 ETF(SPYM)와 나스닥100 ETF(QQQM)를 30:70으로 담아요. 미국 장이 열린 날마다 한 번, 최근 20일 출렁임을 1년 크기로 바꿔서 S&P500은 15%, 나스닥100은 20%보다 크면 그만큼 비중을 줄여요. 목표와 10%p 넘게 벌어졌을 때만 사고팔아서 1년에 평균 19번쯤 움직여요. 국내 지갑 1천만원과 섞지 않고 따로 있는 7,000달러 가상 계좌만 써요. 끄면 다음 미국 장에서 모두 팔아요. 양도세는 "올해 실현손익"에서 따로 보여줘요.' },
     { id:'staged-dip', horizon:'swing', name:'단계별 저점 매수', tag:'스윙',
       easy:'오후 3시에 시가보다 내려와 있는 종목을 사서 다음 날 아침에 팔아요.',
       rules:'시가보다 -2~-4% · 하룻밤만 보유 · 최대 6종목 · 비중 7%',
@@ -4270,7 +4274,17 @@
     'vwap-pullback':{ recent:[-61.9,-61.9,-38.3,-41.2], market:'어느 시장에서도 비용을 못 이겼어요.' },
     'dip-rebound':{ recent:[-40,-40.4,-14.1,-30.1], market:'내리는 시장에서도 비용을 못 이겼어요.' }
   };
+  // 미국 지수는 기간·비교 대상이 달라서 따로 적어요. [기간, 우리 방식 해마다, 낙폭, 그냥 보유 해마다, 낙폭] (달러, 수수료·환전·양도세·배당세 뺌, node tools/us-index-test.mjs)
+  var AT_US_TESTS = [['2000~03',-7.4,-53,-14.0,-72],['2004~11',5.8,-39,4.8,-52],['2012~17',16.2,-14,15.5,-15],['2018~26',12.9,-25,14.4,-32]];
+  function atUsTestHtml(){
+    var p = function(v){ return '<span class="'+(v>=0?'up':'down')+'">'+(v>=0?'+':'')+fmt(v,1)+'%</span>'; };
+    return '<p style="margin:0 0 6px;"><b>시장</b> 폭락하거나 오래 흔들릴 때 덜 잃어요. 쭉 오르는 장과 폭락 뒤 급반등에서는 그냥 보유보다 덜 벌어요.</p>' +
+      '<div style="overflow-x:auto;"><table style="font-size:12.5px;"><thead><tr><th>기간</th><th class="num">이 전략</th><th class="num">그냥 보유</th></tr></thead><tbody>' +
+      AT_US_TESTS.map(function(r){ return '<tr><td style="white-space:nowrap;">'+r[0]+'</td><td class="num">'+p(r[1])+' <span style="color:var(--muted-2);">('+r[2]+'%)</span></td><td class="num">'+p(r[3])+' <span style="color:var(--muted-2);">('+r[4]+'%)</span></td></tr>'; }).join('') +
+      '</tbody></table></div><p style="margin:6px 0; font-size:12px; color:var(--muted-2);">1년 평균 수익(괄호는 가장 크게 빠진 폭) · 달러 · 수수료·환전·세금 뺀 값</p>';
+  }
   function atTestHtml(id){
+    if(id === 'us-index') return atUsTestHtml();
     var t = AT_TESTS[id], i = AT_TEST_INFO;
     if(!t) return '<p style="margin:0 0 6px;"><b>시험 성적</b> 아직 없어요.</p>';
     var p = function(v){ return '<span class="'+(v>=0?'up':'down')+'">'+(v>=0?'+':'')+fmt(v,1)+'%</span>'; };
@@ -4497,6 +4511,7 @@
     var learnLine = (!s.enabled && !s.hidden) ? atOffLine(s)
       : s.locked ? '<span style="color:var(--muted);">🔒 시험한 숫자로 고정 · AI 자동조정 안 함</span>' : atLearningLine(s);
     if(s.id === 'inverse') rules += atTrendLine(s.bearTrend);
+    if(s.id === 'us-index') rules += atUsIndexLine(s.usIndex);
     function btn(act, label, extra){
       var on = atOpen.id === s.id && atOpen.panel === act;
       return '<button type="button" data-act="'+act+'" class="'+(extra||'')+(on?' on':'')+'">'+label+'</button>';
@@ -4533,12 +4548,15 @@
     var p = atPeriod[id];
     return p ? { pct: p.pct, pnl: p.pnl, sells: p.sells, wins: p.wins } : { pct: 0, pnl: 0, sells: 0, wins: 0, none: true };
   }
+  // 달러 계좌만 쓰는 전략(_strategies.js US_ONLY_IDS와 같게)
+  var AT_US_ONLY = { 'us-index': true };
+  function atSignedMoney(id, v){ return AT_US_ONLY[id] ? (v>=0?'+$':'-$')+fmt(Math.abs(v),0) : (v>=0?'+':'')+fmt(v,0)+'원'; }
   function atBigHtml(id){
     var m = atMetric(id), hold = atPerf[id] && atPerf[id].holding;
     if(!m) return '<div class="st-big" style="color:var(--muted-2);">—</div><div class="st-sub">수익률 · '+AT_PERIOD_TEXT[atPerfMode]+'</div>';
     var sub = atPerfMode === 'all'
-      ? '번 돈 '+(atPerf[id].pl>=0?'+':'')+fmt(atPerf[id].pl,0)+'원 · 지갑 대비'+(hold ? ' · 보유 '+hold+'종목' : '')
-      : (m.none ? AT_PERIOD_TEXT[atPerfMode]+' 판 것 없음' : AT_PERIOD_TEXT[atPerfMode]+' 판 것 '+(m.pnl>=0?'+':'')+fmt(m.pnl,0)+'원 · '+m.wins+'/'+m.sells+'승');
+      ? '번 돈 '+atSignedMoney(id, atPerf[id].pl)+(AT_US_ONLY[id] ? ' · 달러 계좌 대비' : ' · 지갑 대비')+(hold ? ' · 보유 '+hold+'종목' : '')
+      : (m.none ? AT_PERIOD_TEXT[atPerfMode]+' 판 것 없음' : AT_PERIOD_TEXT[atPerfMode]+' 판 것 '+atSignedMoney(id, m.pnl)+' · '+m.wins+'/'+m.sells+'승');
     return '<div class="st-big '+(m.pct>=0?'up':'down')+'">'+(m.pct>=0?'+':'')+fmt(m.pct,2)+'%</div><div class="st-sub">'+sub+'</div>';
   }
   function atSetPeriod(p){
@@ -4596,6 +4614,16 @@
       ' · 60일 평균 대비 '+sign(t.vsMa)+' · 5일 '+sign(t.ret5)+asOf+'</div>';
   }
 
+  // ---- 미국 지수: 지금 비중과, 같은 날 사서 그냥 들고 있었을 때와의 비교(엔진이 미국 장마다 한 번 계산) ----
+  function atUsIndexLine(u){
+    if(!u || !u.startPrices || !u.startValue) return '<div class="st-trend">다음 미국 장에서 시작해요</div>';
+    var pct = function(v){ var p = (v / u.startValue - 1) * 100; return '<b class="'+(p>=0?'up':'down')+'">'+(p>=0?'+':'')+fmt(p,2)+'%</b>'; };
+    var w = u.weights || {}, vol = u.vols || {};
+    var one = function(sym, name){ return name+' <b>'+fmt(w[sym]||0,0)+'%</b>'; };
+    return '<div class="st-trend" title="최근 20일 출렁임(1년 크기): S&amp;P500 '+fmt(vol.SPYM||0,0)+'%, 나스닥100 '+fmt(vol.QQQM||0,0)+'%">목표 비중: '+one('SPYM','S&amp;P500')+' · '+one('QQQM','나스닥100')+'</div>' +
+      '<div class="st-trend" title="'+escapeHtml(u.startDate||'')+'부터 '+escapeHtml(u.date||'')+'까지, 둘 다 배당(세금 15% 뺌)을 넣고 지금 팔 때 비용을 뺀 값">이 전략 '+pct(u.value)+' · 그냥 보유 '+pct(u.hold)+'</div>';
+  }
+
   // ---- 꺼진 전략: 왜·언제 꺼졌는지 ----
   function atOffLine(s){
     var o = s.off || {};
@@ -4640,7 +4668,7 @@
     { key:'day', title:'단타', sub:'하루 안에 다 팔아요', test:function(s){ return atHorizonOf(s) === 'day' && !atIsBear(s); } },
     { key:'swing', title:'스윙', sub:'최대 20거래일 갖고 있어요', test:function(s){ return atHorizonOf(s) === 'swing' && !atIsBear(s); } },
     { key:'bear', title:'하락장', sub:'시장이 떨어질 때 움직여요(반등 노리기·인버스)', test:function(s){ return atIsBear(s); } },
-    { key:'long', title:'장기', sub:'몇 달 이상, 한 달에 한 번 점검해요', test:function(s){ return atHorizonOf(s) === 'long'; } },
+    { key:'long', title:'장기', sub:'몇 달 이상 들고 가요', test:function(s){ return atHorizonOf(s) === 'long'; } },
     { key:'base', title:'비교용', sub:'다른 전략을 재는 기준', test:function(s){ return atHorizonOf(s) === 'base'; } }
   ];
   var atMenuOpen = null; // ⋯ 메뉴가 열린 카드 id
@@ -5138,6 +5166,7 @@
         var totalStart = kr.startingCash + us.startingCash;
         // 달러 손익을 원화로 단순 환산하지 않고, 두 시장 각각의 원금 비중으로 손익률을 가중평균합니다.
         var weighted = totalStart ? ((kr.plPct * kr.startingCash) + (us.plPct * us.startingCash)) / totalStart : 0;
+        if(AT_US_ONLY[id]) weighted = us.plPct; // 안 쓰는 원화 계좌와 평균 내지 않아요
         return { id: id, kr: kr, us: us, combinedPct: weighted };
       }).filter(Boolean);
 
@@ -5148,15 +5177,16 @@
       atPerf = {};
       rows.forEach(function(r){
         var s = strategies[r.id];
-        atPerf[r.id] = { pct: r.combinedPct, pl: r.kr.pl, holding: Object.keys((s.kr && s.kr.positions) || {}).length + Object.keys((s.us && s.us.positions) || {}).length };
+        atPerf[r.id] = { pct: r.combinedPct, pl: AT_US_ONLY[r.id] ? r.us.pl : r.kr.pl, holding: Object.keys((s.kr && s.kr.positions) || {}).length + Object.keys((s.us && s.us.positions) || {}).length };
       });
       renderStrategyCards();
       renderRankRail();
 
       var stratBody = document.getElementById('atStrategyBody');
       stratBody.innerHTML = rows.map(function(r){
+        var a = AT_US_ONLY[r.id] ? r.us : r.kr;
         var badge = r.id === bestId ? '<span style="background:#FFECEE; color:var(--up); font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px;">1위</span>' : '';
-        return '<tr><td>'+atStratLabel(r.id)+'</td><td class="num"><span class="'+(r.kr.pl>=0?'up':'down')+'">'+(r.kr.pl>=0?'+':'')+fmt(r.kr.pl,0)+'원</span></td><td class="num">'+atPctBadge(r.combinedPct)+'</td><td class="num">'+(r.kr.posValue ? fmt(r.kr.posValue,0)+'원' : '—')+'</td><td>'+badge+'</td></tr>';
+        return '<tr><td>'+atStratLabel(r.id)+'</td><td class="num"><span class="'+(a.pl>=0?'up':'down')+'">'+atSignedMoney(r.id, a.pl)+'</span></td><td class="num">'+atPctBadge(r.combinedPct)+'</td><td class="num">'+(a.posValue ? (AT_US_ONLY[r.id] ? '$'+fmt(a.posValue,0) : fmt(a.posValue,0)+'원') : '—')+'</td><td>'+badge+'</td></tr>';
       }).join('');
 
       // ---- 보유 종목 (전략별로 묶어서 표시) ----
