@@ -5,7 +5,7 @@
 // 돈을 따로 저장하지 않아요. 전략마다 "장부"(1천만원 + 그 전략이 번 돈 − 지금 들고 있는 주식 값)가 원래 있어서,
 // 지갑에 남은 돈 = 1천만원 + (장부마다 1천만원에서 늘거나 준 만큼)을 모두 더한 값이에요.
 // 숫자를 한 곳에만 적으니 지갑과 전략 기록이 서로 어긋날 수 없어요.
-import { STARTING_CASH_KR, STRATEGY_IDS, keysFor } from './_strategies.js';
+import { STARTING_CASH_KR, STRATEGY_IDS, US_ONLY_IDS, keysFor } from './_strategies.js';
 
 export const WALLET_CASH = STARTING_CASH_KR;
 export const WALLET_KEY = 'autotrade:wallet'; // { startedAt, date, before } — 함께 쓰기 시작한 때와 그 전 계좌 요약
@@ -41,6 +41,19 @@ export function walletSummary(accounts, wallet) {
     pnl: Math.round(value - WALLET_CASH), pct: Math.round((value / WALLET_CASH - 1) * 10000) / 100,
     usedPct: value > 0 ? Math.round(stocks / value * 1000) / 10 : 0, since: (wallet && wallet.date) || null
   };
+}
+
+// 미국 지갑 요약(화면용, 달러). 미국 전략들의 달러 계좌를 더한 값이에요. 전략끼리 돈을 나눠 쓰지는 않고, 국내 지갑과도 섞지 않아요.
+export function usWalletSummary(accounts) {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  let start = 0, free = 0, stocks = 0;
+  US_ONLY_IDS.filter((id) => accounts[id]).forEach((id) => {
+    const a = accounts[id].us;
+    start += a.startingCash; free += a.cash;
+    Object.values(a.positions || {}).forEach((p) => { stocks += typeof p.netEvalAmount === 'number' ? p.netEvalAmount : p.costBasis || p.qty * p.avgPrice; });
+  });
+  const value = free + stocks;
+  return { start, value: r2(value), free: r2(free), stocks: r2(stocks), pnl: r2(value - start), pct: start ? r2((value / start - 1) * 100) : 0, usedPct: value > 0 ? Math.round(stocks / value * 1000) / 10 : 0 };
 }
 
 // 전략마다 1천만원이던 계좌를 지갑 하나로 바꾸는 준비(딱 한 번). 저장할 값 묶음을 만들어요(저장은 부르는 쪽이 명령 1번으로).

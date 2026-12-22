@@ -322,6 +322,17 @@
   .wl-bar{ height:8px; border-radius:99px; background:var(--line); margin-top:12px; overflow:hidden; }
   .wl-bar i{ display:block; height:100%; border-radius:99px; background:var(--ink); }
 
+  .wl-head{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  .wl-two{ display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%,340px),1fr)); gap:18px; }
+  .wl-two .stat-grid{ grid-template-columns:1fr 1fr; }
+  .wl-two .stat{ padding:12px 14px; }
+  .wl-two .stat .v{ font-size:17px; }
+  .wl-name{ font-size:13px; font-weight:700; margin-bottom:8px; }
+  .wl-name span{ font-weight:400; color:var(--muted-2); font-size:12px; }
+  .wl-sub{ font-size:12px; font-weight:500; color:var(--muted); }
+  details.st-offs{ margin-top:16px; }
+  details.st-offs > summary{ cursor:pointer; font-size:13.5px; font-weight:700; color:var(--muted); }
+
   .banner{
     border:1px solid var(--brand-dim); background:var(--brand-dim);
     border-radius:var(--radius-sm); padding:14px 16px; font-size:13px; color:var(--ink);
@@ -915,16 +926,16 @@
         <span class="eyebrow">자동매매</span>
         <h2>자동매매 (모의)</h2>
       </div>
-      <button class="btn ghost" id="atRefresh">새로고침</button>
+      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;"><span id="atStatusLine" style="font-size:12.5px; color:var(--muted);"></span><button class="btn ghost" id="atRefresh">새로고침</button></div>
     </div>
 
     <div class="banner">
       <b>진짜 돈이 아니라 연습용 가짜 돈으로 사고팔아요</b><br>
-      가짜 돈 1,000만원 하나를 켜진 전략들이 함께 써요. 실제 주문은 들어가지 않아요.
+      국내는 1,000만원 하나를 켜진 전략들이 함께 쓰고, 미국은 1만 달러를 따로 써요. 실제 주문은 들어가지 않아요.
       <details class="more" style="margin:8px 0 0;"><summary>자세히 보기</summary><div class="more-body">
         <p>지금은 한국투자증권의 "모의투자" 연결이 아직 없어서, 이 사이트 안에서 가짜 계좌를 직접 만들어 계산해요. 주식을 "샀다"고 기록하고, 가격이 오르내리면 그만큼 계좌 금액이 바뀌는 식이에요.</p>
-        <p>미리 정한 국내 50종목(하락장 전략은 인버스 ETF)만 사고팔아요.</p>
-        <p>장이 열려 있는 시간(평일 09:00~15:20)에만 사고팔아요. 장이 닫힌 밤에는 실제로 살 수 없는 가격이라 쉬어요.</p>
+        <p>국내는 미리 정한 50종목(하락장 전략은 인버스 ETF), 미국은 지수 ETF 2개와 거래가 많은 주식만 사고팔아요.</p>
+        <p>장이 열려 있는 시간에만 사고팔아요. 국내는 평일 09:00~15:20이고, 미국 전략은 미국 장이 열린 날 밤에 한 번 움직여요. 장이 닫혀 있을 땐 실제로 살 수 없는 가격이라 쉬어요.</p>
         <p>모의투자 연결이 준비되면 같은 규칙으로 모의투자 계좌에 주문이 들어가게 바꿀 수 있어요.</p>
       </div></details>
     </div>
@@ -933,13 +944,20 @@
     <div id="atAiAlert" class="banner" style="display:none; border-color:var(--up); background:#FFF5F5;"></div>
 
     <div class="panel pad" style="margin-bottom:20px;">
-      <h3 style="margin:0 0 10px; font-size:15px;">함께 쓰는 지갑</h3>
-      <div class="stat-grid" id="atWallet"><div class="stat"><div class="k">지금 총액</div><div class="v">—</div></div></div>
-      <div class="wl-bar" id="atWalletBar" title="지갑에서 주식에 들어간 비율"><i style="width:0"></i></div>
+      <div class="wl-head"><h3 style="margin:0; font-size:15px;">지갑</h3><span id="atWalletSum" style="font-size:12.5px; color:var(--muted);"></span></div>
+      <div class="wl-two">
+        <div><div class="wl-name">국내 <span>· 전략들이 함께 써요</span></div>
+          <div class="stat-grid" id="atWallet"><div class="stat"><div class="k">지금 총액</div><div class="v">—</div></div></div>
+          <div class="wl-bar" id="atWalletBar" title="지갑에서 주식에 들어간 비율"><i style="width:0"></i></div></div>
+        <div><div class="wl-name">미국 <span>· 전략마다 따로 써요</span></div>
+          <div class="stat-grid" id="atUsWallet"><div class="stat"><div class="k">지금 총액</div><div class="v">—</div></div></div>
+          <div class="wl-bar" id="atUsWalletBar" title="지갑에서 주식에 들어간 비율"><i style="width:0"></i></div></div>
+      </div>
       <details class="more" style="margin-top:8px;"><summary>자세히 보기</summary><div class="more-body">
         <p>전략마다 사는 때가 달라서, 한 전략이 쉬는 동안 다른 전략이 그 돈을 써요. 조건에 맞는 종목이 없으면 돈이 남아 있어요.</p>
         <p>전략 하나가 살 수 있는 주식은 보통 30%까지예요. 과거 시험을 보고 "급락 평단 낮추기"는 90%, "진화형"은 45%로 늘리고, "모멘텀"과 "신중한 선별"은 15%로 줄였어요. 남은 돈이 모자라면 남은 만큼만 사거나 건너뛰어요.</p>
-        <p>전략 카드의 수익률은 "그 전략이 번 돈 ÷ 1,000만원"이에요. 모두 더하면 지갑 수익률이 돼요.</p>
+        <p>전략 카드의 수익률은 "그 전략이 번 돈 ÷ 1,000만원"이에요. 국내 전략을 모두 더하면 국내 지갑 수익률이 돼요.</p>
+        <p><b>미국 지갑</b>은 "미국 지수" 7,000달러와 "미국 강한 종목" 3,000달러를 더한 거예요. 국내 돈과 섞지 않고, 카드의 수익률도 그 전략의 달러로만 계산해요. 원화로 바꾼 값은 지금 환율로 어림한 거예요.</p>
       </div></details>
     </div>
 
@@ -972,7 +990,9 @@
     </div>
 
     <div class="panel pad" style="margin-bottom:20px;">
-      <h3 style="margin-top:0; font-size:15px;">지금 갖고 있는 주식</h3>
+      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:8px;"><h3 style="margin:0; font-size:15px;">지금 갖고 있는 주식</h3>
+        <div class="seg" id="atPosSeg"><button type="button" data-m="all">전체</button><button type="button" data-m="KR">국내</button><button type="button" data-m="US">미국</button></div>
+        <span id="atPosSum" style="font-size:13px; color:var(--muted);"></span></div>
       <p class="easy">전략들이 사서 아직 팔지 않은 주식이에요. "평가손익"은 지금 판다면 벌거나 잃을 돈(수수료·세금 뺀 금액)이에요.</p>
       <div style="overflow-x:auto;"><table id="atPosTable" class="pos-table">
         <thead><tr><th>전략</th><th>종목</th><th class="num">수량 × 평균가</th><th class="num">현재가</th><th class="num">평가손익</th><th>산 이유</th></tr></thead>
@@ -1026,18 +1046,13 @@
 
     <div class="panel pad" style="margin-bottom:20px;">
       <h3 style="margin-top:0; font-size:15px;">기본 설정</h3>
-      <p class="easy">자동매매를 켜고 끄는 곳이에요. 전략별 설정은 아래 "내 전략"에서 바꿔요.</p>
-      <details class="more"><summary>자세히 보기</summary><div class="more-body">
-        <p>지켜보는 주식은 <b style="color:var(--ink);">관심종목 전체</b>와, 켜두면 <b style="color:var(--ink);">AI가 추천한 주식</b>이에요.</p>
+            <details class="more"><summary>자세히 보기</summary><div class="more-body">
+        <p>국내는 <b style="color:var(--ink);">고정 50종목</b>만 지켜봐요. 관심종목은 자동매매에 쓰지 않아요.</p>
         <p>외부 알람 서비스(cron-job.org)가 몇 분마다 이 사이트를 깨워서, 여기 설정대로 사고팔지 판단하게 해요. 1분마다 깨우도록 설정해 두면 단타 전략의 손절·익절이 더 빨리 반응해요.</p>
       </div></details>
       <label style="display:flex; align-items:center; gap:8px; margin-bottom:14px; font-size:13px;">
         <input type="checkbox" id="atEnabled" style="width:16px; height:16px;">
         자동매매 실행 켜기
-      </label>
-      <label style="display:flex; align-items:center; gap:8px; margin-bottom:16px; font-size:13px;">
-        <input type="checkbox" id="atUseAi" style="width:16px; height:16px;">
-        거래대금 상위 안전 종목도 감시 대상에 포함
       </label>
       <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
         <div style="font-size:13px; font-weight:600; margin-bottom:4px;">자동 점검 주기</div>
@@ -1194,11 +1209,11 @@
       <h3 style="margin-top:0; font-size:15px;">전략 성적 순위</h3>
       <p class="easy">전략마다 함께 쓰는 1,000만원에서 얼마를 벌거나 잃었는지 비교해요.</p>
       <details class="more"><summary>자세히 보기</summary><div class="more-body">
-        <p>예를 들어 한 전략이 50만원을 벌었으면 <span class="up">+5%</span>예요. 모두 더하면 지갑 수익률이 돼요.</p>
+        <p>예를 들어 한 전략이 50만원을 벌었으면 <span class="up">+5%</span>예요. 국내 전략을 모두 더하면 국내 지갑 수익률이 돼요. 미국 전략은 그 전략의 달러 계좌로 따로 계산해요.</p>
         <p>지금 갖고 있는 주식은 "지금 바로 판다면 손에 남는 돈"(수수료·세금을 뺀 금액)으로 계산해요. 그래서 실제 계좌와 비슷해요.</p>
       </div></details>
       <div style="overflow-x:auto;"><table id="atStrategyTable">
-        <thead><tr><th>전략</th><th class="num">번 돈</th><th class="num">지갑 대비</th><th class="num">주식에 든 돈</th><th></th></tr></thead>
+        <thead><tr><th>전략</th><th class="num">번 돈</th><th class="num">수익률</th><th class="num">주식에 든 돈</th><th></th></tr></thead>
         <tbody id="atStrategyBody"></tbody>
       </table></div>
     </div>
@@ -2976,7 +2991,7 @@
       var sideList = Object.keys(s.bySide || {}).map(function(k){ return atSideLabel(k)+' '+s.bySide[k].n+'건'; }).join(' · ');
       document.getElementById('trSummary').innerHTML = '<div class="panel pad" style="margin-bottom:16px;">' +
         '<div class="tr-kpis"><div><span>찾은 기록</span><b>'+fmt(d.total,0)+'건</b></div><div><span>매수 / 매도</span><b>'+s.buys+' / '+s.sells+'</b></div>' +
-        '<div><span>승률(매도)</span><b>'+(s.winRate === null ? '—' : fmt(s.winRate,1)+'%')+'</b></div><div><span>실현 손익 합계</span><b class="'+(s.pnl>=0?'up':'down')+'">'+(s.pnl>=0?'+':'')+fmt(s.pnl,0)+'원</b></div><div><span>비용 합계</span><b>'+fmt(s.fees,0)+'원</b></div></div>' +
+        '<div><span>승률(매도)</span><b>'+(s.winRate === null ? '—' : fmt(s.winRate,1)+'%')+'</b></div><div><span>실현 손익 합계</span><b class="'+(s.pnl>=0?'up':'down')+'">'+(s.pnl>=0?'+':'')+fmt(s.pnl,0)+'원</b>'+(s.us ? '<div class="'+(s.us.pnl>=0?'up':'down')+'" style="font-size:13px;">미국 '+(s.us.pnl>=0?'+':'')+atFmtPrice('US', s.us.pnl)+'</div>' : '')+'</div><div><span>비용 합계</span><b>'+fmt(s.fees,0)+'원</b>'+(s.us ? '<div style="font-size:13px; color:var(--muted);">미국 '+atFmtPrice('US', s.us.fees)+'</div>' : '')+'</div></div>' +
         (sideList ? '<div style="margin-top:8px; color:var(--muted);">'+sideList+'</div>' : '') +
         '<div class="tr-compare"><div><b style="color:var(--up);">이긴 거래 '+(s.win.n||0)+'건</b><br>'+prof(s.win)+'</div><div><b style="color:var(--down);">진 거래 '+(s.loss.n||0)+'건</b><br>'+prof(s.loss)+'</div></div>' +
         '<div style="color:var(--muted-2); font-size:13px; margin-top:6px;">두 줄을 비교하면 원인이 보여요. 예: 진 거래가 "시가 대비 +3% 넘게 오른 뒤" 산 경우가 많다면 너무 늦게 산 거예요. "최고"가 꽤 높았는데 손해였다면 익절이나 따라가는 손절이 늦은 거예요. (원인 분석 숫자는 2026-11-11 이후 매매부터 쌓여요.)</div></div>';
@@ -2985,7 +3000,7 @@
       if(!trRows.length){ document.getElementById('trSummary').innerHTML += '<div class="empty-state"><p>조건에 맞는 기록이 없어요.</p></div>'; return; }
       document.getElementById('trBody').innerHTML = trRows.map(function(e, i){
         var sell = e.side !== 'BUY';
-        var pnl = sell && typeof e.pnlAmount === 'number' ? '<span class="'+(e.pnlAmount>=0?'up':'down')+'">'+trPctTxt(e.pnlPct)+'<br>'+(e.pnlAmount>=0?'+':'')+fmt(e.pnlAmount,0)+'원</span>' : '<span style="color:var(--muted-2);">—</span>';
+        var pnl = sell && typeof e.pnlAmount === 'number' ? '<span class="'+(e.pnlAmount>=0?'up':'down')+'">'+trPctTxt(e.pnlPct)+'<br>'+(e.pnlAmount>=0?'+':'')+atFmtPrice(e.market||'KR', e.pnlAmount)+'</span>' : '<span style="color:var(--muted-2);">—</span>';
         var reason = escapeHtml(withSig(e.aiReason || e.reason || e.note || '', e.signal, e.drop));
         return '<tr><td class="nw">'+escapeHtml(e.date || '')+'<br><span style="color:var(--muted);">'+escapeHtml(atFmtDate(e.ts).split(' ').pop())+'</span></td>' +
           '<td class="nw">'+escapeHtml(trName(e.strategy || 'momentum'))+'</td><td class="nw"><b>'+escapeHtml(e.name || e.symbol)+'</b>'+(e.market === 'US' ? ' <span class="tag">해외</span>' : '')+'</td>' +
@@ -3017,10 +3032,10 @@
     if(!trRows.length) return;
     var NL = String.fromCharCode(10);
     var q = function(v){ var s = v === null || v === undefined ? '' : String(v); return '"' + s.split('"').join('""') + '"'; };
-    var head = ['날짜','시각','전략','종목코드','종목명','구분','수량','가격','금액','비용','손익률(%)','손익(원)','보유(분)','최고(%)','최저(%)','산 시각','산 순간 시가 대비(%)','산 순간 평균가 대비(%)','산 순간 코스피(%)','산 날 어제 대비(%)','산 날 시장','사유'];
+    var head = ['날짜','시각','전략','종목코드','종목명','구분','수량','가격','금액','비용','손익률(%)','손익','돈 단위','보유(분)','최고(%)','최저(%)','산 시각','산 순간 시가 대비(%)','산 순간 평균가 대비(%)','산 순간 코스피(%)','산 날 어제 대비(%)','산 날 시장','사유'];
     var lines = [head.map(q).join(',')].concat(trRows.map(function(e){
       var c = e.entryCtx || {};
-      return [e.date, atFmtDate(e.ts).split(' ').pop(), trName(e.strategy || 'momentum'), e.symbol, e.name, atSideLabelText(e.side), e.qty, e.price, e.amount, e.fee, e.pnlPct, e.pnlAmount,
+      return [e.date, atFmtDate(e.ts).split(' ').pop(), trName(e.strategy || 'momentum'), e.symbol, e.name, atSideLabelText(e.side), e.qty, e.price, e.amount, e.fee, e.pnlPct, e.pnlAmount, e.market === 'US' ? '달러' : '원',
         e.holdMin, e.mfePct, e.maePct, c.hm, c.fromOpen, c.vsVwap, c.index, e.entryChangePct, e.entryRegime, e.aiReason || e.reason || ''].map(q).join(',');
     }));
     var blob = new Blob([String.fromCharCode(0xFEFF) + lines.join(NL)], { type: 'text/csv;charset=utf-8' });
@@ -3248,7 +3263,10 @@
       var log = data.log || [];
       var today = todayKST();
       var todays = log.filter(function(e){ return e.date === today; });
-      if(todays.length === 0){ el.textContent = '오늘 자동매매 기록이 아직 없어요.'; return; }
+      var wl = function(name, w, m){ return w ? name+' 지갑 <b>'+atFmtPrice(m, w.value)+'</b> <span class="'+(w.pct>=0?'up':'down')+'">'+(w.pct>=0?'+':'')+fmt(w.pct,2)+'%</span>' : ''; };
+      var wallets = [wl('국내', data.wallet, 'KR'), wl('미국', data.usWallet, 'US')].filter(Boolean).join(' · ');
+      if(wallets) wallets = '<div style="margin-top:6px; font-size:13px;">'+wallets+'</div>';
+      if(todays.length === 0){ el.innerHTML = '오늘 자동매매 기록이 아직 없어요.' + wallets; return; }
       var krPnl = 0, usPnl = 0, closedCount = 0;
       todays.forEach(function(e){
         if(AT_SELL_SIDES.indexOf(e.side) >= 0){
@@ -3260,7 +3278,7 @@
       var krCls = krPnl >= 0 ? 'up' : 'down';
       var usCls = usPnl >= 0 ? 'up' : 'down';
       el.innerHTML = '매매 ' + todays.length + '건(마감 ' + closedCount + '건) · 국내 손익 <span class="'+krCls+'">' + (krPnl>=0?'+':'') + Math.round(krPnl).toLocaleString() + '원</span>' +
-        ' · 해외 손익 <span class="'+usCls+'">' + (usPnl>=0?'+':'') + usPnl.toFixed(2) + '달러</span>';
+        ' · 미국 손익 <span class="'+usCls+'">' + (usPnl>=0?'+':'') + atFmtPrice('US', usPnl) + '</span>' + wallets;
     }).catch(function(){ el.textContent = '조회 실패'; });
   }
 
@@ -4753,6 +4771,7 @@
     }).catch(function(){ holder.innerHTML = ''; });
   }
 
+  var atOffOpen = false; // 꺼진 전략 묶음을 펼쳤는지(다시 그려도 그대로 두려고)
   function renderStrategyCards(){
     var box = document.getElementById('atCards');
     // 데이트레이딩 입력칸이 카드 안에 들어가 있으면, 다시 그리기 전에 원래 자리로 돌려놔요(같이 지워지지 않게).
@@ -4767,12 +4786,18 @@
       return;
     }
     var pct = function(s){ var m = atMetric(s.id); return m ? m.pct : -Infinity; };
-    box.innerHTML = AT_GROUPS.map(function(g){
-      var items = list.filter(g.test).sort(function(a, b){ return pct(b) - pct(a); });
+    // 켜진 전략을 먼저 보여주고, 꺼진 전략은 아래에 접어 둬요(숨긴 전략 보기에서는 나누지 않아요)
+    var groupsHtml = function(part){ return AT_GROUPS.map(function(g){
+      var items = part.filter(g.test).sort(function(a, b){ return pct(b) - pct(a); });
       if(!items.length) return '';
       return '<div class="st-group-title">'+escapeHtml(g.title)+' <span>· '+escapeHtml(g.sub)+(items.length > 1 ? ' (수익률 높은 순)' : '')+'</span></div>' +
         '<div class="st-cards">'+items.map(atCardHtml).join('')+'</div>';
-    }).join('');
+    }).join(''); };
+    var on = list.filter(function(s){ return atShowHidden || s.enabled; }), off = list.filter(function(s){ return !atShowHidden && !s.enabled; });
+    box.innerHTML = (on.length ? groupsHtml(on) : '<div style="color:var(--muted-2); font-size:12.5px;">켜진 전략이 없어요.</div>') +
+      (off.length ? '<details class="st-offs"'+(atOffOpen ? ' open' : '')+'><summary>꺼진 전략 '+off.length+'개</summary>'+groupsHtml(off)+'</details>' : '');
+    var offBox = box.querySelector('.st-offs');
+    if(offBox) offBox.addEventListener('toggle', function(){ atOffOpen = offBox.open; });
     if(atOpen.id) fillCardPanel(atOpen.id, atOpen.panel);
     renderRankRail();
   }
@@ -4828,7 +4853,7 @@
   // 모든 전략의 숫자를 처음 값으로 되돌리고 실험을 새로 시작해요. 가짜 계좌까지 초기화할지는 한 번 더 물어봐요.
   document.getElementById('atResetAll').addEventListener('click', function(){
     if(!confirm('모든 전략의 손절·익절·비중·하루 횟수를 처음 값으로 되돌릴까요?\n\n· 진행 중인 AI 실험은 "중단됨"으로 닫혀요(지금까지 배운 기록은 남아요).\n· 그다음부터 새로 지켜보고 실험해요.\n· 데이트레이딩 설정은 그대로예요.')) return;
-    var withAccounts = confirm('함께 쓰는 지갑도 처음 돈(1,000만원)으로 초기화할까요? 들고 있는 주식은 없어져요.\n\n[확인] 지갑도 초기화 — 깨끗하게 다시 시작해요\n[취소] 숫자만 되돌리고 지갑은 그대로');
+    var withAccounts = confirm('지갑도 처음 돈(국내 1,000만원 · 미국 1만 달러)으로 초기화할까요? 들고 있는 주식은 없어져요.\n\n[확인] 지갑도 초기화 — 깨끗하게 다시 시작해요\n[취소] 숫자만 되돌리고 지갑은 그대로');
     atPost('reset-all-risk', { resetAccounts: withAccounts }).then(function(d){
       alert('되돌렸어요. ' + (withAccounts ? '지갑도 초기화했어요.' : '지갑은 그대로예요.'));
       loadStrategyCards();
@@ -4937,7 +4962,6 @@
   function loadAutoTradeConfig(){
     fetch(AT_CONFIG_URL).then(function(r){ return r.json(); }).then(function(cfg){
       document.getElementById('atEnabled').checked = !!cfg.enabled;
-      document.getElementById('atUseAi').checked = cfg.useAiCandidates !== false;
       document.getElementById('atAdjustInterval').value = cfg.adjustIntervalHours || 24;
       document.getElementById('atNewsMode').value = ['record','on','off'].indexOf(cfg.newsMode) >= 0 ? cfg.newsMode : 'record';
       document.getElementById('atDipAvgDays').value = ['auto','all','drop'].indexOf(cfg.dipAvgDays) >= 0 ? cfg.dipAvgDays : (cfg.dipAvgDropOnly ? 'drop' : 'auto');
@@ -4948,7 +4972,7 @@
   }
 
   function atFmtPrice(market, price){
-    return market === 'US' ? ('$'+fmt(price,2)) : (fmt(price,0)+'원');
+    return market === 'US' ? ((price < 0 ? '-$' : '$')+fmt(Math.abs(price),2)) : (fmt(price,0)+'원');
   }
   // 국내+해외 계좌를 원화 환산 없이 "각 계좌 자기 통화 기준 손익률"로 계산한 뒤,
   // 두 시장에 투입한 원금(startingCash) 비중으로 가중평균해서 하나의 "종합 손익률"로 합쳐요.
@@ -5147,18 +5171,74 @@
     btn.textContent = expanded ? '접기' : '더보기';
   });
 
-  // 함께 쓰는 지갑: 총액·번 돈·주식에 든 돈·남은 돈
-  function renderWallet(w){
-    var box = document.getElementById('atWallet');
+  // 원/달러 환율: 화면에서 어림값을 보여줄 때만 써요(10분에 한 번만 불러요)
+  var atFx = { at:0, rate:null };
+  function atLoadFx(){
+    if(Date.now() - atFx.at < 600000) return Promise.resolve(atFx.rate);
+    return fetch('/api/market-data?source=fx&type=usdkrw').then(function(r){ return r.json(); }).then(function(d){ if(d.rate) atFx = { at:Date.now(), rate:d.rate }; return atFx.rate; }).catch(function(){ return atFx.rate; });
+  }
+  // 국내 지갑과 미국 지갑. 돈은 섞지 않고, 합계만 지금 환율로 어림해서 보여줘요.
+  function renderWallets(kr, us){
+    renderWallet(kr, 'atWallet', function(v){ return fmt(v,0)+'원'; });
+    renderWallet(us, 'atUsWallet', function(v){ return atFmtPrice('US', v); });
+    var sum = document.getElementById('atWalletSum');
+    if(!kr || !us){ sum.textContent = ''; return; }
+    atLoadFx().then(function(rate){
+      if(!rate){ sum.textContent = ''; return; }
+      var pnl = kr.pnl + us.pnl * rate, man = function(v){ return fmt(Math.abs(v) / 10000, 1)+'만원'; };
+      sum.innerHTML = '<span title="지금 환율 '+fmt(rate,1)+'원으로 어림한 값">둘을 합치면 약 <b style="color:var(--ink);">'+man(kr.value + us.value * rate)+'</b> · 번 돈 <b class="'+(pnl>=0?'up':'down')+'">'+(pnl>=0?'+':'-')+man(pnl)+'</b></span>';
+    });
+  }
+  // 지갑 하나: 총액·번 돈·주식에 든 돈·남은 돈
+  function renderWallet(w, id, won){
+    var box = document.getElementById(id);
     if(!box || !w) return;
-    var won = function(v){ return fmt(v,0)+'원'; };
     var cell = function(k, v, cls){ return '<div class="stat"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>'; };
     box.innerHTML = cell('지금 총액', won(w.value)) +
-      cell('번 돈', (w.pnl>=0?'+':'')+won(w.pnl)+' <span style="font-size:13px;">('+(w.pct>=0?'+':'')+fmt(w.pct,2)+'%)</span>', w.pnl>=0?'up':'down') +
-      cell('주식에 든 돈', won(w.stocks)+' <span style="font-size:13px; color:var(--muted);">('+fmt(w.usedPct,0)+'%)</span>') +
+      cell('번 돈', (w.pnl>=0?'+':'')+won(w.pnl)+' <span class="wl-sub" style="color:inherit;">('+(w.pct>=0?'+':'')+fmt(w.pct,2)+'%)</span>', w.pnl>=0?'up':'down') +
+      cell('주식에 든 돈', won(w.stocks)+' <span class="wl-sub">('+fmt(w.usedPct,0)+'%)</span>') +
       cell('남은 돈', won(w.free));
-    document.querySelector('#atWalletBar i').style.width = Math.min(100, w.usedPct)+'%';
+    document.querySelector('#'+id+'Bar i').style.width = Math.min(100, w.usedPct)+'%';
   }
+  // 장 상태와 마지막으로 불러온 시각
+  var atMarkets = {};
+  function renderStatusLine(m){
+    atMarkets = m || {};
+    var d = new Date(), one = function(name, open){ return name+' '+(open ? '<b style="color:var(--ink);">장중</b>' : '장 닫힘'); };
+    document.getElementById('atStatusLine').innerHTML = (m ? one('국내', m.kr)+' · '+one('미국', m.us)+' · ' : '')+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+' 기준';
+  }
+  // 장이 열려 있고 이 화면을 보고 있으면 1분마다 새로 불러와요. 카드에서 숫자를 고치는 중이면 입력한 게 지워지지 않게 쉬어요.
+  setInterval(function(){
+    if(document.hidden || !(atMarkets.kr || atMarkets.us) || atOpen.panel === 'edit' || atMenuOpen) return;
+    if(document.getElementById('view-autotrade').classList.contains('active')) loadAutoTradeStatus();
+  }, 60000);
+  // 갖고 있는 주식: 국내·미국 골라 보기와 평가손익 합계(원과 달러는 따로 더해요)
+  var atPosRows = [], atPosMarket = 'all';
+  try { var savedM = localStorage.getItem('ledger.atPosMarket'); if(['all','KR','US'].indexOf(savedM) >= 0) atPosMarket = savedM; } catch(e){}
+  function renderPositions(){
+    var rows = atPosRows.filter(function(r){ return atPosMarket === 'all' || r.market === atPosMarket; });
+    Array.prototype.forEach.call(document.querySelectorAll('#atPosSeg button'), function(b){
+      var m = b.getAttribute('data-m'), n = atPosRows.filter(function(r){ return m === 'all' || r.market === m; }).length;
+      b.classList.toggle('on', m === atPosMarket);
+      b.textContent = { all:'전체', KR:'국내', US:'미국' }[m]+' '+n;
+    });
+    document.getElementById('atPosSum').innerHTML = ['KR','US'].map(function(m){
+      var list = rows.filter(function(r){ return r.market === m && typeof r.p.unrealizedPnlAmount === 'number'; });
+      if(!list.length) return '';
+      var v = list.reduce(function(s, r){ return s + r.p.unrealizedPnlAmount; }, 0);
+      return { KR:'국내', US:'미국' }[m]+' <b class="'+(v>=0?'up':'down')+'">'+(v>=0?'+':'')+atFmtPrice(m, v)+'</b>';
+    }).filter(Boolean).join(' · ');
+    document.getElementById('atPosTable').style.display = rows.length ? '' : 'none';
+    document.getElementById('atPosEmpty').style.display = rows.length ? 'none' : '';
+    document.getElementById('atPosBody').innerHTML = rows.map(function(r){ return atPosRow(atStratLabel(r.id), '', r.market, r.sym, r.p); }).join('');
+  }
+  document.getElementById('atPosSeg').addEventListener('click', function(e){
+    var b = e.target.closest('button[data-m]');
+    if(!b) return;
+    atPosMarket = b.getAttribute('data-m');
+    try { localStorage.setItem('ledger.atPosMarket', atPosMarket); } catch(err){}
+    renderPositions();
+  });
   function loadAutoTradeStatus(){
     fetchAtLog().then(function(data){
       var strategies = data.strategies || {};
@@ -5174,7 +5254,8 @@
         }
       });
 
-      renderWallet(data.wallet);
+      renderWallets(data.wallet, data.usWallet);
+      renderStatusLine(data.markets);
 
       // ---- 전략 경쟁 비교 테이블 ----
       var rows = order.map(function(id){
@@ -5209,30 +5290,14 @@
       }).join('');
 
       // ---- 보유 종목 (전략별로 묶어서 표시) ----
-      var posRows = [];
+      atPosRows = [];
       order.forEach(function(id){
-        var s = strategies[id];
-        if(!s) return;
-        Object.keys(s.kr.positions || {}).forEach(function(sym){
-          var p = s.kr.positions[sym];
-          posRows.push(atPosRow(atStratLabel(id), '국내', 'KR', sym, p));
-        });
-        Object.keys(s.us.positions || {}).forEach(function(sym){
-          var p = s.us.positions[sym];
-          posRows.push(atPosRow(atStratLabel(id), '해외', 'US', sym, p));
+        ['KR','US'].forEach(function(m){
+          var acc = strategies[id] && strategies[id][m.toLowerCase()];
+          Object.keys((acc && acc.positions) || {}).forEach(function(sym){ atPosRows.push({ id:id, market:m, sym:sym, p:acc.positions[sym] }); });
         });
       });
-
-      var posBody = document.getElementById('atPosBody');
-      if(posRows.length === 0){
-        posBody.innerHTML = '';
-        document.getElementById('atPosTable').style.display = 'none';
-        document.getElementById('atPosEmpty').style.display = '';
-      } else {
-        document.getElementById('atPosTable').style.display = '';
-        document.getElementById('atPosEmpty').style.display = 'none';
-        posBody.innerHTML = posRows.join('');
-      }
+      renderPositions();
 
       // ---- 오늘 단타 성적 ----
       renderAtDaytradeToday(data.daytradeToday);
@@ -6448,7 +6513,6 @@
     }
     var body = {
       enabled: document.getElementById('atEnabled').checked,
-      useAiCandidates: document.getElementById('atUseAi').checked,
       symbols: state.watchlist || [],
       // 전략 켜기/끄기와 손절·익절 등은 "내 전략" 카드에서 바로 저장되니, 여기서는 안 보내요(서버가 기존 값을 그대로 둬요).
       adjustIntervalHours: Number(document.getElementById('atAdjustInterval').value) || 24,

@@ -127,6 +127,12 @@ export function usHoliday(ymd) {
   return [seen(D(1, 1)), nth(1, 1, 3), nth(2, 1, 3), goodFriday, lastMay, seen(D(6, 19)), seen(D(7, 4)), nth(9, 1, 1), nth(11, 4, 4), seen(D(12, 25))].some((d) => iso(d) === ymd);
 }
 
+// 지금 미국 정규장이 열려 있는지(화면의 장 상태 표시용)
+export function usMarketOpen(ms) {
+  const ny = nyNow(ms);
+  return ny.weekday && !usHoliday(ny.date) && ny.minutes >= 570 && ny.minutes < 960;
+}
+
 // 하루에 한 번만 판단해요. 실패하면 10분 뒤 다시 해요(1분마다 시세를 부르지 않게).
 // 꺼져 있으면(on=false) 들고 있는 주식이 남았을 때만 정리하러 돌아요.
 export function usIndexDue(state, on, nowMs) {

@@ -32,7 +32,7 @@ globalThis.fetch = async (url, opts) => {
 const { default: engine } = await import('../api/auto-trade-check.js');
 const { default: status } = await import('../api/auto-trade-status.js');
 const { LINEUP_VERSION, STARTING_CASH_US, STRATEGY_IDS, US_ONLY_IDS, keysFor } = await import('../api/_strategies.js');
-const { US_INDEX_ASSETS, US_INDEX_STATE_KEY, applyUsIndex, dividendOf, fillOf, planUsIndex, usHoliday, usIndexDue, usIndexMissed, volOf } = await import('../api/_usindex.js');
+const { US_INDEX_ASSETS, US_INDEX_STATE_KEY, applyUsIndex, dividendOf, fillOf, planUsIndex, usHoliday, usIndexDue, usIndexMissed, usMarketOpen, volOf } = await import('../api/_usindex.js');
 const { DEFAULT_COSTS } = await import('../api/_costs.js');
 const K = keysFor('us-index', 'US'), get = (k) => JSON.parse(store.get(k) || 'null');
 async function call(fn, query) {
@@ -127,6 +127,12 @@ test('규칙 계산: 출렁임·비중·휴장일·놓친 날', () => {
   // 돈보다 많이 사지 않아요
   const data = { SPYM: { price: 85, vol: 5 }, QQQM: { price: 275, vol: 5 } };
   assert.ok(applyUsIndex({}, 7000, planUsIndex({}, 7000, data), data, DEFAULT_COSTS, { date: 'x' }).cash >= 0);
+});
+
+test('장 상태: 뉴욕 09:30~16:00만 장중이고 주말·휴장일은 닫힘', () => {
+  const open = (iso) => usMarketOpen(Date.parse(iso));
+  assert.deepEqual(['2026-12-23T14:29:00Z', '2026-12-23T14:30:00Z', '2026-12-23T20:59:00Z', '2026-12-23T21:00:00Z', '2026-12-25T16:00:00Z', '2026-12-26T16:00:00Z'].map(open), [false, true, true, false, false, false]);
+  assert.equal(open('2026-07-08T13:30:00Z'), true); // 서머타임
 });
 
 test('화면 설명과 달러 전략 목록이 규칙과 같다', () => {

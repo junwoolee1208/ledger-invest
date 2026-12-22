@@ -1,7 +1,7 @@
 // 전략들이 함께 쓰는 1천만원(_wallet.js): 계산·순서·점검표·백테스트
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { walletFree, walletOrder, walletSummary } from '../api/_wallet.js';
+import { usWalletSummary, walletFree, walletOrder, walletSummary } from '../api/_wallet.js';
 import { checkWallet } from '../api/_healthcheck.js';
 import { prepareData, simulateStrategy, simulateTogether } from '../api/_strategy-sim.js';
 import fs from 'node:fs';
@@ -24,6 +24,19 @@ test('지갑 요약: 전략마다 번 돈을 더하면 지갑이 번 돈과 같�
     b: { kr: { cash: 9_950_000, positions: {} } }
   }, { date: '2026-12-21', extra: 10_000 });
   assert.deepEqual([w.value, w.free, w.stocks, w.pnl], [10_060_000, 7_960_000, 2_100_000, 60_000]);
+});
+
+test('미국 지갑: 미국 전략의 달러만 더하고, 국내 지갑은 달러를 세지 않는다', () => {
+  const kr = { cash: 10_000_000, positions: {} };
+  const accounts = {
+    'us-index': { kr, us: { startingCash: 7000, cash: 3000, positions: { SPYM: { qty: 10, avgPrice: 400, costBasis: 4000, netEvalAmount: 4150 } } } },
+    'us-strong': { kr, us: { startingCash: 3000, cash: 1000, positions: { MU: { qty: 2, avgPrice: 1000 } } } }, // 시세를 못 받으면 산 값으로
+    momentum: { kr, us: { startingCash: 7000, cash: 7000, positions: {} } } // 국내 전략의 안 쓰는 달러 계좌는 빼요
+  };
+  const w = usWalletSummary(accounts);
+  assert.deepEqual([w.start, w.value, w.free, w.stocks, w.pnl, w.pct], [10000, 10150, 4000, 6150, 150, 1.5]);
+  assert.equal(walletSummary(accounts, null).value, 10_000_000);
+  assert.equal(usWalletSummary({}).pct, 0);
 });
 
 test('점검표: 가진 돈보다 많이 샀으면 찾아낸다', () => {

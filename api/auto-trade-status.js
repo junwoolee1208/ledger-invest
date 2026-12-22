@@ -40,7 +40,7 @@ import {
   BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY, US_ONLY_IDS
 } from './_strategies.js';
 import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진을 그대로 불러요
-import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue } from './_usindex.js';
+import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue, usMarketOpen } from './_usindex.js';
 import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan, strongRebalanceDue } from './_usstrong.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
@@ -63,7 +63,7 @@ import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
 } from './_universe.js';
 import { LONGTERM_STATE_KEY } from './_longterm.js';
-import { WALLET_KEY, walletSummary, walletSetupKeys, walletSetupWrites } from './_wallet.js'; // 전략들이 함께 쓰는 1천만원
+import { WALLET_KEY, usWalletSummary, walletSummary, walletSetupKeys, walletSetupWrites } from './_wallet.js'; // 전략들이 함께 쓰는 1천만원
 import { isSellSide, ensureBackfilled, DAILY_KEY_PREFIX, TRADES_KEY_PREFIX } from './_ledger.js';
 import { EXPERIMENTS_KEY, BEST_RISK_KEY, FLAGS_KEY, LEARN, lessonLine, VERDICT_TEXT } from './_learning.js';
 import {
@@ -1094,7 +1094,7 @@ async function handleChat(req, res) {
           learning: s.learning ? { active: s.learning.active ? { status: s.learning.active.status, progress: `${s.learning.active.sampleCount}/${s.learning.active.needed}`, hypothesis: s.learning.active.hypothesis || null } : null,
             lastVerdict: s.learning.lastJudged ? s.learning.lastJudged.verdictText : null, flag: s.learning.flag ? s.learning.flag.note : null } : null });
       }
-      return { note: '모든 전략이 1천만원 지갑 하나를 함께 써요. 전략 수익률은 그 전략이 번 돈을 1천만원으로 나눈 몫이고, 보유 주식을 산 가격 기준으로 계산한 근사치', wallet: walletSummary(all.accounts, await kvGetJson(WALLET_KEY, null)), strategies: out };
+      return { note: '모든 전략이 1천만원 지갑 하나를 함께 써요. 전략 수익률은 그 전략이 번 돈을 1천만원으로 나눈 몫이고, 보유 주식을 산 가격 기준으로 계산한 근사치. usWallet은 미국 전략만 쓰는 달러 계좌(단위: 달러)로 국내 지갑과 따로예요', usWallet: usWalletSummary(all.accounts), wallet: walletSummary(all.accounts, await kvGetJson(WALLET_KEY, null)), strategies: out };
     }
     if (name === 'get_trades') {
       const days = Math.max(1, Math.min(60, Number(input.days) || 14));
@@ -1606,6 +1606,7 @@ async function handleTradesSearch(req, res) {
       fromOpen: avgOf(list, (e) => e.entryCtx && e.entryCtx.fromOpen), vsVwap: avgOf(list, (e) => e.entryCtx && e.entryCtx.vsVwap),
       entryChangePct: avgOf(list, (e) => e.entryChangePct), index: avgOf(list, (e) => e.entryCtx && e.entryCtx.index)
     });
+    const isUs = (e) => e.market === 'US', kr = (list) => list.filter((e) => !isUs(e)), us = (list) => list.filter(isUs); // 원과 달러를 그대로 더하면 안 돼요
     const wins = sells.filter((e) => (e.pnlAmount || 0) > 0), losses = sells.filter((e) => (e.pnlAmount || 0) <= 0);
     const bySide = {};
     matched.forEach((e) => { const k = e.side || '-'; bySide[k] = bySide[k] || { n: 0, pnl: 0 }; bySide[k].n++; bySide[k].pnl += e.pnlAmount || 0; });
@@ -1616,7 +1617,8 @@ async function handleTradesSearch(req, res) {
       summary: {
         buys: matched.filter((e) => e.side === 'BUY' && !e.add).length, sells: sells.length,
         winRate: sells.length ? Math.round((wins.length / sells.length) * 1000) / 10 : null,
-        pnl: Math.round(sumOf(sells, 'pnlAmount')), fees: Math.round(sumOf(matched, 'fee')),
+        pnl: Math.round(sumOf(kr(sells), 'pnlAmount')), fees: Math.round(sumOf(kr(matched), 'fee')),
+        us: us(matched).length ? { pnl: Math.round(sumOf(us(sells), 'pnlAmount') * 100) / 100, fees: Math.round(sumOf(us(matched), 'fee') * 100) / 100 } : null,
         bySide, win: profile(wins), loss: profile(losses)
       },
       rows: matched.slice(0, limit)
@@ -1886,7 +1888,7 @@ async function handleLog(req, res) {
   try {
     // 기본 전략 계좌 + 설정·기록을 한 번에, 커스텀 전략 계좌는 목록을 안 뒤에 한 번 더(저장소 명령 2번).
     const year = todayKST().slice(0, 4);
-    const first = await loadAccounts(STRATEGY_IDS, [WALLET_KEY, CUSTOM_KEY, COST_CONFIG_KEY, LOG_KEY, REALIZED_KEY_PREFIX + year]);
+    const first = await loadAccounts(STRATEGY_IDS, [WALLET_KEY, CUSTOM_KEY, COST_CONFIG_KEY, LOG_KEY, REALIZED_KEY_PREFIX + year, KR_HOLIDAYS_KEY]);
     if (!first) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
     const customList = Array.isArray(first.got[CUSTOM_KEY]) ? first.got[CUSTOM_KEY] : [];
     const strategies = {};
@@ -1943,9 +1945,12 @@ async function handleLog(req, res) {
       feeAmount: Math.round(dtToday.reduce((a, e) => a + (e.fee || 0), 0)) // 수수료·세금·슬리피지 합계
     };
 
+    const nowKst = kstNowParts(), wd = new Date(nowKst.date + 'T00:00:00Z').getUTCDay(), closed = (first.got[KR_HOLIDAYS_KEY] || {}).dates || [];
     res.status(200).json({
       strategies,
       wallet: walletSummary(strategies, first.got[WALLET_KEY]), // 전략들이 함께 쓰는 1천만원
+      usWallet: usWalletSummary(strategies), // 미국 전략들의 달러 계좌 합계
+      markets: { kr: wd >= 1 && wd <= 5 && !closed.includes(nowKst.date) && nowKst.min >= 540 && nowKst.min < 930, us: usMarketOpen(Date.now()) },
       costs,
       daytradeToday,
       taxSummary: { year, byStrategy: taxByStrategy },
