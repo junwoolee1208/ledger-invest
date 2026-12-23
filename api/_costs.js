@@ -131,3 +131,15 @@ export async function fetchUsdKrw() {
     return null;
   }
 }
+
+// 호가 단위(국내 주식, 2023년 개편 기준). ETF·ETN은 5원이에요. 백테스트의 "호가 1칸"과 모의투자 주문 가격이 같이 써요.
+export function tickSize(price, etf) {
+  if (etf) return 5;
+  if (price < 2000) return 1;
+  if (price < 5000) return 5;
+  if (price < 20000) return 10;
+  if (price < 50000) return 50;
+  if (price < 200000) return 100;
+  if (price < 500000) return 500;
+  return 1000;
+}

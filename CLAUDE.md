@@ -52,6 +52,7 @@
   - `_healthcheck.js` 기능 점검표: 평일 밤 크론(`action=health-run`)이 기능마다 정상/확인 필요/고장을 매기고, 한 달에 한 번 안 쓰는 기능·도움 안 되는 기능을 돌아보게 알림. AI 안 씀, 기능을 자동으로 끄지 않음.
     **새 기능을 만들면 여기에도 한 줄 등록한다**(`checkStored`/`PROBES`=작동 확인, `USE_LIST`=쓰는지 확인). 사용자가 "월간 점검해줘"라고 하면 `action=health` 결과와 코드를 보고 고칠 것·합칠 것·뺄 것을 제안한다(빼는 결정은 사용자)
   - `_evening.js` 저녁 가격 기록(2026-12-14 사용자 요청, **기록만·매매에 안 씀**): 평일 16~19시대 크론(`action=evening-run`)이 들고 있는 종목의 저녁 가격(한투 시세 `UN` 통합 → `NX` → `J`)을 기록하고, 목표가·손절가에 닿은 순간을 남겼다가 실제로 판 가격과 비교(`action=evening`, 점검표 "저녁 가격 기록"). 백테스트 분봉엔 저녁 가격이 없어서 이 기록이 저녁 매도 검토의 유일한 근거
+  - `_broker.js` **모의투자 주문**(2026-12-23 사용자 요청, 실전 준비 1단계): 가상계좌에서 생긴 국내 매매를 한국투자증권 모의투자 계좌에 똑같이 주문. 사용자가 켜야만 움직임(`action=broker`, 현황 화면 "모의투자 주문"). 엔진이 매매 기록을 저장하는 명령에 주문 줄(`broker:state`)도 같이 저장하고, 장부까지 다 저장한 뒤 `runBroker`가 보냄. **보내기 전에 "보내는 중"을 먼저 저장하고, 답을 못 받으면 다시 보내지 말고 주문 목록에서 찾는다**(중복 주문 방지). 잔고가 두 번 이어 다르거나 3번 이어 거절되면 스스로 멈춤. 사용자 설정(`broker:config`)과 엔진 상태(`broker:state`)는 서로 덮어쓰지 않게 나눔. **주소는 모의투자(`openapivts`)만**, 실전 주소·거래 코드(TTTC…)를 넣지 말 것(`tests/broker.test.mjs`가 막음). 다음 단계 기준: 한 달쯤 돌려 중복 주문 0번·잔고 어긋남 0번 + 그 전략 30번 이상 팔고 합격. 실전 스위치는 사용자가 직접 켠다
   - `_rules.js` 코드 없이 조립한 전략(조건 블록)의 검사·판단(`ruleSignal`)·설명 — 커스텀 전략 목록에 `type:'rule'`로 저장
 - `tests/` — 자동 시험(`npm test`, 몇 초). `tools/hooks/pre-push`가 올리기 직전에 돌려서 실패하면 올라가지 않는다(컴퓨터마다 한 번 `git config core.hooksPath tools/hooks`)
 - `tools/install-daily-task.ps1` — 평일 16:10에 `toss-sync all`을 돌리는 윈도우 예약 작업 등록(작업 이름 `LEDGER Toss data`)
@@ -79,7 +80,10 @@
   장중 30초 함수(`auto-trade-check.js`) 안에서 짧게 기다리는 AI 호출은 `quick: true`를 붙인다(Haiku면 생각을 꺼서 빨리 답함 — 2026-12-15 뉴스 요약이 13초 안에 못 답해 한 달 68번 끊김).
 - **API 키는 전부 Vercel 환경변수에만 둔다.** 코드나 `index.html`에 키를 직접 쓰지 말 것.
   사용하는 환경변수: `KIS_APP_KEY`, `KIS_APP_SECRET`, `FINNHUB_API_KEY`, `ANTHROPIC_API_KEY`,
-  `AUTO_TRADE_SECRET`, `KV_REST_API_URL`/`KV_REST_API_TOKEN`(또는 `UPSTASH_REDIS_REST_*`), `DART_API_KEY`(공시, 없으면 공시만 빠짐), `TELEGRAM_BOT_TOKEN`(하루 요약 휴대폰 알림, 없으면 홈에만)
+  `AUTO_TRADE_SECRET`, `KV_REST_API_URL`/`KV_REST_API_TOKEN`(또는 `UPSTASH_REDIS_REST_*`), `OWNER_EMAIL`(주인 로그인 이메일, 없으면 아무도 설정을 못 바꿈), `KIS_PAPER_APP_KEY`/`KIS_PAPER_APP_SECRET`/`KIS_PAPER_ACCOUNT`(모의투자 전용), `DART_API_KEY`(공시, 없으면 공시만 빠짐), `TELEGRAM_BOT_TOKEN`(하루 요약 휴대폰 알림, 없으면 홈에만)
+
+### 주인 잠금
+- 회원가입이 열려 있어서 "로그인했는지"만 보면 안 된다. 설정을 바꾸거나 계좌를 보여 주는 요청은 모두 `auto-trade-status.js`의 `requireUid`(= `OWNER_EMAIL`과 같은 이메일)를 거친다. 로그인 없이 볼 수 있는 주소(home·health 등)에는 모의투자 종목·금액을 넣지 말 것.
 
 ### 저장소 호출 횟수
 - Upstash 무료 한도는 **월 50만 명령**이고, `auto-trade-check.js`는 장중 1분마다 돌 수 있다.
@@ -88,7 +92,7 @@
 - 읽기에 실패하면(`kvMGetJson`이 `null`) 빈 계좌로 보고 진행하지 말고 그 실행을 건너뛴다.
 
 ### 자동매매
-- 아직 **가상계좌 시뮬레이션(`mode: 'dryrun'`)** 이다. 실제 주문 코드로 바꾸지 말 것(사용자가 명시적으로 요청할 때만).
+- 아직 **가상계좌 시뮬레이션(`mode: 'dryrun'`)** 이고, 켜면 모의투자(가짜 돈)에도 같은 주문을 낸다(`_broker.js`). 실제 돈 주문 코드는 넣지 말 것(사용자가 명시적으로 요청할 때만).
 - 국내 전략은 1천만원 지갑을 함께 쓴다(`_wallet.js`). 그래서 엔진은 전략을 **차례로**(`walletOrder`) 돌리고(동시에 돌리지 말 것), 겹친 실행은 `lock:auto-trade`로 막는다. 사는 금액은 `freeCash()`를 넘지 않아야 한다. 백테스트로 여러 전략을 볼 땐 `simulateTogether`(`mode=strategy&together=1`)를 쓴다: 시간 순서대로 같은 돈을 나눠 쓴다. 한 전략만 초기화하는 기능은 없앴다.
 - **돈 나누기**(2026-12-20 사용자 요청): `dip-avg`·`evolved`는 1.5배(9%·12%, 보유 한도 90%·45%), `momentum`·`selective`는 절반(2.5%·4%, 한도 15%). 한 번 살 돈보다 한 주가 비싸면 건너뛴다(한 주씩 사기도 시험했지만 최근 두 종목 덕이라 안 넣음, 사용자 결정). 한 번 사는 돈과 `maxExposurePct`(`_entryrules.js`)를 같은 비율로 바꾼다. 바꿀 땐 `simulateTogether`로 시작 날짜를 조금씩 밀어 여러 번 돌린 평균을 본다(한 번 결과는 ±15%p쯤 흔들림). 비중은 AI 자동조정이 바꾸지 않는다(`TUNE_FIELDS`). 전략 숫자는 `BASE_RISK`와 자동조정 값만 쓴다(`cfg.risk`는 안 씀).
 - 수익 계산은 `api/_costs.js`의 수수료·세금 설정(기본값: 토스증권)을 따른다.

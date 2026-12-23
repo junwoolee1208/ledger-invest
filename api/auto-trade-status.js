@@ -43,6 +43,7 @@ import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진�
 import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue, usMarketOpen } from './_usindex.js';
 import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan, strongRebalanceDue } from './_usstrong.js';
 import { BEAR_TREND_KEY } from './_bear.js';
+import { BROKER_CONFIG_KEY, BROKER_STATE_KEY, brokerBusy, brokerConfig, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
 import { fetchIndexDaily } from './_bear.js';
@@ -130,7 +131,7 @@ async function verifyIdToken(idToken) {
   if (!r.ok) return null;
   const data = await r.json();
   const user = data.users && data.users[0];
-  return user ? user.localId : null;
+  return user ? { uid: user.localId, email: String(user.email || '').toLowerCase() } : null;
 }
 
 async function handleConfig(req, res) {
@@ -141,23 +142,7 @@ async function handleConfig(req, res) {
   }
 
   if (req.method === 'POST') {
-    const authHeader = req.headers.authorization || '';
-    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-    if (!idToken) {
-      res.status(401).json({ error: '인증 토큰이 없습니다.' });
-      return;
-    }
-    let uid;
-    try {
-      uid = await verifyIdToken(idToken);
-    } catch (e) {
-      res.status(500).json({ error: '인증 확인 중 오류가 발생했습니다.' });
-      return;
-    }
-    if (!uid) {
-      res.status(401).json({ error: '유효하지 않은 인증 토큰입니다.' });
-      return;
-    }
+    if (!(await requireUid(req, res))) return;
 
     let body = req.body;
     if (typeof body === 'string') {
@@ -213,27 +198,26 @@ async function handleConfig(req, res) {
   res.status(405).json({ error: '허용되지 않은 메서드입니다.' });
 }
 
-/* ==================== 공용 인증 helper ==================== */
+/* ==================== 공용 인증 helper ====================
+   주인만 바꿀 수 있어요(2026-12-23): 회원가입이 열려 있어서 "로그인했는지"만 보면 다른 사람도 설정을 바꿀 수 있었어요.
+   환경변수 OWNER_EMAIL과 같은 이메일로 로그인한 사람만 통과해요. OWNER_EMAIL이 없으면 아무도 바꿀 수 없어요(열어 두지 않아요). */
 
 async function requireUid(req, res) {
   const authHeader = req.headers.authorization || '';
   const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  if (!idToken) {
-    res.status(401).json({ error: '인증 토큰이 없습니다.' });
-    return null;
-  }
-  let uid;
+  const fail = (code, error) => { res.status(code).json({ error }); return null; };
+  if (!idToken) return fail(401, '인증 토큰이 없습니다.');
+  const owner = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
+  if (!owner) return fail(403, 'Vercel 환경변수에 OWNER_EMAIL(내 로그인 이메일)을 넣어야 바꿀 수 있어요.');
+  let user;
   try {
-    uid = await verifyIdToken(idToken);
+    user = await verifyIdToken(idToken);
   } catch (e) {
-    res.status(500).json({ error: '인증 확인 중 오류가 발생했습니다.' });
-    return null;
+    return fail(500, '인증 확인 중 오류가 발생했습니다.');
   }
-  if (!uid) {
-    res.status(401).json({ error: '유효하지 않은 인증 토큰입니다.' });
-    return null;
-  }
-  return uid;
+  if (!user) return fail(401, '유효하지 않은 인증 토큰입니다.');
+  if (user.email !== owner) return fail(403, '이 사이트의 주인만 바꿀 수 있어요.');
+  return user.uid;
 }
 
 /* ==================== action=cost-config (매매 비용·세금 설정) ====================
@@ -1706,7 +1690,7 @@ async function handleHome(req, res) {
     const dailyKeys = [];
     for (let m = losingFrom.slice(0, 7); m <= now.date.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) dailyKeys.push(DAILY_KEY_PREFIX + m);
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, HEALTH_KEY, DAILY_KEY, GATE_KEY].concat(dailyKeys)),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, HEALTH_KEY, DAILY_KEY, GATE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY].concat(dailyKeys)),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1758,6 +1742,10 @@ async function handleHome(req, res) {
       const agoMin = hb ? (Date.now() - hb.at) / 60000 : null;
       if (hb && agoMin > 25) add('urgent', '🛑', '자동매매가 멈춘 것 같아요', '장중인데 마지막으로 돈 지 ' + Math.round(agoMin) + '분 지났어요. cron-job.org에서 1분마다 부르는 작업이 켜져 있는지 확인해 주세요.', null, 'engine-stall', String(hb.at));
     }
+
+    // 모의투자 주문이 스스로 멈췄는지(이 주소는 누구나 볼 수 있어서 종목·금액은 적지 않아요)
+    const bk = brokerState(snap[BROKER_STATE_KEY]), bkCfg = brokerConfig(snap[BROKER_CONFIG_KEY]);
+    if (bkCfg.on && isHalted(bk, bkCfg)) add('urgent', '🛑', '모의투자 주문이 멈췄어요', '이유를 확인하고 다시 시작해 주세요. 그동안 새 주문은 나가지 않아요.', 'auto', 'broker-halt', String(bk.halt.at));
 
     // 3) 전략 순위(오늘, 아직 매매가 없으면 가장 최근 매매일) + 오늘 손실 한도에 닿은 전략
     const SELLS = ['STOP_LOSS', 'TAKE_PROFIT', 'DAY_CLOSE', 'MAX_HOLD', 'REBALANCE', 'PARTIAL_TAKE', 'TRAIL_STOP', 'RISK_CUT', 'SIGNAL_EXIT'];
@@ -2217,6 +2205,48 @@ async function handleUsage(req, res) {
    match-run   GET : 밤에 한 번 — 실제로 산 종목과 백테스트가 같은지 비교(_match.js)
    모두 AI를 부르지 않고, 매매에도 영향을 주지 않아요. */
 async function holdRun(name, sec) { return (await kvCommand(['SET', 'lock:' + name, '1', 'NX', 'EX', String(sec)])) === 'OK'; }
+/* ==================== action=broker (모의투자 주문) ====================
+   GET : 상태(주인만 — 계좌 금액이 들어 있어요)
+   POST: { op: 'check'(연결 확인) | 'start' | 'stop' | 'resume'(잔고에 맞추고 다시 시작) | 'limits', limits }
+   여기서는 주문을 내지 않아요. 주문은 엔진(auto-trade-check.js)만 내요. */
+async function handleBroker(req, res) {
+  if (!(await requireUid(req, res))) return;
+  try {
+    const got = await kvMGetJson([BROKER_CONFIG_KEY, BROKER_STATE_KEY]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    const cfg = brokerConfig(got[BROKER_CONFIG_KEY]), state = brokerState(got[BROKER_STATE_KEY]), ready = paperReady(process.env);
+    const reply = (more) => res.status(200).json(Object.assign({ ok: true, broker: brokerView(state, cfg, ready, STRATEGY_NAMES) }, more || {}));
+    if (req.method === 'GET') { reply(); return; }
+    if (req.method !== 'POST') { res.status(405).json({ error: 'GET 또는 POST만 지원합니다.' }); return; }
+    const body = readBody(req), op = String(body.op || ''), now = Date.now();
+    if (op === 'check' || op === 'start') {
+      if (!ready) { res.status(400).json({ error: 'Vercel 환경변수에 모의투자 키 3개가 모두 있어야 해요.' }); return; }
+      const b = await paperClient(process.env, { timeoutMs: 9000 }).balance();
+      if (!b.ok) { res.status(502).json({ error: '모의투자 계좌에 연결하지 못했어요: ' + b.msg }); return; }
+      if (op === 'check') { reply({ message: '연결됐어요. 모의계좌 총액 ' + Math.round(b.total).toLocaleString('ko-KR') + '원' }); return; }
+      if (b.total < cfg.capital) { res.status(400).json({ error: '모의계좌 총액이 쓸 돈(' + cfg.capital.toLocaleString('ko-KR') + '원)보다 적어요. "쓸 돈"을 줄이거나 모의투자를 다시 신청해 주세요.' }); return; }
+      cfg.on = true; cfg.onAt = now;
+    } else if (op === 'stop') cfg.on = false;
+    else if (op === 'resume') { cfg.on = true; cfg.resumeAt = now; }
+    else if (op === 'limits') Object.assign(cfg, brokerConfig(Object.assign({}, cfg, body.limits, { on: cfg.on, onAt: cfg.onAt, resumeAt: cfg.resumeAt })));
+    else { res.status(400).json({ error: '알 수 없는 요청이에요.' }); return; }
+    if (!(await kvSetJson(BROKER_CONFIG_KEY, cfg))) { res.status(503).json({ error: '저장하지 못했어요. 다시 눌러 주세요.' }); return; }
+    reply();
+  } catch (e) {
+    console.error('auto-trade-status.js(broker) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+// 장이 끝난 뒤: 낸 주문의 마지막 체결과 잔고를 확인해요(새 주문은 안 내요).
+async function closeBroker(today) {
+  const got = await kvMGetJson([BROKER_CONFIG_KEY, BROKER_STATE_KEY]);
+  if (!got || !got[BROKER_STATE_KEY] || !paperReady(process.env)) return;
+  const cfg = brokerConfig(got[BROKER_CONFIG_KEY]), state = brokerState(got[BROKER_STATE_KEY]);
+  if (!cfg.on && !brokerBusy(state)) return;
+  const out = await runBroker({ state, cfg, client: paperClient(process.env), today, minutes: 0, canSend: false, deadline: Date.now() + 15_000, save: (s) => kvSetJson(BROKER_STATE_KEY, s), readConfig: async () => cfg });
+  if (out.notify) await sendTelegramText(out.notify);
+}
+
 async function handleDailyClose(req, res) {
   try {
     const now = kstNowParts(), ymd = now.date.replace(/-/g, '');
@@ -2279,6 +2309,7 @@ async function handleDailyClose(req, res) {
     writes[DAILY_KEY] = { last: summary, earnings, sentDay: now.date, list: [summary].concat((prev.list || []).filter((x) => x.date !== now.date)).slice(0, 10) };
     if (!(await kvMSetJson(writes))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
     const sent = sentBefore ? false : await sendTelegramText(summaryText(summary)); // 저장된 뒤에 하루 한 번만 보내요
+    try { await closeBroker(now.date); } catch (e) { console.error('auto-trade-status.js(broker close) error:', e); }
     res.status(200).json({ ok: true, date: now.date, bars: Object.keys(bars).length, journalDays: Object.keys(journal.days).length, sent, summary });
   } catch (e) {
     console.error('auto-trade-status.js(daily-close) error:', e);
@@ -2493,6 +2524,7 @@ export default async function handler(req, res) {
   if (action === 'usage') return handleUsage(req, res);
   if (action === 'daily-close') return handleDailyClose(req, res);
   if (action === 'daily') return handleDaily(req, res);
+  if (action === 'broker') return handleBroker(req, res);
   if (action === 'gate-run') return handleGateRun(req, res);
   if (action === 'match-run') return handleMatchRun(req, res);
   if (action === 'gate') return handleGate(req, res);

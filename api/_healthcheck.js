@@ -18,6 +18,7 @@ import { WATCH_KEY } from './_newswatch.js';
 import { DROPS_KEY, missingEvidence } from './_drops.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { NEW_HIGH_KEY, newHighPoolYears } from './_newhigh.js';
+import { BROKER_CONFIG_KEY, BROKER_STATE_KEY, brokerConfig, brokerState, isHalted, paperReady } from './_broker.js';
 import { DAILY_KEY_PREFIX } from './_ledger.js';
 import { FIXED_UNIVERSE } from './_universe.js';
 import { SIGNAL_SCORE_KEY } from './_signalscore.js';
@@ -71,7 +72,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -155,6 +156,16 @@ export function checkStored(got, aiUsage, env, now) {
   else if (!nh || behind(nh.date) || (lateNight && last === today && nh.date <= last)) add(...N, 'warn', '살 종목과 팔 종목을 정하지 못해서 사고팔지 않고 있어요');
   else if (today.slice(5) >= '01-15' && !newHighPoolYears().includes(today.slice(0, 4))) add(...N, 'warn', '올해 50종목 목록을 만들어야 해요(Claude에게 "신고가 종목 목록 만들어줘")');
   else add(...N, 'ok', `${md(nh.date)}에 살 만한 종목 ${nh.buys.length}개`);
+
+  // 모의투자 주문. 점검표는 누구나 볼 수 있는 주소라 종목·금액은 적지 않아요.
+  const bc = brokerConfig(got[BROKER_CONFIG_KEY]), bs = brokerState(got[BROKER_STATE_KEY]), BK = ['broker', '자동매매', '모의투자 주문'];
+  if (!bc.on) add(...BK, 'idle', '꺼져 있어요');
+  else if (!paperReady(env)) add(...BK, 'bad', '모의투자 키가 없어요. Vercel 환경변수를 확인해 주세요');
+  else if (isHalted(bs, bc)) add(...BK, 'bad', '문제가 생겨 스스로 멈췄어요', false);
+  else if (behind(bs.checkedDate) && iso(bc.onAt || 0) < last) add(...BK, 'warn', bs.checkedDate ? `${md(bs.checkedDate)} 뒤로 모의계좌를 확인하지 못했어요` : '모의계좌를 아직 확인하지 못했어요');
+  else add(...BK, 'ok', `주문 ${bs.stats.sent}번 · 잔고 어긋남 ${bs.stats.mismatch}번`);
+  // 주인 잠금: 없으면 아무도 설정을 못 바꿔요
+  add('owner', '자동매매', '주인만 바꾸기', env.OWNER_EMAIL ? 'ok' : 'bad', env.OWNER_EMAIL ? '주인만 설정을 바꿀 수 있어요' : 'Vercel 환경변수에 OWNER_EMAIL을 넣어 주세요');
 
   // 저녁 가격 기록(기록만, 매매엔 안 씀): 평일 16~19시대 크론이 돌아요. 점검(22시대)보다 먼저라 같은 날 결과를 봐요.
   const evSt = got[EVENING_KEY], evRun = evSt && evSt.lastRun, evSum = eveningSummary(evSt);

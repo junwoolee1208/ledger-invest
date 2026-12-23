@@ -938,7 +938,7 @@
         <p>지금은 한국투자증권의 "모의투자" 연결이 아직 없어서, 이 사이트 안에서 가짜 계좌를 직접 만들어 계산해요. 주식을 "샀다"고 기록하고, 가격이 오르내리면 그만큼 계좌 금액이 바뀌는 식이에요.</p>
         <p>국내는 미리 정한 50종목(하락장 전략은 인버스 ETF), 미국은 지수 ETF 2개와 거래가 많은 주식만 사고팔아요.</p>
         <p>장이 열려 있는 시간에만 사고팔아요. 국내는 평일 09:00~15:20이고, 미국 전략은 미국 장이 열린 날 밤에 한 번 움직여요. 장이 닫혀 있을 땐 실제로 살 수 없는 가격이라 쉬어요.</p>
-        <p>모의투자 연결이 준비되면 같은 규칙으로 모의투자 계좌에 주문이 들어가게 바꿀 수 있어요.</p>
+        <p>"모의투자 주문"을 켜면 같은 매매를 한국투자증권 모의투자 계좌에도 주문해요. 모의투자도 가짜 돈이에요.</p>
       </div></details>
     </div>
 
@@ -960,6 +960,40 @@
         <p>전략 하나가 살 수 있는 주식은 보통 30%까지예요. 과거 시험을 보고 "급락 평단 낮추기"는 90%, "진화형"은 45%로 늘리고, "모멘텀"과 "신중한 선별"은 15%로 줄였어요. 남은 돈이 모자라면 남은 만큼만 사거나 건너뛰어요.</p>
         <p>전략 카드의 수익률은 "그 전략이 번 돈 ÷ 1,000만원"이에요. 국내 전략을 모두 더하면 국내 지갑 수익률이 돼요.</p>
         <p><b>미국 지갑</b>은 "미국 지수" 7,000달러와 "미국 강한 종목" 3,000달러를 더한 거예요. 국내 돈과 섞지 않고, 카드의 수익률도 그 전략의 달러로만 계산해요. 원화로 바꾼 값은 지금 환율로 어림한 거예요.</p>
+      </div></details>
+    </div>
+
+    <!-- 모의투자 주문(주인에게만 보여요, loadBroker가 채워요) -->
+    <div class="panel pad" id="bkPanel" style="margin-bottom:20px; display:none;">
+      <div class="wl-head"><h3 style="margin:0; font-size:15px;">모의투자 주문</h3><span id="bkState" style="font-size:12.5px; color:var(--muted);"></span></div>
+      <div id="bkHalt" class="banner" style="display:none; border-color:var(--up); background:#FFF5F5;"></div>
+      <div class="stat-grid" id="bkStats" style="display:none;"></div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
+        <button class="btn" id="bkStart" type="button" data-op="start">시작하기</button>
+        <button class="btn" id="bkResume" type="button" data-op="resume">잔고에 맞추고 다시 시작</button>
+        <button class="btn" id="bkStop" type="button" data-op="stop" style="background:var(--up); border-color:var(--up); color:#fff;">모두 멈추기</button>
+        <button class="btn ghost" id="bkCheck" type="button" data-op="check">연결 확인</button>
+        <span id="bkMsg" style="font-size:12.5px; color:var(--muted);"></span>
+      </div>
+      <details class="more" style="margin-top:8px;"><summary>주문 내역과 한도</summary><div class="more-body">
+        <div style="overflow-x:auto;"><table style="min-width:620px;">
+          <thead><tr><th>시각</th><th>전략</th><th>종목</th><th>주문</th><th style="text-align:right;">체결가</th><th>결과</th></tr></thead>
+          <tbody id="bkOrders"></tbody></table></div>
+        <div id="bkHold" style="margin:10px 0;"></div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; margin-top:12px;">
+          <div><label>쓸 돈(원)</label><input type="number" class="mono" id="bkCapital" min="100000" step="100000" style="width:100%;"></div>
+          <div><label>한 번 한도(원)</label><input type="number" class="mono" id="bkMaxOrder" min="10000" step="10000" style="width:100%;"></div>
+          <div><label>하루 사기(번)</label><input type="number" class="mono" id="bkMaxBuys" min="1" max="60" style="width:100%;"></div>
+          <div><label>하루 손실(%)</label><input type="number" class="mono" id="bkMaxLoss" min="0.5" max="20" step="0.5" style="width:100%;"></div>
+          <div><button class="btn ghost" id="bkSave" type="button">한도 저장</button></div>
+        </div>
+      </div></details>
+      <details class="more" style="margin-top:4px;"><summary>자세히 보기</summary><div class="more-body">
+        <p>가상계좌에서 국내 주식을 사고팔 때마다 한국투자증권 모의투자 계좌에 같은 주문을 내요. 가짜 돈이고, 실제 계좌로는 주문을 보낼 수 없어요.</p>
+        <p>살 때는 가상 가격보다 0.5%까지만 비싸게 사고, 3분 안에 안 사지면 취소해요. 한도를 넘는 사기는 건너뛰어요. 팔기는 한도와 상관없이 해요.</p>
+        <p>모의계좌 잔고가 기록과 다르거나, 주문이 3번 이어서 거절되면 스스로 멈춰요.</p>
+        <p>"모두 멈추기"를 누르면 새 주문을 막고 아직 안 사진 주문은 취소해요. 이미 산 주식은 그대로 남아요.</p>
+        <p>필요한 Vercel 환경변수: <span class="mono">KIS_PAPER_APP_KEY</span>, <span class="mono">KIS_PAPER_APP_SECRET</span>, <span class="mono">KIS_PAPER_ACCOUNT</span>(계좌번호 10자리)</p>
       </div></details>
     </div>
 
@@ -4180,6 +4214,58 @@
     });
   }
 
+  /* ---- 모의투자 주문 ---- 계좌 금액이 있어서 주인으로 로그인했을 때만 서버가 알려줘요 */
+  var BK_STATUS = { queued:'기다리는 중', sending:'확인 중', open:'체결 기다림', done:'체결', canceled:'취소', rejected:'거절', skipped:'건너뜀', failed:'안 들어감' };
+  function bkWon(v){ return fmt(v, 0)+'원'; }
+  function bkShow(id, on){ document.getElementById(id).style.display = on ? '' : 'none'; }
+  function renderBroker(b){
+    bkShow('bkPanel', true);
+    var halted = !!b.halt, started = b.startTotal !== null && b.total !== null;
+    document.getElementById('bkState').innerHTML = !b.ready ? '연결 전' : halted ? '<b class="up">멈춤</b>' : b.on ? '<b style="color:var(--ink);">켜짐</b>' : '꺼짐';
+    bkShow('bkHalt', b.on && halted);
+    document.getElementById('bkHalt').textContent = halted ? '🛑 ' + b.halt.text : '';
+    bkShow('bkStart', b.ready && !b.on);
+    bkShow('bkResume', b.on && halted);
+    bkShow('bkStop', b.on && !halted);
+    bkShow('bkCheck', !b.on);
+    bkShow('bkStats', started);
+    if(started){
+      var pnl = b.total - b.startTotal, cell = function(k, v, cls){ return '<div class="stat"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>'; };
+      document.getElementById('bkStats').innerHTML = cell('모의계좌 총액', bkWon(b.total)) +
+        cell('시작한 뒤 번 돈', (pnl>=0?'+':'')+bkWon(pnl), pnl>=0?'up':'down') +
+        cell('오늘 낸 주문', ((b.day && b.day.sent) || 0)+'번') +
+        cell('가상 가격보다', b.gapPct===null ? '—' : fmt(Math.abs(b.gapPct),2)+'% '+(b.gapPct>0?'불리':'유리')+' <span class="wl-sub">('+b.gapN+'번)</span>');
+    }
+    document.getElementById('bkOrders').innerHTML = b.orders.length ? b.orders.map(function(o){
+      var d = new Date(o.at), two = function(v){ return String(v).padStart(2,'0'); };
+      return '<tr><td class="mono" style="white-space:nowrap;">'+two(d.getMonth()+1)+'/'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes())+'</td><td style="white-space:nowrap;">'+escapeHtml(o.strategy)+'</td><td style="white-space:nowrap;">'+escapeHtml(o.name)+'</td>'+
+        '<td style="white-space:nowrap;"><span class="'+(o.side==='buy'?'up':'down')+'">'+(o.side==='buy'?'사기':'팔기')+'</span> '+o.qty+'주</td><td class="mono" style="text-align:right; white-space:nowrap;">'+(o.avg ? bkWon(o.avg) : '—')+'</td>'+
+        '<td>'+(BK_STATUS[o.status] || '')+(o.filled && o.filled < o.qty ? ' '+o.filled+'주' : '')+(o.why ? ' <span style="color:var(--muted-2); font-size:12px;">'+escapeHtml(o.why)+'</span>' : '')+'</td></tr>';
+    }).join('') : '<tr><td colspan="6" style="color:var(--muted-2);">아직 주문이 없어요</td></tr>';
+    document.getElementById('bkHold').innerHTML = b.holdings.length ? '<b>모의계좌에 산 주식</b> '+b.holdings.map(function(h){ return escapeHtml(h.name)+' '+h.qty+'주'; }).join(' · ') : '';
+    [['bkCapital','capital'],['bkMaxOrder','maxOrder'],['bkMaxBuys','maxBuys'],['bkMaxLoss','maxLossPct']].forEach(function(p){ var el = document.getElementById(p[0]); if(document.activeElement !== el) el.value = b.limits[p[1]]; });
+    if(b.lastError) document.getElementById('bkMsg').textContent = '잔고를 받지 못했어요: ' + b.lastError.text;
+  }
+  function loadBroker(){
+    if(!currentUser) return;
+    currentUser.getIdToken().then(function(token){
+      return fetch('/api/auto-trade-status?action=broker', { headers: { 'Authorization': 'Bearer ' + token } });
+    }).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d && d.broker) renderBroker(d.broker); else bkShow('bkPanel', false); }).catch(function(){});
+  }
+  function bkSend(body, btn){
+    var msg = document.getElementById('bkMsg');
+    btn.disabled = true; msg.textContent = '잠시만요…';
+    atPost('broker', body).then(function(d){ msg.textContent = d.message || (body.op === 'stop' ? '멈췄어요' : body.op === 'limits' ? '저장했어요' : body.op === 'check' ? '연결됐어요' : '시작했어요. 다음 매매부터 주문해요'); renderBroker(d.broker); })
+      .catch(function(e){ msg.textContent = (e && e.message) || '하지 못했어요. 다시 눌러 주세요.'; }).finally(function(){ btn.disabled = false; });
+  }
+  ['bkStart','bkResume','bkStop','bkCheck'].forEach(function(id){
+    document.getElementById(id).addEventListener('click', function(){ bkSend({ op: this.getAttribute('data-op') }, this); });
+  });
+  document.getElementById('bkSave').addEventListener('click', function(){
+    var v = function(id){ return Number(document.getElementById(id).value); };
+    bkSend({ op:'limits', limits:{ capital:v('bkCapital'), maxOrder:v('bkMaxOrder'), maxBuys:v('bkMaxBuys'), maxLossPct:v('bkMaxLoss') } }, this);
+  });
+
   function loadStrategyCards(){
     fetch('/api/auto-trade-status?action=strategies').then(function(r){ return r.json(); }).then(function(d){
       atCards = d.strategies || [];
@@ -4885,6 +4971,7 @@
     renderPositions();
   });
   function loadAutoTradeStatus(){
+    loadBroker();
     fetchAtLog().then(function(data){
       var strategies = data.strategies || {};
       var log = data.log || [];

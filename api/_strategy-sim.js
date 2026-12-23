@@ -24,7 +24,7 @@
 //  - 비용은 자동매매와 같은 _costs.js 설정(기본: 토스증권)을 써요.
 
 import { annotateWithFactors, classifyRegimeByDate } from './_backtest-core.js';
-import { DEFAULT_COSTS, planBuy, planSell } from './_costs.js';
+import { DEFAULT_COSTS, planBuy, planSell, tickSize } from './_costs.js';
 import { COMMON_RULES, STRATEGY_NAMES, weekdaysBetween } from './_strategies.js';
 import { normalizeDaytrade } from './_daytrade.js';
 import { methodOf, levelsOf, firstBuyShare, newPositionFields, applyAdd, describeMethod, methodGrid, shouldSwing } from './_methods.js';
@@ -279,16 +279,8 @@ const INTRADAY_IDS = Object.keys(STRATEGY_RULES).filter((id) => STRATEGY_RULES[i
 
 // 체결 현실화
 // 호가 단위(국내 주식, 2023년 개편 기준). ETF·ETN은 5원이에요. "호가 1칸" 모드에서 살 땐 1칸 비싸게, 팔 땐 1칸 싸게 체결돼요.
-export function tickSize(price, etf) {
-  if (etf) return 5;
-  if (price < 2000) return 1;
-  if (price < 5000) return 5;
-  if (price < 20000) return 10;
-  if (price < 50000) return 50;
-  if (price < 200000) return 100;
-  if (price < 500000) return 500;
-  return 1000;
-}
+// 계산은 _costs.js에 있어요(모의투자 주문도 같은 함수를 써요).
+export { tickSize };
 const VOL_CAP = 0.1; // 한 번에 그 5분 동안 거래된 양의 10%까지만 살 수 있다고 봐요(많이 사면 값을 밀어 올리니까)
 const KR_LAST_TRADE_MIN = 15 * 60 + 20; // 실제 자동매매는 동시호가 전(15:20)까지만 움직여요
 const LIMIT_UP = 1.29; // 상한가(+30%) 근처에선 파는 사람이 거의 없어 살 수 없다고 봐요

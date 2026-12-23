@@ -46,9 +46,10 @@ import {
   summarize, clampProposal, liftToFloors, judge, readyToJudge, forbiddenDirections, applyForbidden, lessonLine
 } from './_learning.js';
 import { DEEPEVAL_LATEST_KEY } from './_deepeval.js';
-import { WATCH_KEY, WATCH_SYMBOLS_KEY, runNewsWatch, watchDue } from './_newswatch.js'; // 중요한 뉴스·관심종목 기사 요약(매매에는 쓰지 않아요)
+import { WATCH_KEY, WATCH_SYMBOLS_KEY, runNewsWatch, sendTelegramText, watchDue } from './_newswatch.js'; // 중요한 뉴스·관심종목 기사 요약(매매에는 쓰지 않아요)
 import { DROPS_KEY, dropBrief, dropEntries, dropsDue, runDrops, DROP_RULE } from './_drops.js'; // 급락 이유(기록만, 매매 판단에는 쓰지 않아요)
 import { tradingDayFn } from './_healthcheck.js';
+import { BROKER_CONFIG_KEY, BROKER_STATE_KEY, brokerBusy, brokerConfig, brokerState, catchUp, enqueueTrades, paperClient, paperReady, runBroker } from './_broker.js'; // 모의투자 주문(실전 주문은 없어요)
 import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY, INDEX_TAPE_KEY, tapeAdd } from './_minute-data.js';
 import { normalizeRule, ruleSignal, ruleDayRules } from './_rules.js'; // 화면에서 조립한 전략(전략연구실 "전략 조립") // 토스증권 장 운영 달력에서 받아 둔 국내 휴장일(tools/toss-sync.mjs meta)
 
@@ -1229,7 +1230,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, NEW_HIGH_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : []),
+    ...(krOpen ? [BROKER_CONFIG_KEY, BROKER_STATE_KEY, CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, NEW_HIGH_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : []),
     ...(usOpen ? [US_INDEX_STATE_KEY, US_STRONG_STATE_KEY] : [])
   ]);
   if (!snap) {
@@ -1550,12 +1551,16 @@ export default async function handler(req, res) {
     // 되살린 기록(recovered)은 이미 log에 있어요. 저장과 "옮기지 못한 매매" 비우기를 한 번에 해서 두 번 적히지 않아요.
     // 저장에 실패하면 장부에도 더하지 않고, 다음 실행이 통째로 다시 해요.
     let newEntries = recovered.concat(allActions);
+    // 모의투자: 이번 매매를 주문 줄에 세워요. 기록과 같은 명령으로 저장해서 빠지거나 두 번 서지 않아요.
+    const brokerCfg = brokerConfig(snap[BROKER_CONFIG_KEY]), broker = krOpen ? brokerState(snap[BROKER_STATE_KEY]) : null;
+    const brokerAdded = broker ? enqueueTrades(broker, newEntries, brokerCfg, Date.now()) : 0;
+    let brokerOk = true;
     if (newEntries.length || leftKeys.length) {
       for (const entry of allActions) log.unshift(entry);
       if (log.length > MAX_LOG) log.length = MAX_LOG;
       const done = new Set(leftKeys.concat(allActions.map((e) => pendingKeyOf(keysFor(e.strategy, e.market)))));
-      const savedLog = await kvMSetJson(Object.assign({ [LOG_KEY]: log }, Object.fromEntries([...done].map((k) => [k, []]))));
-      if (!savedLog) { console.error('auto-trade-check.js: 매매 기록 저장 실패(다음 실행에서 다시 해요)'); newEntries = []; }
+      const savedLog = await kvMSetJson(Object.assign({ [LOG_KEY]: log }, brokerAdded ? { [BROKER_STATE_KEY]: broker } : {}, Object.fromEntries([...done].map((k) => [k, []]))));
+      if (!savedLog) { console.error('auto-trade-check.js: 매매 기록 저장 실패(다음 실행에서 다시 해요)'); newEntries = []; brokerOk = false; } // 주문도 다음 실행에서
     }
 
     // 학습하는 자동조정: 이번 매도들을 진행 중인 실험의 표본으로 더해요(계산만, AI 호출 없음).
@@ -1607,6 +1612,24 @@ export default async function handler(req, res) {
         await kvSetJson(ledgerKey, ledger);
       } catch (e) {
         console.error('auto-trade-check.js(realized ledger) error:', e);
+      }
+    }
+
+    // 모의투자 주문: 가상 매매·장부를 모두 저장한 뒤에만 해요. 실패해도 가상 매매에는 영향이 없어요.
+    if (broker && brokerOk && paperReady(process.env) && (brokerCfg.on || brokerBusy(broker))) {
+      try {
+        // 가상계좌는 팔았는데 모의계좌에 남은 주식 찾기. 꺼진 전략의 보유는 10분마다만 읽어요(저장소 명령 아끼기).
+        const missing = krMinutes % 10 === 0 ? Object.keys(broker.book).filter((id) => !results[id]) : [];
+        const extra = missing.length ? await kvMGetJson(missing.map((id) => keysFor(id, 'KR').positionsKey)) : null;
+        catchUp(broker, (id) => (results[id] ? results[id].kr.positions : extra && missing.includes(id) ? extra[keysFor(id, 'KR').positionsKey] || {} : null), brokerCfg, Date.now(), today);
+        const out = await runBroker({
+          state: broker, cfg: brokerCfg, client: paperClient(process.env), today, minutes: krMinutes, canSend: true, deadline: t0 + 22_000,
+          save: (s) => kvSetJson(BROKER_STATE_KEY, s),
+          readConfig: async () => { const got = await kvMGetJson([BROKER_CONFIG_KEY]); return got && brokerConfig(got[BROKER_CONFIG_KEY]); }
+        });
+        if (out.notify) await sendTelegramText(out.notify);
+      } catch (e) {
+        console.error('auto-trade-check.js(broker) error:', e);
       }
     }
 
