@@ -12,10 +12,11 @@ export function isBearRegime(label) {
 }
 
 // 코스피200 지금 값·시가·등락률. 실패하면 null(필터는 "모름"으로 보고 막지 않아요 — 하루 내내 매매가 멈추지 않게).
-export async function fetchIndexQuote(token) {
+// code: 2001 코스피200(매매 판단에 쓰는 값) · 0001 코스피 · 1001 코스닥(화면 맨 위 띠에만)
+export async function fetchIndexQuote(token, code = '2001') {
   try {
     const data = await fetchKisJson(
-      `${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-index-price?FID_COND_MRKT_DIV_CODE=U&FID_INPUT_ISCD=2001`,
+      `${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-index-price?FID_COND_MRKT_DIV_CODE=U&FID_INPUT_ISCD=${code}`,
       kisHeaders(token, 'FHPUP02100000')
     );
     const o = data && data.output;

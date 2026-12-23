@@ -245,13 +245,14 @@ export async function refreshMatchItem(state) {
 export const PROBES = [
   { id: 'page', name: '사이트 첫 화면', path: '/', ok: (t) => t.includes('id="view-dashboard"'), text: true },
   { id: 'quote', name: '현재가', path: '/api/market-data?source=kis&type=quote-batch&symbols=005930', ok: (d, t) => !d.error && /"price":\s*[1-9]/.test(t) },
+  { id: 'indices', name: '맨 위 시장 지수', path: '/api/market-data?source=kis&type=indices', ok: (d) => Array.isArray(d.items) && ['kospi', 'kosdaq', 'k200', 'ndx', 'spx'].every((k) => d.items.some((x) => x.id === k)) },
   { id: 'chart', name: '차트', path: '/api/chart-data?symbol=005930', ok: (d) => Array.isArray(d.rows) && d.rows.length > 10 },
   { id: 'fx', name: '환율', path: '/api/market-data?source=fx&type=usdkrw', ok: (d) => d.rate > 0 },
   { id: 'earn', name: '해외 실적 일정(Finnhub)', path: '/api/market-data?source=finnhub&type=earnings-calendar&symbols=AAPL', ok: (d) => Array.isArray(d.events) && !d.error },
   { id: 'trades', name: '매매 기록', path: '/api/auto-trade-status?action=log', ok: (d) => Array.isArray(d.log) },
   { id: 'calendar', name: '손익 캘린더', path: '/api/auto-trade-status?action=calendar', ok: (d) => !d.error },
   { id: 'scorecard', name: '채점표', path: '/api/auto-trade-status?action=scorecard', ok: (d) => Array.isArray(d.strategies) && d.strategies.length > 0, slowMs: 15000 },
-  { id: 'lab', name: '전략연구실 자료', path: '/api/backtest?mode=toss-status', ok: (d) => d.ok === true }
+  { id: 'lab', name: '시험 자료', path: '/api/backtest?mode=toss-status', ok: (d) => d.ok === true }
 ];
 async function callOnce(base, p) {
   const t0 = Date.now();
@@ -348,12 +349,7 @@ export const USE_LIST = [
   { id: 'issues', name: '이슈', views: ['issues'] },
   { id: 'portfolio', name: '포트폴리오', views: ['portfolio'] },
   { id: 'calc', name: '계산기', views: ['calc'] },
-  { id: 'lab-test', name: '백테스트', views: ['lab-test'], ai: ['backtest-feedback'] },
-  { id: 'lab-verify', name: '검증·방법 찾기', views: ['lab-verify'] },
-  { id: 'lab-build', name: '전략 조립', views: ['lab-build'] },
-  { id: 'lab-check', name: '실제와 맞춰보기', views: ['lab-check'], rare: true },
-  { id: 'lab-data', name: '데이터 점검', views: ['lab-data'], rare: true },
-  { id: 'lab-legacy', name: '예전 실험 도구', views: ['lab-legacy'] },
+  { id: 'strategyinfo', name: '전략 정보', views: ['strategyinfo'] },
   { id: 'chat', name: 'AI 상담', ai: ['chat'] },
   { id: 'deep-eval', name: '주간 AI 심층 평가서', ai: ['deep-eval'] }
 ];

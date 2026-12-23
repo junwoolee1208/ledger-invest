@@ -13,14 +13,14 @@
 - `api/` — 서버 함수. `_`로 시작하지 않는 파일 하나 = Vercel 함수 하나.
   - `analysis.js` 종목분석(시세+차트+뉴스 한 번에 + `insights`: 외국인·기관 매매, 뉴스·공시 호재/악재와 이유, 위험 공시, 투자 유의·업종(토스), 52주 위치, 거래량, 해외는 실적 발표일)
   - `chart-data.js` 차트 기간 전환
-  - `market-data.js` 시세/순위/실적/시장뉴스 (`source=kis|finnhub`, `type=...`)
+  - `market-data.js` 시세/순위/실적/시장뉴스 (`source=kis|finnhub`, `type=...`, `type=indices`는 화면 맨 위 시장 띠)
   - `investment-opinion.js` AI 투자의견
   - `explain.js` AI 요약 (`mode` 없음=뉴스, `mode=earnings`=실적)
   - `screen-candidates.js` 종목 고르기(거래대금 상위 + 안전 기준, AI 안 씀)
   - `sync.js` 관심종목/포트폴리오 저장 (Firebase ID 토큰 검증 → Vercel KV)
   - `auto-trade-check.js` 자동매매 실행 (외부 크론이 호출, `key`=`AUTO_TRADE_SECRET` 필요)
   - `auto-trade-status.js` 자동매매 설정/현황 (`action=config|log|...|avoid-list|signals` — avoid-list는 "피해야 할 전략" 메모, 사용자가 추가·수정·삭제. signals는 홈 "오늘 시그널"과 "기록만" 비교 숫자, watch·watch-run은 홈 "뉴스 요약"과 텔레그램 연결, health·health-run·usage는 설정 "기능 점검표", daily·daily-close는 하루 요약·시그널 채점, gate·gate-run은 전략 합격 기준표)
-  - `backtest.js` 전략연구실 (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status|minute-fill`)
+  - `backtest.js` 백테스트·전략 시험(화면에는 진화형 목록 `evolve`와 자료 상태 `toss-status`만 보여 줌) (`mode=presets|evolve|strategy-prep|strategy|method-search|walk-forward|reconcile|data-check|minute-day|toss-upload|toss-status|minute-fill`)
 - `api/_*.js` — 공용 코드 (Vercel 함수 개수에 안 잡힘)
   - `_kis.js` KIS 토큰 발급·KV 공유 캐시, `_kv.js` Vercel KV 헬퍼, `_costs.js` 수수료·세금,
     `_sentiment.js` 뉴스 긍정/부정 점수, `_backtest-core.js` / `_evolve-core.js` 백테스트·진화 탐색 로직
@@ -117,7 +117,7 @@
 - 국내 휴장일은 `market:kr-holidays`(토스 장 운영 달력)로 걸러서 자동매매가 쉰다.
 - 뉴스·공시 판단(`_signals.js`)은 엔진이 장중 30분마다 50종목을 10개씩 나눠 모아 `signals:v1`에 둔다(맨 앞 `kvMGetJson`에 포함, 앞 작업이 15초 넘으면 다음 실행으로 미룸).
   설정 `newsMode`: `record`(기본, 매매는 그대로·판단만 기록, 악재인데 산 매수에 `newsWouldSkip`) / `on`(점수 -0.5 이하는 안 사고 근거 있는 종목 먼저) / `off`. 과거 검증 전이라 기본은 기록만.
-- 조립한 전략(`_rules.js`)은 자동매매(`ruleDefOf` → `processStrategyMarket`)와 백테스트가 같은 `ruleSignal`을 쓴다. 조건 종류를 늘릴 땐 `RULE_CONDITIONS`와 화면 `RB_CONDS`를 같이 고칠 것.
+- 조립한 전략(`_rules.js`)은 자동매매(`ruleDefOf` → `processStrategyMarket`)와 백테스트가 같은 `ruleSignal`을 쓴다. 조립 화면은 뺐고(2026-12-23) 서버 코드만 남아 있다.
 - 백테스트는 분봉이 있으면 단타·스윙 모두 분봉으로, **시간 순서대로** 계산한다(5분마다 보유 점검 → 그 순간의 코스피200 필터 → 먼저 조건에 닿은 종목부터 사기. 목록 순서로 하루를 통째로 훑지 말 것. 고친 뒤엔 `mode=reconcile`로 실제 매수와 비교) (체결: 5분 거래량의 10%까지, 상한가 근처 매수 불가, `fill=tick`이면 호가 1칸). 결과에 `breakdown`(상황별)·`stats`(우연 판단)가 붙는다.
 
 ## 화면 만들 때 지킬 것
@@ -125,6 +125,8 @@
 - **사이트 목표: 겉은 단순하게, 자세한 설명은 원할 때만.** 화면에는 숫자·결론·버튼만 두고, 설명은 "자세히 보기" 펼치기·마우스 올리기·누르면 펼쳐지기로 숨긴다.
   "○○ 탭에서 보세요" 같은 길 안내 문구, 같은 내용을 반복하는 안내 문단은 넣지 않는다.
 
+- **사이트는 정보를 보는 곳, 전략을 만들고 시험하고 고치는 일은 Claude와 대화하면서**(2026-12-23 사용자 요청). 그래서 전략연구실(백테스트·방법 찾기·전략 조립·예전 실험)과 카드의 [수정]을 화면에서 뺐다. 전략 만들기·숫자 입력 화면을 다시 만들지 말 것. 켜고 끄기는 남겨 둔다. 큰 탭 "전략"(전략 정보·채점표·변경 이력)은 보기만 한다.
+- 맨 위 띠에는 지수와 환율만 둔다(관심종목 전체를 늘어놓지 말 것). 긴 목록은 처음에 10~50줄만 보이고 "더 보기"로 펼친다.
 - 입력칸 이름은 **짧게 한 줄**로 쓴다. 단위(%·원·시간)만 괄호로 붙이고, 긴 설명은 입력칸 아래 `.field-hint`나 "자세히 보기"에 둔다.
   (`tidyFieldLabels`가 이름 끝의 5글자 이상 괄호 설명을 자동으로 아래로 옮기지만, 처음부터 짧게 쓰는 게 원칙.)
 - 입력칸을 나란히 놓을 땐 `stat-grid` 또는 `display:grid` + `<div><label>…</label><input></div>` 모양을 쓴다(칸 맞추기가 자동 적용됨).

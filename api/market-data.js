@@ -7,12 +7,14 @@
 // 쿼리: source=kis|finnhub (필수), type=... (source별로 다름)
 //   source=kis, type=quote-batch : symbols=005930,000660,AAPL (콤마구분, 국내/해외 혼합 가능)
 //   source=kis, type=rankings    : rank=rise|fall|volume
+//   source=kis, type=indices     : 화면 맨 위 띠(코스피·코스닥·코스피200·나스닥100·S&P500·환율)
 //   source=finnhub, type=earnings     : symbol=AAPL (미국 종목만)
 //   source=finnhub, type=market-news  : (파라미터 없음)
 
 import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson, fetchKrName } from './_kis.js';
 import { universeName } from './_universe.js';
 import { scoreNewsSentiment } from './_sentiment.js';
+import { fetchIndexQuote } from './_bear.js';
 
 export const config = { maxDuration: 30 };
 
@@ -54,7 +56,9 @@ async function fetchOverseasQuote(token, symbol) {
   for (const excd of tryOrder) {
     const url = `${KIS_BASE}/uapi/overseas-price/v1/quotations/price-detail?AUTH=&EXCD=${excd}&SYMB=${symbol}`;
     const data = await fetchKisJson(url, kisHeaders(token, 'HHDFS76200200'));
-    if (data && data.output) {
+    // 다른 거래소에 물으면 오류 대신 빈칸만 든 답이 와요. 가격이 없으면 다음 거래소로 넘어가야
+    // 뉴욕·아멕스 종목이 빈칸으로 나오지 않아요(2026-12-23에 고침).
+    if (data && data.output && num(data.output.last)) {
       exchangeCache.set(symbol, excd);
       const o = data.output;
       const price = num(o.last);
@@ -134,6 +138,12 @@ async function handleQuoteBatch(req, res) {
 
 /* ==================== source=kis, type=rankings ==================== */
 
+// 화면에 보이는 등락률 그대로 줄 세워요: 상승 순위엔 오른 종목만, 하락 순위엔 내린 종목만.
+export function rankByChange(rows, up) {
+  return rows.filter((r) => typeof r.changePct === 'number' && (up ? r.changePct > 0 : r.changePct < 0))
+    .sort((a, b) => (up ? b.changePct - a.changePct : a.changePct - b.changePct)).slice(0, 15);
+}
+
 async function fetchFluctuation(token, sortCls) {
   const params = new URLSearchParams({
     fid_cond_mrkt_div_code: 'J',
@@ -141,7 +151,7 @@ async function fetchFluctuation(token, sortCls) {
     fid_input_iscd: '0000',
     fid_rank_sort_cls_code: sortCls,
     fid_input_cnt_1: '0',
-    fid_prc_cls_code: '0',
+    fid_prc_cls_code: '1', // 1 = 어제 종가와 비교. 0이면 오늘 저가·고가와 비교한 순위라 '하락률 상위'에 오른 종목이 섞였어요
     fid_input_price_1: '',
     fid_input_price_2: '',
     fid_vol_cnt: '',
@@ -156,12 +166,12 @@ async function fetchFluctuation(token, sortCls) {
   if (!r.ok) return null;
   const data = await r.json();
   if (data.rt_cd !== '0' || !Array.isArray(data.output)) return null;
-  return data.output.slice(0, 15).map((row) => ({
+  return rankByChange(data.output.map((row) => ({
     symbol: row.stck_shrn_iscd,
     name: row.hts_kor_isnm,
     price: num(row.stck_prpr),
     changePct: num(row.prdy_ctrt)
-  }));
+  })), sortCls === '0');
 }
 
 async function fetchVolumeRank(token) {
@@ -225,6 +235,33 @@ async function handleRankings(req, res) {
     } else {
       res.status(500).json({ error: '서버 오류가 발생했습니다.' });
     }
+  }
+}
+
+/* ==================== source=kis, type=indices (화면 맨 위 띠) ==================== */
+// 미국 지수는 그대로 받을 수 없어서, 지수를 똑같이 따라가는 ETF의 등락률로 보여줘요(가격은 지수와 달라 화면에 안 적어요).
+let stripCache = { at: 0, doc: null };
+async function handleIndices(req, res) {
+  if (stripCache.doc && Date.now() - stripCache.at < 60_000) { res.status(200).json(stripCache.doc); return; }
+  try {
+    const token = await getKisToken();
+    if (!exchangeCache.has('SPY')) exchangeCache.set('SPY', 'AMS');
+    const safe = (p) => p.catch(() => null);
+    const [kospi, kosdaq, k200, qqq, spy, usdkrw] = await Promise.all([
+      safe(fetchIndexQuote(token, '0001')), safe(fetchIndexQuote(token, '1001')), safe(fetchIndexQuote(token)),
+      safe(fetchOverseasQuote(token, 'QQQ')), safe(fetchOverseasQuote(token, 'SPY')), safe(usdKrw())
+    ]);
+    const item = (id, name, q, note) => (q && typeof q.changePct === 'number' ? { id, name, price: q.price, changePct: q.changePct, note } : null);
+    const items = [
+      item('kospi', '코스피', kospi), item('kosdaq', '코스닥', kosdaq), item('k200', '코스피200', k200),
+      item('ndx', '나스닥100', qqq, '나스닥100을 따라가는 ETF(QQQ)의 등락률이에요'), item('spx', 'S&P500', spy, 'S&P500을 따라가는 ETF(SPY)의 등락률이에요')
+    ].filter(Boolean);
+    const doc = { items, usdkrw };
+    if (items.length) stripCache = { at: Date.now(), doc };
+    res.status(200).json(doc);
+  } catch (e) {
+    console.error('market-data.js(indices) error:', e);
+    res.status(500).json({ error: '시장 지수를 불러오지 못했어요.' });
   }
 }
 
@@ -317,20 +354,20 @@ async function handleMarketNews(req, res) {
 // API 키가 필요 없는 무료 공개 API를 씁니다. 60초간 메모리 캐시해서(서버리스 함수가 warm 상태인 동안)
 // 짧은 간격으로 여러 번 불러도 외부 API를 과하게 호출하지 않도록 합니다.
 let fxCache = { at: 0, rate: null };
+async function usdKrw() {
+  const now = Date.now();
+  if (fxCache.rate !== null && now - fxCache.at < 60_000) return fxCache.rate;
+  const r = await fetch('https://open.er-api.com/v6/latest/USD');
+  if (!r.ok) throw new Error('FX_FETCH_FAILED');
+  const data = await r.json();
+  const rate = data && data.rates ? data.rates.KRW : null;
+  if (!rate) throw new Error('FX_NO_RATE');
+  fxCache = { at: now, rate };
+  return rate;
+}
 async function handleFx(req, res) {
   try {
-    const now = Date.now();
-    if (fxCache.rate !== null && now - fxCache.at < 60_000) {
-      res.status(200).json({ pair: 'USD/KRW', rate: fxCache.rate, cached: true });
-      return;
-    }
-    const r = await fetch('https://open.er-api.com/v6/latest/USD');
-    if (!r.ok) throw new Error('FX_FETCH_FAILED');
-    const data = await r.json();
-    const rate = data && data.rates ? data.rates.KRW : null;
-    if (!rate) throw new Error('FX_NO_RATE');
-    fxCache = { at: now, rate };
-    res.status(200).json({ pair: 'USD/KRW', rate, cached: false });
+    res.status(200).json({ pair: 'USD/KRW', rate: await usdKrw() });
   } catch (e) {
     console.error('market-data.js(fx) error:', e);
     // 환율 조회 실패는 사소한 부가기능이라, 500 대신 rate:null로 응답해서 화면이 깨지지 않게 합니다.
@@ -384,6 +421,7 @@ export default async function handler(req, res) {
 
   if (source === 'kis' && type === 'quote-batch') return handleQuoteBatch(req, res);
   if (source === 'kis' && type === 'rankings') return handleRankings(req, res);
+  if (source === 'kis' && type === 'indices') return handleIndices(req, res);
   if (source === 'finnhub' && type === 'earnings') return handleEarnings(req, res);
   if (source === 'finnhub' && type === 'earnings-calendar') return handleEarningsCalendar(req, res);
   if (source === 'finnhub' && type === 'market-news') return handleMarketNews(req, res);
