@@ -1049,8 +1049,12 @@ async function handleReconcile(req, res) {
     const bookIds = SIM_STRATEGY_IDS.concat(STRATEGY_IDS, (input.customs || []).map((c) => c.id), Array.from(ids)).filter((x, i, a) => a.indexOf(x) === i);
     const acctKeys = isLast ? [WALLET_KEY].concat(...bookIds.map((id) => { const k = keysFor(id, 'KR'); return [k.positionsKey, k.cashKey]; })) : [];
     let acct = acctKeys.length ? await kvMGetJson(acctKeys) : null;
-    const wallet = acct && acct[WALLET_KEY], together = !!(wallet && date >= wallet.date);
-    if (wallet && !together) acct = ((await kvGetJson(WALLET_BEFORE_KEY, null)) || {}).accounts || null;
+    let wallet = acct && acct[WALLET_KEY], together = !!(wallet && date >= wallet.date);
+    if (wallet && !together) {
+      acct = ((await kvGetJson(wallet.beforeKey || WALLET_BEFORE_KEY, null)) || {}).accounts || null;
+      // 지갑을 비우고 다시 시작한 날의 매매는, 비우기 전 지갑(그때도 함께 썼어요)으로 비교해요
+      if (wallet.prev) { wallet = wallet.prev; together = !!acct && date >= wallet.date; }
+    }
     ids.delete('new-high'); // 서버에는 1년 치 가격이 없어 백테스트를 못 해요. 빼 두면 그 전략이 쓴 돈은 아래 otherCash로 지갑에서 빠져요.
     const startOf = (id) => { const k = keysFor(id, 'KR'); return acct ? startOfDay(acct[k.positionsKey], acct[k.cashKey], dayLog.filter((e) => e.strategy === id), date, k.startingCash) : null; };
     let shared = null;

@@ -43,7 +43,7 @@ import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진�
 import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue, usMarketOpen } from './_usindex.js';
 import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan, strongRebalanceDue } from './_usstrong.js';
 import { BEAR_TREND_KEY } from './_bear.js';
-import { BROKER_CONFIG_KEY, BROKER_MONEY_KEY, BROKER_STATE_KEY, MONEY_FRESH_MS, brokerBusy, brokerConfig, brokerMoney, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
+import { BROKER_CONFIG_KEY, BROKER_MONEY_KEY, BROKER_STATE_KEY, MONEY_FRESH_MS, brokerBusy, brokerConfig, brokerEmpty, brokerMoney, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
 import { fetchIndexDaily } from './_bear.js';
@@ -64,7 +64,7 @@ import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
 } from './_universe.js';
 import { LONGTERM_STATE_KEY } from './_longterm.js';
-import { WALLET_KEY, usWalletSummary, walletSummary, walletSetupKeys, walletSetupWrites } from './_wallet.js'; // 전략들이 함께 쓰는 1천만원
+import { WALLET_KEY, usWalletSummary, walletRestartWrites, walletSummary, walletSetupKeys, walletSetupWrites } from './_wallet.js'; // 전략들이 함께 쓰는 1천만원
 import { isSellSide, ensureBackfilled, DAILY_KEY_PREFIX, TRADES_KEY_PREFIX } from './_ledger.js';
 import { EXPERIMENTS_KEY, BEST_RISK_KEY, FLAGS_KEY, LEARN, lessonLine, VERDICT_TEXT } from './_learning.js';
 import {
@@ -2240,6 +2240,7 @@ async function handleBroker(req, res) {
       if (op === 'check') { reply({ message: '연결됐어요. 방금 받은 잔고예요' }); return; }
       if (b.total < cfg.capital) { res.status(400).json({ error: '모의계좌 총액이 쓸 돈(' + cfg.capital.toLocaleString('ko-KR') + '원)보다 적어요. "쓸 돈"을 줄이거나 모의투자를 다시 신청해 주세요.' }); return; }
       cfg.on = true; cfg.onAt = now;
+      if (body.together === true) { await startTogether(res, state, b, cfg, now, reply); return; }
     } else if (op === 'stop') cfg.on = false;
     else if (op === 'resume') { cfg.on = true; cfg.resumeAt = now; }
     else if (op === 'limits') Object.assign(cfg, brokerConfig(Object.assign({}, cfg, body.limits, { on: cfg.on, onAt: cfg.onAt, resumeAt: cfg.resumeAt })));
@@ -2250,6 +2251,28 @@ async function handleBroker(req, res) {
     console.error('auto-trade-status.js(broker) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
+}
+// 국내 가상계좌를 주식 없는 1천만원으로 되돌리면서 모의투자를 켜요(2026-12-23 사용자 요청). 한 명령으로 저장해서 한쪽만 바뀌지 않아요.
+async function startTogether(res, state, balance, cfg, now, reply) {
+  const no = (code, error) => { res.status(code).json({ error }); };
+  if (!brokerEmpty(state) || Object.keys(balance.held).length) return no(400, '모의계좌에 이미 주식이나 남은 주문이 있어서 같이 시작할 수 없어요.');
+  const t = kstNowParts(), wd = new Date(t.date + 'T00:00:00Z').getUTCDay();
+  const got = await kvMGetJson([KR_HOLIDAYS_KEY, CUSTOM_KEY]);
+  if (!got) return no(503, '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.');
+  const tradingDay = wd >= 1 && wd <= 5 && !((got[KR_HOLIDAYS_KEY] || {}).dates || []).includes(t.date);
+  // 장중이나 하루 정리(16시대) 전에 비우면 그날 기록이 어긋나요
+  if (tradingDay && t.min >= 8 * 60 + 50 && t.min < 17 * 60) return no(400, '장이 열리는 날은 오후 5시부터 다음 날 아침 8시 50분 사이에만 할 수 있어요.');
+  if (!(await holdRun('auto-trade', 35))) return no(503, '자동매매가 돌고 있어요. 1분 뒤에 다시 눌러 주세요.');
+  const ids = STRATEGY_IDS.concat((got[CUSTOM_KEY] || []).map((c) => c.id));
+  const old = await kvMGetJson(walletSetupKeys(ids));
+  if (!old) return no(503, '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.');
+  const startDate = tradingDay && t.min >= 17 * 60 ? isoAddDays(t.date, 1) : t.date;
+  const writes = walletRestartWrites(old, ids, t.date, now, startDate);
+  writes[BROKER_CONFIG_KEY] = cfg;
+  if (!(await kvMSetJson(writes))) return no(503, '저장하지 못했어요. 가상계좌는 그대로예요. 다시 눌러 주세요.');
+  // 화면용 계산값만 비워요(다시 계산돼요)
+  await Promise.all([kvCommand(['DEL', LONGTERM_STATE_KEY]), kvCommand(['DEL', SCORECARD_CACHE_KEY])]).catch(() => {});
+  reply({ message: '가상계좌와 모의투자를 1,000만원부터 같이 시작했어요', walletReset: true });
 }
 // 장이 끝난 뒤: 낸 주문의 마지막 체결과 잔고를 확인해요(새 주문은 안 내요).
 async function closeBroker(today) {

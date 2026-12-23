@@ -18,7 +18,9 @@ globalThis.fetch = async (url, opts = {}) => {
     const c = JSON.parse(opts.body);
     if (c[0] === 'GET') return J({ result: store.get(c[1]) ?? null });
     if (c[0] === 'MGET') return J({ result: c.slice(1).map((k) => store.get(k) ?? null) });
-    if (c[0] === 'SET') { store.set(c[1], c[2]); return J({ result: 'OK' }); }
+    if (c[0] === 'SET') { if (c.includes('NX') && store.has(c[1])) return J({ result: null }); store.set(c[1], c[2]); return J({ result: 'OK' }); }
+    if (c[0] === 'MSET') { for (let i = 1; i < c.length; i += 2) store.set(c[i], c[i + 1]); return J({ result: 'OK' }); }
+    if (c[0] === 'DEL') { store.delete(c[1]); return J({ result: 1 }); }
     return J({ result: null });
   }
   if (u.includes('identitytoolkit')) return J({ users: [{ localId: 'u1', email }] });
@@ -226,4 +228,30 @@ test('잔고는 켜기 전에도 보이고, 5분 안에는 다시 묻지 않고,
   assert.equal((await view({ live: '1' })).broker.money.total, 11_000_000);
   assert.equal((await view({})).broker.money.total, 11_000_000);
   assert.deepEqual(sent, []);
+});
+test('같이 시작: 국내 가상계좌만 1천만원으로 되돌리고, 옛 계좌는 보관하고, 기록과 미국은 그대로 둔다', async () => {
+  reset(); process.env.OWNER_EMAIL = 'me@test.kr'; Object.assign(process.env, ENV);
+  const P = 'autotrade:strategy:evolved:positions:kr', C = 'autotrade:strategy:evolved:cash:kr', U = 'autotrade:strategy:us-index:positions:us';
+  const pos = { '005930': { name: '삼성전자', qty: 3, avgPrice: 180000, entryDate: '2026-12-22' } }, old = { startedAt: 1, date: '2026-12-21', extra: 0 };
+  const put = (k, v) => store.set(k, JSON.stringify(v)), val = (k) => JSON.parse(store.get(k) ?? 'null');
+  const fill = () => { put(P, pos); put(C, 9_500_000); put(U, { SPYM: { qty: 1 } }); put('autotrade:wallet', old); put('autotrade:wallet:before', { keep: 1 }); put('autotrade:log', [{ a: 1 }]); put('autotrade:trades:2026-12-23', [{ b: 1 }]); };
+  const go = () => call('broker', 'POST', { op: 'start', together: true });
+  fill();
+  clock = at('2026-12-28T10:00'); assert.equal((await go()).code, 400); // 장중엔 안 돼요
+  clock = at('2026-12-28T16:30'); assert.equal((await go()).code, 400);
+  bank.held = { '000660': 1 }; clock = at('2026-12-28T17:30'); assert.equal((await go()).code, 400); // 모의계좌에 주식이 있으면 안 돼요
+  bank.held = {}; assert.deepEqual(val(P), pos); assert.equal(val('broker:config'), null);
+  email = 'other@test.kr'; assert.equal((await go()).code, 403); email = 'me@test.kr';
+  const r = await go();
+  assert.equal(r.code, 200); assert.equal(r.out.broker.on, true);
+  assert.deepEqual(val(P), {}); assert.equal(val(C), 10_000_000);
+  const w = val('autotrade:wallet');
+  assert.equal(w.date, '2026-12-29'); assert.deepEqual(w.prev, old);
+  assert.deepEqual(val(w.beforeKey).accounts[P], pos); assert.equal(val(w.beforeKey).accounts[C], 9_500_000);
+  assert.deepEqual(val('autotrade:wallet:before'), { keep: 1 });
+  assert.deepEqual(val(U), { SPYM: { qty: 1 } }); assert.deepEqual(val('autotrade:log'), [{ a: 1 }]); assert.deepEqual(val('autotrade:trades:2026-12-23'), [{ b: 1 }]);
+  assert.match(val('autotrade:strategy-changes')[0].id, /-reset-/); // 기록 맞춰보기·합격 기준표가 새로 세요
+  assert.deepEqual(sent, []);
+  // 아침 8시 50분 전이면 그날부터
+  reset(); fill(); clock = at('2026-12-29T08:00'); assert.equal((await go()).code, 200); assert.equal(val('autotrade:wallet').date, '2026-12-29');
 });

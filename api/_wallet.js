@@ -86,3 +86,19 @@ export function walletSetupWrites(got, ids, today, now) {
   }].concat(changes).slice(0, 200);
   return writes;
 }
+
+// 모의투자와 같은 출발선에 서려고 국내 지갑을 주식 없는 1천만원으로 다시 시작해요(2026-12-23 사용자 요청).
+// 지우지 않고 보관해요: 옛 계좌는 beforeKey에, 옛 지갑 정보는 wallet.prev에 두어서 그날 밤의 "실제 매매와 비교"가 옛 계좌로 계산돼요.
+// 매매 기록·캘린더·전략 설정·미국 계좌는 건드리지 않아요. startDate: 새 지갑으로 처음 매매할 수 있는 날
+export function walletRestartWrites(got, ids, today, now, startDate) {
+  const prev = got[WALLET_KEY], beforeKey = WALLET_BEFORE_KEY + ':' + now;
+  const writes = walletSetupWrites(Object.assign({}, got, { [WALLET_KEY]: null }), ids, today, now);
+  writes[beforeKey] = writes[WALLET_BEFORE_KEY];
+  delete writes[WALLET_BEFORE_KEY]; // 처음 합칠 때 보관한 계좌를 덮어쓰지 않아요
+  writes[WALLET_KEY] = { startedAt: now, date: startDate, extra: 0, beforeKey, prev: prev ? { startedAt: prev.startedAt, date: prev.date, extra: prev.extra || 0 } : null };
+  const c = writes[CHANGES_KEY][0];
+  c.diagnosis = '모의투자와 똑같이 시작하려고 국내 가상계좌를 주식 없는 1,000만원으로 되돌렸어요. 전략 규칙과 지난 매매 기록은 그대로예요.';
+  c.beforeDescription = c.beforeDescription.replace('전략마다 1,000만원 · ', '');
+  c.afterDescription = '국내 지갑 1,000만원 · 보유종목 없음 · 모의투자와 같이 시작';
+  return writes;
+}

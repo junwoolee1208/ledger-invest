@@ -395,12 +395,14 @@ export function brokerMoney(s, seen) {
   const cash = Number.isFinite(m.cash) ? m.cash : null;
   return { total: m.total, cash, stocks: cash === null ? null : Math.max(0, m.total - cash), at: m.at };
 }
+// 모의계좌에 우리가 산 주식도, 남은 주문도 없는 상태(가상계좌와 같이 처음부터 시작할 수 있어요)
+export const brokerEmpty = (s) => !brokerBusy(s) && !Object.values(s.book).some((l) => Object.values(l).some((b) => b.qty > 0));
 export function brokerView(s, cfg, ready, names, seen) {
   const filled = s.orders.filter((o) => o.filled && o.ref);
   // 가상 가격보다 불리하게 체결된 정도(+면 불리: 비싸게 샀거나 싸게 팔았어요)
   const gap = filled.length ? filled.reduce((t, o) => t + (o.avg / o.ref - 1) * (isBuy(o) ? 100 : -100), 0) / filled.length : null;
   return {
-    ready, on: cfg.on, halt: isHalted(s, cfg) ? s.halt : null, resuming: !!(s.halt && cfg.resumeAt > s.halt.at),
+    ready, on: cfg.on, fresh: brokerEmpty(s), halt: isHalted(s, cfg) ? s.halt : null, resuming: !!(s.halt && cfg.resumeAt > s.halt.at),
     limits: { maxOrder: cfg.maxOrder, maxBuys: cfg.maxBuys, maxLossPct: cfg.maxLossPct, capital: cfg.capital },
     money: brokerMoney(s, seen), startTotal: s.startTotal || null, lastError: s.lastError || null, day: s.day, stats: s.stats,
     gapPct: gap === null ? null : Math.round(gap * 100) / 100, gapN: filled.length,

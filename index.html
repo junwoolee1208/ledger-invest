@@ -972,7 +972,8 @@
         <div class="wl-bar" title="모의계좌에서 주식에 들어간 비율"><i id="bkBar" style="width:0"></i></div></div></div>
       <div id="bkToday" style="font-size:12.5px; color:var(--muted); margin-top:8px;"></div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:12px;">
-        <button class="btn" id="bkStart" type="button" data-op="start">시작하기</button>
+        <button class="btn" id="bkTogether" type="button">가상계좌와 같이 시작</button>
+        <button class="btn" id="bkStart" type="button" data-op="start">모의투자만 시작</button>
         <button class="btn" id="bkResume" type="button" data-op="resume">잔고에 맞추고 다시 시작</button>
         <button class="btn" id="bkStop" type="button" data-op="stop" style="background:var(--up); border-color:var(--up); color:#fff;">모두 멈추기</button>
         <button class="btn ghost" id="bkCheck" type="button" data-op="check">잔고 새로 받기</button>
@@ -999,6 +1000,7 @@
         <p style="margin-top:10px;">한도는 새로 살 때만 걸려요. 팔기는 막지 않아요.</p>
       </div></details>
       <details class="more" style="margin-top:4px;"><summary>자세히 보기</summary><div class="more-body">
+        <p><b>가상계좌와 같이 시작</b>: 국내 가상계좌를 주식 없는 1,000만원으로 되돌리고 둘을 함께 시작해요. 지난 매매 기록과 캘린더는 남아요. 장이 열리는 날은 오후 5시부터 다음 날 아침 8시 50분 사이에만 할 수 있어요.</p>
         <p>가상계좌에서 국내 주식을 사고팔 때마다 한국투자증권 모의투자 계좌에 같은 주문을 내요. 가짜 돈이고, 실제 계좌로는 주문을 보낼 수 없어요.</p>
         <p>살 때는 가상 가격보다 0.5%까지만 비싸게 사고, 3분 안에 안 사지면 취소해요. 한도를 넘는 사기는 건너뛰어요. 팔기는 한도와 상관없이 해요.</p>
         <p>모의계좌 잔고가 기록과 다르거나, 주문이 3번 이어서 거절되면 스스로 멈춰요.</p>
@@ -4234,7 +4236,9 @@
     document.getElementById('bkState').innerHTML = !b.ready ? '연결 전' : halted ? '<b class="up">멈춤</b>' : b.on ? '<b style="color:var(--ink);">켜짐</b>' : '꺼짐';
     bkShow('bkHalt', b.on && halted);
     document.getElementById('bkHalt').textContent = halted ? '🛑 ' + b.halt.text : '';
+    bkShow('bkTogether', b.ready && !b.on && b.fresh);
     bkShow('bkStart', b.ready && !b.on);
+    document.getElementById('bkStart').className = b.fresh ? 'btn ghost' : 'btn';
     bkShow('bkResume', b.on && halted);
     bkShow('bkStop', b.on && !halted);
     bkShow('bkMoney', !!m);
@@ -4280,11 +4284,15 @@
   function bkSend(body, btn){
     var msg = document.getElementById('bkMsg');
     btn.disabled = true; msg.textContent = '잠시만요…';
-    atPost('broker', body).then(function(d){ msg.textContent = d.message || (body.op === 'stop' ? '멈췄어요' : body.op === 'limits' ? '저장했어요' : body.op === 'check' ? '연결됐어요' : '시작했어요. 다음 매매부터 주문해요'); renderBroker(d.broker); })
+    atPost('broker', body).then(function(d){ msg.textContent = d.message || (body.op === 'stop' ? '멈췄어요' : body.op === 'limits' ? '저장했어요' : body.op === 'check' ? '연결됐어요' : '시작했어요. 다음 매매부터 주문해요'); renderBroker(d.broker); if(d.walletReset) loadAutoTradeStatus(); })
       .catch(function(e){ msg.textContent = (e && e.message) || '하지 못했어요. 다시 눌러 주세요.'; }).finally(function(){ btn.disabled = false; });
   }
   ['bkStart','bkResume','bkStop','bkCheck'].forEach(function(id){
     document.getElementById(id).addEventListener('click', function(){ bkSend({ op: this.getAttribute('data-op') }, this); });
+  });
+  document.getElementById('bkTogether').addEventListener('click', function(){
+    if(!confirm('국내 가상계좌를 비우고 모의투자와 같이 1,000만원부터 시작할까요?\n\n없어져요: 지금 들고 있는 국내 주식, 국내 지갑의 번 돈(0원부터), 전략 성적 집계\n남아요: 지난 매매 기록과 캘린더 손익, 미국 지갑, 전략 설정')) return;
+    bkSend({ op:'start', together:true }, this);
   });
   document.getElementById('bkSave').addEventListener('click', function(){
     var v = function(id){ return Number(document.getElementById(id).value); };
