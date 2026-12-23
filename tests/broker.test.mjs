@@ -43,7 +43,7 @@ globalThis.fetch = async (url, opts = {}) => {
     const at = Number(new URL(u).searchParams.get('CTX_AREA_NK100')) || 0, list = bank.orders.slice().reverse();
     return J({ rt_cd: '0', output1: list.slice(at, at + 2), ctx_area_nk100: String(at + 2) }, { tr_cont: at + 2 < list.length ? 'M' : 'D' });
   }
-  if (u.includes('/inquire-balance')) return J({ rt_cd: '0', output1: Object.entries(bank.held).map(([pdno, q]) => ({ pdno, hldg_qty: String(q) })), output2: [{ tot_evlu_amt: String(bank.total) }] }, { tr_cont: 'D' });
+  if (u.includes('/inquire-balance')) return J({ rt_cd: '0', output1: Object.entries(bank.held).map(([pdno, q]) => ({ pdno, hldg_qty: String(q) })), output2: [{ tot_evlu_amt: String(bank.total), prvs_rcdl_excc_amt: String(bank.cash ?? bank.total) }] }, { tr_cont: 'D' });
   throw new Error('모르는 주소 ' + u);
 };
 const at = (s) => Date.parse(s + ':00+09:00');
@@ -185,10 +185,10 @@ test('실전 주문 주소와 거래 코드는 코드 어디에도 없다', () =
 });
 
 /* ---- 주인 잠금 ---- */
-async function call(action, method, body, auth = 'Bearer x') {
+async function call(action, method, body, auth = 'Bearer x', query = {}) {
   let code = 200, out;
   const res = { status: (c) => { code = c; return res; }, json: (o) => { out = o; return res; }, setHeader() {} };
-  await status({ query: { action }, headers: auth ? { authorization: auth } : {}, method, body }, res);
+  await status({ query: { action, ...query }, headers: auth ? { authorization: auth } : {}, method, body }, res);
   return { code, out };
 }
 test('주인만 바꿀 수 있다: 다른 사람·이메일 미설정은 막는다', async () => {
@@ -212,4 +212,18 @@ test('시작은 연결이 돼야 하고, 한도는 정한 범위 안으로만 �
   assert.equal(r.out.broker.limits.maxOrder, 10_000_000); assert.equal(r.out.broker.limits.maxLossPct, 3); assert.equal(r.out.broker.on, true);
   assert.equal((await call('broker', 'POST', { op: 'stop' })).out.broker.on, false);
   assert.deepEqual(sent, []); // 이 주소는 주문을 내지 않아요
+});
+test('잔고는 켜기 전에도 보이고, 5분 안에는 다시 묻지 않고, 못 받아도 예전 값을 보여 준다', async () => {
+  reset(); process.env.OWNER_EMAIL = 'me@test.kr'; Object.assign(process.env, ENV); clock = at('2026-12-28T10:00');
+  const view = async (q) => (await call('broker', 'GET', null, 'Bearer x', q)).out;
+  assert.equal((await view({})).broker.money, null);
+  bank.cash = 7_000_000;
+  const m = (await view({ live: '1' })).broker.money;
+  assert.deepEqual([m.total, m.cash, m.stocks], [10_000_000, 7_000_000, 3_000_000]);
+  bank.total = 11_000_000; clock += 60_000;
+  assert.equal((await view({ live: '1' })).broker.money.total, 10_000_000);
+  clock += 300_000;
+  assert.equal((await view({ live: '1' })).broker.money.total, 11_000_000);
+  assert.equal((await view({})).broker.money.total, 11_000_000);
+  assert.deepEqual(sent, []);
 });

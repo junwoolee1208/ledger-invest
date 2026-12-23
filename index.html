@@ -967,26 +967,36 @@
     <div class="panel pad" id="bkPanel" style="margin-bottom:20px; display:none;">
       <div class="wl-head"><h3 style="margin:0; font-size:15px;">모의투자 주문</h3><span id="bkState" style="font-size:12.5px; color:var(--muted);"></span></div>
       <div id="bkHalt" class="banner" style="display:none; border-color:var(--up); background:#FFF5F5;"></div>
-      <div class="stat-grid" id="bkStats" style="display:none;"></div>
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
+      <div id="bkMoney" class="wl-two" style="display:none;"><div>
+        <div class="stat-grid" id="bkStats"></div>
+        <div class="wl-bar" title="모의계좌에서 주식에 들어간 비율"><i id="bkBar" style="width:0"></i></div></div></div>
+      <div id="bkToday" style="font-size:12.5px; color:var(--muted); margin-top:8px;"></div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:12px;">
         <button class="btn" id="bkStart" type="button" data-op="start">시작하기</button>
         <button class="btn" id="bkResume" type="button" data-op="resume">잔고에 맞추고 다시 시작</button>
         <button class="btn" id="bkStop" type="button" data-op="stop" style="background:var(--up); border-color:var(--up); color:#fff;">모두 멈추기</button>
-        <button class="btn ghost" id="bkCheck" type="button" data-op="check">연결 확인</button>
+        <button class="btn ghost" id="bkCheck" type="button" data-op="check">잔고 새로 받기</button>
         <span id="bkMsg" style="font-size:12.5px; color:var(--muted);"></span>
       </div>
-      <details class="more" style="margin-top:8px;"><summary>주문 내역과 한도</summary><div class="more-body">
+      <details class="more" style="margin-top:8px;"><summary id="bkHoldSum">산 주식</summary><div class="more-body">
+        <div style="overflow-x:auto;"><table>
+          <thead><tr><th>종목</th><th style="text-align:right;">수량 × 평균가</th><th>전략</th></tr></thead>
+          <tbody id="bkHold"></tbody></table></div>
+      </div></details>
+      <details class="more" style="margin-top:4px;"><summary id="bkOrderSum">주문 내역</summary><div class="more-body">
         <div style="overflow-x:auto;"><table style="min-width:620px;">
-          <thead><tr><th>시각</th><th>전략</th><th>종목</th><th>주문</th><th style="text-align:right;">체결가</th><th>결과</th></tr></thead>
+          <thead><tr><th>시각</th><th>종목</th><th>주문</th><th style="text-align:right;">체결가</th><th>결과</th><th>전략</th></tr></thead>
           <tbody id="bkOrders"></tbody></table></div>
-        <div id="bkHold" style="margin:10px 0;"></div>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; margin-top:12px;">
-          <div><label>쓸 돈(원)</label><input type="number" class="mono" id="bkCapital" min="100000" step="100000" style="width:100%;"></div>
-          <div><label>한 번 한도(원)</label><input type="number" class="mono" id="bkMaxOrder" min="10000" step="10000" style="width:100%;"></div>
-          <div><label>하루 사기(번)</label><input type="number" class="mono" id="bkMaxBuys" min="1" max="60" style="width:100%;"></div>
-          <div><label>하루 손실(%)</label><input type="number" class="mono" id="bkMaxLoss" min="0.5" max="20" step="0.5" style="width:100%;"></div>
-          <div><button class="btn ghost" id="bkSave" type="button">한도 저장</button></div>
+      </div></details>
+      <details class="more" style="margin-top:4px;"><summary id="bkLimitSum">한도</summary><div class="more-body">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px;">
+          <div><label>쓸 돈(만원)</label><input type="number" class="mono" id="bkCapital" min="10" max="10000" step="10" style="width:100%;"><div class="field-hint">국내 가상 지갑과 같은 1,000만원이라 두 계좌를 비교하기 쉬워요.</div></div>
+          <div><label>한 번 한도(만원)</label><input type="number" class="mono" id="bkMaxOrder" min="1" max="1000" step="1" style="width:100%;"><div class="field-hint">폭락 보험(인버스)이 한 번에 300만원쯤 사서 조금 넉넉하게 잡았어요. 다른 전략은 보통 25만~120만원이에요.</div></div>
+          <div><label>하루 사기(번)</label><input type="number" class="mono" id="bkMaxBuys" min="1" max="60" style="width:100%;"><div class="field-hint">고장으로 계속 사는 걸 막아요. 넘으면 그날은 더 안 사요.</div></div>
+          <div><label>하루 손실(%)</label><input type="number" class="mono" id="bkMaxLoss" min="0.5" max="20" step="0.5" style="width:100%;"><div class="field-hint">전략마다 하루 1.5%에서 쉬어요. 이건 계좌 전체를 막는 두 번째 안전장치예요.</div></div>
         </div>
+        <button class="btn ghost" id="bkSave" type="button" style="margin-top:12px;">한도 저장</button>
+        <p style="margin-top:10px;">한도는 새로 살 때만 걸려요. 팔기는 막지 않아요.</p>
       </div></details>
       <details class="more" style="margin-top:4px;"><summary>자세히 보기</summary><div class="more-body">
         <p>가상계좌에서 국내 주식을 사고팔 때마다 한국투자증권 모의투자 계좌에 같은 주문을 내요. 가짜 돈이고, 실제 계좌로는 주문을 보낼 수 없어요.</p>
@@ -4220,37 +4230,52 @@
   function bkShow(id, on){ document.getElementById(id).style.display = on ? '' : 'none'; }
   function renderBroker(b){
     bkShow('bkPanel', true);
-    var halted = !!b.halt, started = b.startTotal !== null && b.total !== null;
+    var halted = !!b.halt, m = b.money, L = b.limits, man = function(v){ return fmt(v/10000, 0)+'만원'; };
     document.getElementById('bkState').innerHTML = !b.ready ? '연결 전' : halted ? '<b class="up">멈춤</b>' : b.on ? '<b style="color:var(--ink);">켜짐</b>' : '꺼짐';
     bkShow('bkHalt', b.on && halted);
     document.getElementById('bkHalt').textContent = halted ? '🛑 ' + b.halt.text : '';
     bkShow('bkStart', b.ready && !b.on);
     bkShow('bkResume', b.on && halted);
     bkShow('bkStop', b.on && !halted);
-    bkShow('bkCheck', !b.on);
-    bkShow('bkStats', started);
-    if(started){
-      var pnl = b.total - b.startTotal, cell = function(k, v, cls){ return '<div class="stat"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>'; };
-      document.getElementById('bkStats').innerHTML = cell('모의계좌 총액', bkWon(b.total)) +
-        cell('시작한 뒤 번 돈', (pnl>=0?'+':'')+bkWon(pnl), pnl>=0?'up':'down') +
-        cell('오늘 낸 주문', ((b.day && b.day.sent) || 0)+'번') +
-        cell('가상 가격보다', b.gapPct===null ? '—' : fmt(Math.abs(b.gapPct),2)+'% '+(b.gapPct>0?'불리':'유리')+' <span class="wl-sub">('+b.gapN+'번)</span>');
+    bkShow('bkMoney', !!m);
+    if(m){
+      var pnl = b.startTotal ? m.total - b.startTotal : 0, pct = b.startTotal ? pnl / b.startTotal * 100 : 0, used = m.stocks === null ? 0 : m.stocks / m.total * 100;
+      var cell = function(k, v, cls){ return '<div class="stat"><div class="k">'+k+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>'; };
+      document.getElementById('bkStats').innerHTML = cell('지금 총액', bkWon(m.total)) +
+        cell('번 돈', (pnl>0?'+':'')+bkWon(pnl)+' <span class="wl-sub" style="color:inherit;">('+(pct>0?'+':'')+fmt(pct,2)+'%)</span>', pnl>0?'up':pnl<0?'down':'') +
+        cell('주식에 든 돈', m.stocks===null ? '—' : bkWon(m.stocks)+' <span class="wl-sub">('+fmt(used,0)+'%)</span>') +
+        cell('남은 돈', m.cash===null ? '—' : bkWon(m.cash));
+      document.getElementById('bkBar').style.width = Math.min(100, used)+'%';
     }
+    var when = m ? new Date(m.at) : null, p2 = function(v){ return String(v).padStart(2,'0'); };
+    document.getElementById('bkToday').textContent = [
+      b.on && b.day && b.day.date === new Date(Date.now()+324e5).toISOString().slice(0,10) ? '오늘 주문 '+(b.day.sent || 0)+'번' : '',
+      b.gapPct===null ? '' : '가상 가격보다 '+fmt(Math.abs(b.gapPct),2)+'% '+(b.gapPct>0?'불리':'유리')+'하게 체결',
+      when ? (when.getMonth()+1)+'/'+when.getDate()+' '+p2(when.getHours())+':'+p2(when.getMinutes())+' 잔고' : ''].filter(Boolean).join(' · ');
+    document.getElementById('bkHoldSum').textContent = '산 주식 '+b.holdings.length+'개';
+    document.getElementById('bkOrderSum').textContent = '주문 내역 '+b.orders.length+'건';
+    document.getElementById('bkLimitSum').textContent = '한도: 한 번에 '+man(L.maxOrder)+' · 하루 '+L.maxBuys+'번 · 하루 손실 '+fmt(L.maxLossPct, L.maxLossPct % 1 ? 1 : 0)+'%';
     document.getElementById('bkOrders').innerHTML = b.orders.length ? b.orders.map(function(o){
       var d = new Date(o.at), two = function(v){ return String(v).padStart(2,'0'); };
-      return '<tr><td class="mono" style="white-space:nowrap;">'+two(d.getMonth()+1)+'/'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes())+'</td><td style="white-space:nowrap;">'+escapeHtml(o.strategy)+'</td><td style="white-space:nowrap;">'+escapeHtml(o.name)+'</td>'+
+      return '<tr><td class="mono" style="white-space:nowrap;">'+two(d.getMonth()+1)+'/'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes())+'</td><td style="white-space:nowrap;">'+escapeHtml(o.name)+'</td>'+
         '<td style="white-space:nowrap;"><span class="'+(o.side==='buy'?'up':'down')+'">'+(o.side==='buy'?'사기':'팔기')+'</span> '+o.qty+'주</td><td class="mono" style="text-align:right; white-space:nowrap;">'+(o.avg ? bkWon(o.avg) : '—')+'</td>'+
-        '<td>'+(BK_STATUS[o.status] || '')+(o.filled && o.filled < o.qty ? ' '+o.filled+'주' : '')+(o.why ? ' <span style="color:var(--muted-2); font-size:12px;">'+escapeHtml(o.why)+'</span>' : '')+'</td></tr>';
+        '<td>'+(BK_STATUS[o.status] || '')+(o.filled && o.filled < o.qty ? ' '+o.filled+'주' : '')+(o.why ? ' <span style="color:var(--muted-2); font-size:12px;">'+escapeHtml(o.why)+'</span>' : '')+'</td><td style="white-space:nowrap;">'+escapeHtml(o.strategy)+'</td></tr>';
     }).join('') : '<tr><td colspan="6" style="color:var(--muted-2);">아직 주문이 없어요</td></tr>';
-    document.getElementById('bkHold').innerHTML = b.holdings.length ? '<b>모의계좌에 산 주식</b> '+b.holdings.map(function(h){ return escapeHtml(h.name)+' '+h.qty+'주'; }).join(' · ') : '';
-    [['bkCapital','capital'],['bkMaxOrder','maxOrder'],['bkMaxBuys','maxBuys'],['bkMaxLoss','maxLossPct']].forEach(function(p){ var el = document.getElementById(p[0]); if(document.activeElement !== el) el.value = b.limits[p[1]]; });
+    document.getElementById('bkHold').innerHTML = b.holdings.length ? b.holdings.map(function(x){ return '<tr><td style="white-space:nowrap;">'+escapeHtml(x.name)+'</td><td class="mono" style="text-align:right; white-space:nowrap;">'+x.qty+'주 × '+bkWon(x.avg)+'</td><td style="white-space:nowrap;">'+escapeHtml(x.strategy)+'</td></tr>'; }).join('') : '<tr><td colspan="3" style="color:var(--muted-2);">아직 산 주식이 없어요</td></tr>';
+    [['bkCapital',L.capital/10000],['bkMaxOrder',L.maxOrder/10000],['bkMaxBuys',L.maxBuys],['bkMaxLoss',L.maxLossPct]].forEach(function(p){ var el = document.getElementById(p[0]); if(document.activeElement !== el) el.value = p[1]; });
     if(b.lastError) document.getElementById('bkMsg').textContent = '잔고를 받지 못했어요: ' + b.lastError.text;
   }
-  function loadBroker(){
+  // 저장된 값을 먼저 보여 주고, 잔고가 5분 넘게 오래됐으면 새로 받아요
+  function loadBroker(live){
     if(!currentUser) return;
     currentUser.getIdToken().then(function(token){
-      return fetch('/api/auto-trade-status?action=broker', { headers: { 'Authorization': 'Bearer ' + token } });
-    }).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d && d.broker) renderBroker(d.broker); else bkShow('bkPanel', false); }).catch(function(){});
+      return fetch('/api/auto-trade-status?action=broker'+(live ? '&live=1' : ''), { headers: { 'Authorization': 'Bearer ' + token } });
+    }).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+      if(!d || !d.broker){ if(!live) bkShow('bkPanel', false); return; }
+      renderBroker(d.broker);
+      if(d.balanceError) document.getElementById('bkMsg').textContent = '잔고를 새로 받지 못했어요: ' + d.balanceError;
+      if(!live && d.broker.ready && !(d.broker.money && Date.now() - d.broker.money.at < 300000)) loadBroker(true);
+    }).catch(function(){});
   }
   function bkSend(body, btn){
     var msg = document.getElementById('bkMsg');
@@ -4263,7 +4288,7 @@
   });
   document.getElementById('bkSave').addEventListener('click', function(){
     var v = function(id){ return Number(document.getElementById(id).value); };
-    bkSend({ op:'limits', limits:{ capital:v('bkCapital'), maxOrder:v('bkMaxOrder'), maxBuys:v('bkMaxBuys'), maxLossPct:v('bkMaxLoss') } }, this);
+    bkSend({ op:'limits', limits:{ capital:v('bkCapital')*10000, maxOrder:v('bkMaxOrder')*10000, maxBuys:v('bkMaxBuys'), maxLossPct:v('bkMaxLoss') } }, this);
   });
 
   function loadStrategyCards(){

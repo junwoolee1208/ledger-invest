@@ -16,6 +16,8 @@ import { INVERSE_ETF } from './_universe.js';
 export const PAPER_BASE = 'https://openapivts.koreainvestment.com:29443';
 export const BROKER_CONFIG_KEY = 'broker:config'; // 사용자: { on, onAt, resumeAt, maxOrder, maxBuys, maxLossPct, capital }
 export const BROKER_STATE_KEY = 'broker:state';   // 엔진: { orders, book, base, halt, day, days, ... }
+export const BROKER_MONEY_KEY = 'broker:money';   // 화면에 보여 줄 잔고: { total, cash, at }. 매매 판단에는 쓰지 않아요
+export const MONEY_FRESH_MS = 300_000;             // 5분 안에 받은 잔고면 다시 묻지 않아요(모의투자는 1초에 1번쯤만 받아 줘요)
 const TOKEN_KEY = 'broker:token';
 
 export const BROKER_RULE = {
@@ -385,14 +387,22 @@ export async function runBroker({ state: s, cfg, client, save, readConfig, today
 }
 
 /* ---------------- 화면에 보여 줄 요약 ---------------- */
-export function brokerView(s, cfg, ready, names) {
+// 엔진이 확인한 잔고와 화면에서 받은 잔고 중 더 새것
+export function brokerMoney(s, seen) {
+  const a = s.checkedAt && s.total !== null ? { total: s.total, cash: s.cash, at: s.checkedAt } : null;
+  const m = seen && seen.at > (a ? a.at : 0) ? seen : a;
+  if (!m) return null;
+  const cash = Number.isFinite(m.cash) ? m.cash : null;
+  return { total: m.total, cash, stocks: cash === null ? null : Math.max(0, m.total - cash), at: m.at };
+}
+export function brokerView(s, cfg, ready, names, seen) {
   const filled = s.orders.filter((o) => o.filled && o.ref);
   // 가상 가격보다 불리하게 체결된 정도(+면 불리: 비싸게 샀거나 싸게 팔았어요)
   const gap = filled.length ? filled.reduce((t, o) => t + (o.avg / o.ref - 1) * (isBuy(o) ? 100 : -100), 0) / filled.length : null;
   return {
     ready, on: cfg.on, halt: isHalted(s, cfg) ? s.halt : null, resuming: !!(s.halt && cfg.resumeAt > s.halt.at),
     limits: { maxOrder: cfg.maxOrder, maxBuys: cfg.maxBuys, maxLossPct: cfg.maxLossPct, capital: cfg.capital },
-    total: s.total, startTotal: s.startTotal || null, checkedAt: s.checkedAt || null, lastError: s.lastError || null, day: s.day, stats: s.stats,
+    money: brokerMoney(s, seen), startTotal: s.startTotal || null, lastError: s.lastError || null, day: s.day, stats: s.stats,
     gapPct: gap === null ? null : Math.round(gap * 100) / 100, gapN: filled.length,
     holdings: Object.entries(s.book).flatMap(([id, l]) => Object.entries(l).map(([symbol, b]) => ({ strategy: names[id] || id, symbol, name: b.name || symbol, qty: b.qty, avg: b.qty ? Math.round(b.cost / b.qty) : 0 }))),
     orders: s.orders.slice(-60).reverse().map((o) => ({ at: o.sentAt || o.at, strategy: names[o.strategy] || o.strategy, name: o.name, side: o.side, qty: o.sentQty || o.qty, filled: o.filled || 0, avg: o.avg || null, ref: o.ref, status: o.status, why: o.why || '' }))

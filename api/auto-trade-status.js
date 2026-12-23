@@ -43,7 +43,7 @@ import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진�
 import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue, usMarketOpen } from './_usindex.js';
 import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan, strongRebalanceDue } from './_usstrong.js';
 import { BEAR_TREND_KEY } from './_bear.js';
-import { BROKER_CONFIG_KEY, BROKER_STATE_KEY, brokerBusy, brokerConfig, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
+import { BROKER_CONFIG_KEY, BROKER_MONEY_KEY, BROKER_STATE_KEY, MONEY_FRESH_MS, brokerBusy, brokerConfig, brokerMoney, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
 import { fetchIndexDaily } from './_bear.js';
@@ -2212,18 +2212,32 @@ async function holdRun(name, sec) { return (await kvCommand(['SET', 'lock:' + na
 async function handleBroker(req, res) {
   if (!(await requireUid(req, res))) return;
   try {
-    const got = await kvMGetJson([BROKER_CONFIG_KEY, BROKER_STATE_KEY]);
+    const got = await kvMGetJson([BROKER_CONFIG_KEY, BROKER_STATE_KEY, BROKER_MONEY_KEY]);
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
     const cfg = brokerConfig(got[BROKER_CONFIG_KEY]), state = brokerState(got[BROKER_STATE_KEY]), ready = paperReady(process.env);
-    const reply = (more) => res.status(200).json(Object.assign({ ok: true, broker: brokerView(state, cfg, ready, STRATEGY_NAMES) }, more || {}));
-    if (req.method === 'GET') { reply(); return; }
+    let seen = got[BROKER_MONEY_KEY];
+    const reply = (more) => res.status(200).json(Object.assign({ ok: true, broker: brokerView(state, cfg, ready, STRATEGY_NAMES, seen) }, more || {}));
+    const readBalance = async (timeoutMs) => {
+      const b = await paperClient(process.env, { timeoutMs }).balance();
+      if (b.ok) { seen = { total: b.total, cash: b.cash, at: Date.now() }; await kvSetJson(BROKER_MONEY_KEY, seen); }
+      return b;
+    };
+    if (req.method === 'GET') {
+      // live=1: 잔고가 오래됐으면 새로 받아요. 엔진이 주문을 처리하는 중이면 방해하지 않게 저장된 값만 보여 줘요
+      const m = brokerMoney(state, seen);
+      if (req.query.live && ready && !brokerBusy(state) && !(m && Date.now() - m.at < MONEY_FRESH_MS)) {
+        const b = await readBalance(6000).catch(() => ({ ok: false, msg: '증권사가 답하지 않아요' }));
+        if (!b.ok) { reply({ balanceError: b.msg }); return; }
+      }
+      reply(); return;
+    }
     if (req.method !== 'POST') { res.status(405).json({ error: 'GET 또는 POST만 지원합니다.' }); return; }
     const body = readBody(req), op = String(body.op || ''), now = Date.now();
     if (op === 'check' || op === 'start') {
       if (!ready) { res.status(400).json({ error: 'Vercel 환경변수에 모의투자 키 3개가 모두 있어야 해요.' }); return; }
-      const b = await paperClient(process.env, { timeoutMs: 9000 }).balance();
+      const b = await readBalance(9000);
       if (!b.ok) { res.status(502).json({ error: '모의투자 계좌에 연결하지 못했어요: ' + b.msg }); return; }
-      if (op === 'check') { reply({ message: '연결됐어요. 모의계좌 총액 ' + Math.round(b.total).toLocaleString('ko-KR') + '원' }); return; }
+      if (op === 'check') { reply({ message: '연결됐어요. 방금 받은 잔고예요' }); return; }
       if (b.total < cfg.capital) { res.status(400).json({ error: '모의계좌 총액이 쓸 돈(' + cfg.capital.toLocaleString('ko-KR') + '원)보다 적어요. "쓸 돈"을 줄이거나 모의투자를 다시 신청해 주세요.' }); return; }
       cfg.on = true; cfg.onAt = now;
     } else if (op === 'stop') cfg.on = false;
