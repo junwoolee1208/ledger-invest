@@ -6,7 +6,7 @@
 
 // 화면에 보여줄 순서 그대로입니다.
 export const STRATEGY_IDS = ['momentum', 'pullback', 'breakout', 'reversal', 'scalp', 'selective', 'wideswing', 'baseline', 'daytrade', 'evolved', 'regime-adaptive', 'opening-breakout', 'vwap-pullback', 'longterm',
-  'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse', 'dip-solo', 'crash-rebound', 'dip-avg', 'us-index', 'us-strong'];
+  'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse', 'dip-solo', 'crash-rebound', 'dip-avg', 'new-high', 'us-index', 'us-strong'];
 
 export const STRATEGY_NAMES = {
   momentum: '모멘텀(추세 추종)', pullback: '눌림목(과열 회피)', breakout: '강한 돌파',
@@ -15,7 +15,7 @@ export const STRATEGY_NAMES = {
   evolved: '진화형(자동탐색)', 'regime-adaptive': '시장적응형(구간별 자동전환)',
   'opening-breakout': '장 초반 돌파', 'vwap-pullback': '강한 종목 눌림', longterm: '장기 분산(시가총액 상위)',
   'staged-dip': '단계별 저점 매수', 'dip-rebound': '급락 반등 단타', 'dip-nextday': '급락 다음날 매수', inverse: '인버스 ETF(폭락 보험)',
-  'dip-solo': '혼자 급락 매수', 'crash-rebound': '급락장 반등', 'dip-avg': '급락 평단 낮추기', 'us-index': '미국 지수(출렁임 맞춤)', 'us-strong': '미국 강한 종목 따라가기'
+  'dip-solo': '혼자 급락 매수', 'crash-rebound': '급락장 반등', 'dip-avg': '급락 평단 낮추기', 'new-high': '52주 신고가', 'us-index': '미국 지수(출렁임 맞춤)', 'us-strong': '미국 강한 종목 따라가기'
 };
 
 // 달러 가상계좌만 쓰는 전략. 국내 지갑·합격 기준표·백테스트 비교에는 넣지 않고, 수익률도 달러 계좌만으로 계산해요.
@@ -39,6 +39,7 @@ export const LINEUP_DEFAULTS = {
   selective: true, breakout: true, inverse: true,
   'dip-solo': true, 'crash-rebound': true, // 2026-12-11 사용자 요청으로 추가(가상계좌로 지켜보는 중)
   'dip-avg': true, // 2026-12-13 사용자 요청: 시장 상황을 보고 사용자가 직접 켜고 꺼요
+  'new-high': true, // 2026-12-23 사용자 요청: 1년 최고가를 넘은 종목, 규칙은 _newhigh.js
   'us-index': true, // 2026-12-22 사용자 요청: 미국 지수, 규칙은 _usindex.js
   'us-strong': true, // 2026-12-23 사용자 요청: 1년 동안 강한 미국 종목, 규칙은 _usstrong.js
   daytrade: false, scalp: false, 'vwap-pullback': false, 'opening-breakout': false, 'staged-dip': false,
@@ -49,7 +50,7 @@ export const LINEUP_DEFAULTS = {
 // 나중에 더한 전략이 처음 매매할 수 있는 날. 합격 기준표·밤 비교가 있지도 않던 날을 "안 샀다"고 세지 않게 해요.
 export const STRATEGY_SINCE = { 'dip-solo': '2026-12-14', 'crash-rebound': '2026-12-14', 'dip-avg': '2026-12-14',
   'staged-dip': '2026-12-21', evolved: '2026-12-21', // 규칙을 통째로 바꿔서 이날부터 새로 세요
-  selective: '2026-12-21', breakout: '2026-12-21', momentum: '2026-12-21', inverse: '2026-12-23' }; // 코스피200이 60일 평균 아래면 쉬기(TREND_REST_IDS)를 더한 날
+  selective: '2026-12-21', breakout: '2026-12-21', momentum: '2026-12-21', inverse: '2026-12-23', 'new-high': '2026-12-24' }; // 코스피200이 60일 평균 아래면 쉬기(TREND_REST_IDS)를 더한 날
 // 꺼진 전략이 들고 있던 주식을 정리해야 하는 목록 { lineup, ids } — 엔진(auto-trade-check.js)이 정리하고, 끄기 버튼이 더해요.
 export const CLOSE_PENDING_KEY = 'autotrade:close-pending';
 export function enabledMapOf(cfg) {
@@ -69,7 +70,7 @@ const BUILTIN_HORIZON = {
   momentum: 'swing', pullback: 'swing', breakout: 'swing', reversal: 'swing', selective: 'swing', wideswing: 'swing',
   evolved: 'swing', 'regime-adaptive': 'swing', longterm: 'long', baseline: 'base',
   'staged-dip': 'swing', 'dip-rebound': 'day', 'dip-nextday': 'swing', inverse: 'swing',
-  'dip-solo': 'swing', 'crash-rebound': 'swing', 'dip-avg': 'swing', 'us-index': 'long', 'us-strong': 'long'
+  'dip-solo': 'swing', 'crash-rebound': 'swing', 'dip-avg': 'swing', 'new-high': 'swing', 'us-index': 'long', 'us-strong': 'long'
 };
 export function normalizeHorizon(v) {
   return HORIZONS.includes(v) ? v : 'swing'; // 갈래를 고르기 전에 저장한 내 전략은 며칠씩 들고 가던 대로 스윙이에요
@@ -100,7 +101,7 @@ export const WEIGHT_BASED_IDS = ['evolved', 'regime-adaptive'];
 // 규칙이 코드에 고정된 전략 — 표본이 쌓이기 전에 숫자가 바뀌면 효과를 판단할 수 없어서, 수동 수정·AI 자동조정 대상에서 빼요
 // 시험한 숫자(손절·익절) 그대로 지켜봐야 하는 전략 — AI 자동조정(학습 순환)이 숫자를 바꾸지 않아요. 직접 수정은 돼요.
 export const NO_AUTO_ADJUST_IDS = ['selective', 'breakout'];
-export const FIXED_RULE_IDS = ['opening-breakout', 'vwap-pullback', 'longterm', 'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse', 'dip-solo', 'crash-rebound', 'dip-avg', 'us-index', 'us-strong'];
+export const FIXED_RULE_IDS = ['opening-breakout', 'vwap-pullback', 'longterm', 'staged-dip', 'dip-rebound', 'dip-nextday', 'inverse', 'dip-solo', 'crash-rebound', 'dip-avg', 'new-high', 'us-index', 'us-strong'];
 export const OWN_SETTINGS_IDS = ['daytrade', ...FIXED_RULE_IDS];
 
 // 고정 규칙 전략들의 기본값. 예전엔 momentum만 설정의 cfg.risk를 먼저 봤는데, 숫자를 적는 곳이 두 군데라 여기를 바꿔도 안 바뀌어서 2026-12-20에 없앴어요.
@@ -121,6 +122,8 @@ export const BASE_RISK = {
   'crash-rebound': { positionPct: 6, stopLossPct: 5, takeProfitPct: 5, maxTradesPerDay: 5 },
   // 처음 9%, 더 살 때도 같은 금액씩. 손절·익절은 매매 방식(_methods.js avgdown)이 정해서 여기 값은 화면 표시용이에요.
   'dip-avg': { positionPct: 9, stopLossPct: 5, takeProfitPct: 3.3, maxTradesPerDay: 10 },
+  // 52주 신고가: 파는 때는 20일 평균(_newhigh.js)이 정해요. 손절 25%는 하루 만에 무너지는 사고 대비(시험에서 성적은 거의 같음), 익절은 사실상 없음.
+  'new-high': { positionPct: 3, stopLossPct: 25, takeProfitPct: 1000, maxTradesPerDay: 10 },
   inverse: { positionPct: 30, stopLossPct: 8, takeProfitPct: 100, maxTradesPerDay: 1 } // 폭락 보험: 폭락 중엔 끝까지 들고 가게 익절은 사실상 없음(파는 때는 _bear.js INVERSE_RULE)
 };
 

@@ -36,9 +36,10 @@ import { hhmmToMin } from './_daytrade.js';
 import { DAY_START_MIN, DAY_END_MIN, BAR_MIN, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, tapeQuoteFn } from './_minute-data.js';
 import { ruleSignal, ruleDayRules } from './_rules.js';
 import { walletFree, walletOrder } from './_wallet.js';
+import { newHighShouldExit } from './_newhigh.js';
 
 export const SIM_STRATEGY_IDS = ['daytrade', 'scalp', 'vwap-pullback', 'opening-breakout', 'staged-dip', 'momentum', 'evolved',
-  'dip-rebound', 'dip-nextday', 'dip-solo', 'crash-rebound', 'dip-avg', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
+  'dip-rebound', 'dip-nextday', 'dip-solo', 'crash-rebound', 'dip-avg', 'new-high', 'inverse', 'baseline', 'pullback', 'breakout', 'reversal', 'selective', 'wideswing'];
 
 const isoOf = (ymd) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -145,6 +146,7 @@ function entrySpec(id, b, ctx) {
     case 'evolved': {
       return { atOpen: true }; // 살 종목은 그날 목록(candidates)으로 이미 걸러져 있어요(_cycle.js)
     }
+    case 'new-high': return { atOpen: true }; // 살 종목은 그날 목록(opts.newHighPlan)으로 걸러져 있어요
     case 'inverse': {
       // 어제 종가까지 폭락 신호가 켜져 있으면 시가에 사요. 코스피200 일봉이 없으면 실제 매매처럼 사지 않아요.
       return inverseSignal(ctx.trendPrev) ? { atOpen: true } : null;
@@ -538,6 +540,8 @@ export function simulateTogether(ids, data, dates, opts, each) {
 function* strategySteps(id, data, dates, opts) {
   const rule = opts.rule || null;
   if (!rule && id === 'evolved' && !opts.evolvedPlan) return { id, skipped: '진화형이 살 종목 목록(_cycle.js cyclePlan)이 없어서 계산할 수 없어요.' };
+  // 1년 치 일봉과 고정 50종목 밖의 가격이 필요해서 서버에선 계산하지 못해요. PC에서 node tools/new-high.mjs로 시험해요.
+  if (!rule && id === 'new-high' && !opts.newHighPlan) return { id, skipped: '52주 신고가는 1년 치 가격이 필요해서 여기서는 계산할 수 없어요.' };
   const tickMode = opts.fill === 'tick';
   const baseCosts = opts.costs || DEFAULT_COSTS;
   // "호가 1칸" 모드는 비율로 빼던 체결 오차(slippagePct) 대신 가격을 1칸 불리하게 잡아요(이중으로 빼지 않게).
@@ -575,7 +579,8 @@ function* strategySteps(id, data, dates, opts) {
   for (const date of dates) {
     // 진화형: 그날 살 종목만, 성적 좋은 칸부터(실제 매매와 같은 순서)
     // opts.universeOf(date): 시험대(tools/lab.mjs)의 "그해 실제 큰 회사" 시험용 — 그날 고를 수 있는 종목 목록. 자동매매는 안 써요.
-    const candidates = id === 'evolved' && !rule ? opts.evolvedPlan.get(date) || []
+    const newHigh = id === 'new-high' && !rule ? opts.newHighPlan.get(date) || null : null; // 52주 신고가: 그날 살 종목·팔 종목(실제 매매와 같은 목록)
+    const candidates = id === 'new-high' && !rule ? (newHigh ? newHigh.buys.map((b) => b.symbol) : []) : id === 'evolved' && !rule ? opts.evolvedPlan.get(date) || []
       : !prof.candidates && opts.universeOf ? opts.universeOf(date) : allCandidates;
     const di = allIdx.get(date);
     if (pool) yield di * 10000;
@@ -680,7 +685,7 @@ function* strategySteps(id, data, dates, opts) {
         pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
         if (shouldSwing(pos, m, Infinity, pos.heldDays)) pos.swing = true; // 평단 낮추기: 다음 날까지 못 올랐으면 스윙
         curMinute = DAY_START_MIN;
-        if (!rule && id === 'inverse' && inverseShouldExit(trendPrev)) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+        if (!rule && (id === 'inverse' ? inverseShouldExit(trendPrev) : newHigh && newHighShouldExit(newHigh, sym))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
         if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
         const day = dayOf(sym), first = day ? day.pts[0] : b.open;
         walk(makeState(sym, pos), b.prevClose || first, first, true);
@@ -761,7 +766,7 @@ function* strategySteps(id, data, dates, opts) {
       pos.heldDays = weekdaysBetween(isoOf(pos.entryDate), isoOf(date)); // 실제 매매와 같은 세는 법(평일 수)
       if (shouldSwing(pos, m, Infinity, pos.heldDays)) pos.swing = true; // 평단 낮추기: 다음 날까지 못 올랐으면 스윙
       curMinute = DAY_START_MIN;
-      if (!rule && id === 'inverse' && inverseShouldExit(trendPrev)) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
+      if (!rule && (id === 'inverse' ? inverseShouldExit(trendPrev) : newHigh && newHighShouldExit(newHigh, sym))) { sellPos(sym, pos, 'SIGNAL_EXIT', b.open, 1); continue; }
       if (prof.maxHold && pos.heldDays >= prof.maxHold) { sellPos(sym, pos, 'MAX_HOLD', b.open, 1); continue; }
       const st = makeState(sym, pos);
       const bars = minuteBarsOf(data, sym, date, b);

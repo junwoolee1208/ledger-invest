@@ -17,6 +17,7 @@ import { SIGNALS_KEY, newsModeOf } from './_signals.js';
 import { WATCH_KEY } from './_newswatch.js';
 import { DROPS_KEY, missingEvidence } from './_drops.js';
 import { BEAR_TREND_KEY } from './_bear.js';
+import { NEW_HIGH_KEY, newHighPoolYears } from './_newhigh.js';
 import { DAILY_KEY_PREFIX } from './_ledger.js';
 import { FIXED_UNIVERSE } from './_universe.js';
 import { SIGNAL_SCORE_KEY } from './_signalscore.js';
@@ -26,7 +27,7 @@ import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
 import { TRADES_KEY_PREFIX } from './_ledger.js';
 import { WALLET_KEY, WALLET_CASH } from './_wallet.js';
-import { LINEUP_DATE, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
+import { LINEUP_DATE, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, STRATEGY_SINCE, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
 import { maxHoldOf, restOf } from './_entryrules.js';
 import { US_INDEX_STATE_KEY, nyNow, usIndexMissed } from './_usindex.js';
 import { US_STRONG_SINCE, US_STRONG_STATE_KEY, strongPoolYears } from './_usstrong.js';
@@ -70,7 +71,7 @@ export function lastClosedDay(now, isTrading) {
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, INDEX_TAPE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -146,6 +147,14 @@ export function checkStored(got, aiUsage, env, now) {
   else if (!ev || !ev.picks || behind(ev.date)) add('evolve', '자동매매', '진화형 종목 고르기', 'warn', '살 종목을 정하지 못해서 새로 사지 않고 있어요');
   else if (tableAge > 400) add('evolve', '자동매매', '진화형 종목 고르기', 'warn', '사이클 지도가 1년 넘게 지났어요. 클로드에게 "사이클 지도 새로 만들어줘"라고 해 주세요');
   else add('evolve', '자동매매', '진화형 종목 고르기', 'ok', `시장은 "${MARKET_STATES[ev.state]}" · 살 만한 종목 ${ev.picks.length}개`);
+
+  // 52주 신고가: 평일 20시대에 다음 거래일 할 일을 정해요. 못 정하면 사지도 팔지도 않으니 알려요. 새해 50종목은 사람이 만들어야 해요.
+  const nh = got[NEW_HIGH_KEY], N = ['newhigh', '자동매매', '52주 신고가 종목 고르기'], lateNight = new Date(now + 9 * 3600 * 1000).getUTCHours() >= 21;
+  if (!on['new-high']) add(...N, 'idle', '전략이 꺼져 있어요');
+  else if (!nh && last < STRATEGY_SINCE['new-high']) add(...N, 'idle', '저녁 8시쯤 처음으로 종목을 정해요');
+  else if (!nh || behind(nh.date) || (lateNight && last === today && nh.date <= last)) add(...N, 'warn', '살 종목과 팔 종목을 정하지 못해서 사고팔지 않고 있어요');
+  else if (today.slice(5) >= '01-15' && !newHighPoolYears().includes(today.slice(0, 4))) add(...N, 'warn', '올해 50종목 목록을 만들어야 해요(Claude에게 "신고가 종목 목록 만들어줘")');
+  else add(...N, 'ok', `${md(nh.date)}에 살 만한 종목 ${nh.buys.length}개`);
 
   // 저녁 가격 기록(기록만, 매매엔 안 씀): 평일 16~19시대 크론이 돌아요. 점검(22시대)보다 먼저라 같은 날 결과를 봐요.
   const evSt = got[EVENING_KEY], evRun = evSt && evSt.lastRun, evSum = eveningSummary(evSt);

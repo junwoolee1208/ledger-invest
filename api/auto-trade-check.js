@@ -74,6 +74,7 @@ const ADJUST_LASTRUN_KEY = 'autotrade:strategy-adjust:lastrun';
 const MAX_CHANGES = 200;
 
 // ---- 진화형(자동탐색) 전략 — 전략연구실의 "진화형 탐색"이 찾아낸 최신 조합을 실시간으로 그대로 따라감 ----
+import { NEW_HIGH_KEY, newHighName, newHighShouldExit } from './_newhigh.js'; // 52주 신고가: 밤에 정한 살 종목·팔 종목
 const EVOLVE_KEY = 'backtest:evolution:v2'; // 진화형(_cycle.js)이 오늘 살 종목 — backtest.js(mode=evolve)가 밤마다 저장하고 여기선 읽기만 함
 // 종목별 팩터는 "하루치 일봉" 기준이라 같은 날 안에서는 바뀌지 않습니다. 외부 스케줄러가 몇 분 간격으로
 // 자주 호출해도, 하루에 한 번만 계산해서 캐시해두고 재사용합니다(새 후보가 생기면 그 종목만 추가 계산).
@@ -143,6 +144,12 @@ const STRATEGY_DEFS = [
   { id: 'dip-solo', name: '혼자 급락 매수', horizon: 'swing', ownRules: true, krOnly: true },
   { id: 'crash-rebound', name: '급락장 반등', horizon: 'swing', ownRules: true, krOnly: true },
   { id: 'dip-avg', name: '급락 평단 낮추기', horizon: 'swing', ownRules: true, krOnly: true },
+  {
+    // 1년 최고가를 넘은 종목을 사서 20일 평균 아래로 내려오면 팔아요. 살 종목·팔 종목은 밤에 정해 둔 오늘 목록(cfg._newHigh)을 봐요.
+    id: 'new-high', name: '52주 신고가', horizon: 'swing', ownRules: true, krOnly: true,
+    candidates: (cfg) => ((cfg._newHigh || {}).buys || []).map((b) => ({ symbol: b.symbol, name: newHighName(b.symbol), reason: `1년 최고가를 넘음(60일 동안 ${b.up > 0 ? '+' : ''}${b.up}%)` })),
+    exitSignal: (cfg, symbol) => newHighShouldExit(cfg._newHigh, symbol)
+  },
   {
     // 하락장 전략: 시장이 떨어질수록 오르는 상품을 사요. 큰 폭락 때만 켜지는 보험이에요(_bear.js INVERSE_RULE).
     // 50종목 밖의 예외 상품이라 후보를 따로 줘요. 시장이 빠질수록 버는 상품이라 "위험 줄이기(절반 매도)"는 하지 않아요.
@@ -694,7 +701,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
     // 단타: 청산 시각이 넘었거나, (스케줄러가 멈췄던 등의 이유로) 어제 산 게 남아 있으면 손익과 상관없이 정리합니다.
     if (strategyDef.closeOnly) decision = { side: 'SIGNAL_EXIT', offClose: true }; // 꺼진 전략: 손익과 상관없이 정리
     else if (intraday && (clock.minutes >= hhmmToMin(dt.closeAt) || pos.entryDate !== today)) decision = { side: 'DAY_CLOSE' };
-    else if (strategyDef.exitSignal && strategyDef.exitSignal(cfg)) decision = { side: 'SIGNAL_EXIT' };
+    else if (strategyDef.exitSignal && strategyDef.exitSignal(cfg, symbol)) decision = { side: 'SIGNAL_EXIT' };
     else {
       decision = exitDecision(pos, q.price, m, stopPct, takePct, today);
       if (!decision && maxHoldDays && pos.entryDate && weekdaysBetween(pos.entryDate, today) >= maxHoldDays) decision = { side: 'MAX_HOLD' };
@@ -793,7 +800,7 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
     return log.find((e) => mine(e) && e.date === today && e.symbol === symbol && isSellSide(e.side) && !e.partial) || null; // 기록은 최신순
   };
   const minGapMin = dt && dt.cooldownMin ? dt.cooldownMin : REENTRY.minGapMin;
-  let cands = strategyDef.candidates ? strategyDef.candidates() : candidates;
+  let cands = strategyDef.candidates ? strategyDef.candidates(cfg) : candidates;
   const useSignals = marketKey === 'KR' && !strategyDef.etf && cfg._signals;
   if (useSignals && cfg._newsMode === 'on') {
     // 같은 조건이면 호재 뉴스·외국인/기관 순매수가 있는 종목을 먼저 사요(원래 순서는 유지하며 점수로만 앞당김).
@@ -1222,7 +1229,7 @@ export default async function handler(req, res) {
   // 진화형·커스텀·시장적응형은 국내 전용이라, 국내장이 닫혀 있으면 읽지 않아요.
   const snap = await kvMGetJson([
     CONFIG_KEY, LOG_KEY, OVERRIDES_KEY, ADJUST_LASTRUN_KEY, COST_CONFIG_KEY, REGIME_CACHE_KEY, METHODS_KEY, KR_HOLIDAYS_KEY,
-    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : []),
+    ...(krOpen ? [CUSTOM_STRATEGIES_KEY, EVOLVE_KEY, NEW_HIGH_KEY, REGIME_LASTUSED_KEY, EVOLVED_FACTORS_KEY, INTRADAY_STATE_KEY, LONGTERM_STATE_KEY, BEAR_TREND_KEY, CLOSE_PENDING_KEY, WALLET_KEY, SIGNALS_KEY, WATCH_KEY, WATCH_SYMBOLS_KEY, DROPS_KEY, INDEX_TAPE_KEY] : []),
     ...(usOpen ? [US_INDEX_STATE_KEY, US_STRONG_STATE_KEY] : [])
   ]);
   if (!snap) {
@@ -1286,6 +1293,8 @@ export default async function handler(req, res) {
     cfg._drops = krOpen && cfg._newsMode !== 'off' ? snap[DROPS_KEY] || null : null; // 산 기록에 이유를 붙이는 용도로만
     // 시장 흐름(인버스·쉬는 날 판단, 하루 한 번 계산, 실패하면 어제 판단). 이번 실행 동안만 쓰는 값이에요.
     cfg._bearTrend = krOpen ? await bearTrendToday(token, today, snap[BEAR_TREND_KEY]) : null;
+    // 52주 신고가: 오늘 날짜로 정한 목록만 써요(밤에 못 정했으면 사지도 팔지도 않고 기다려요).
+    cfg._newHigh = krOpen && snap[NEW_HIGH_KEY] && snap[NEW_HIGH_KEY].date === today ? snap[NEW_HIGH_KEY] : null;
     // 전략 구성이 바뀐 뒤 첫 실행이면 예전 자동조정 값·실험을 정리해요(한 번만).
     const closePending = krOpen ? snap[CLOSE_PENDING_KEY] || null : null;
     if (krOpen && (!closePending || closePending.lineup !== LINEUP_VERSION)) {

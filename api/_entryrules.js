@@ -7,6 +7,7 @@
 import { BASE_RISK, SWING_MAX_HOLD_DAYS } from './_strategies.js';
 import { normalizeDaytrade } from './_daytrade.js';
 import { INTRADAY_RULES } from './_intraday.js';
+import { newHighSignal } from './_newhigh.js';
 import { DIP_NEXTDAY, DIP_CLOSE, INVERSE_RULE, dipNextDaySignal, dipCloseSignal, inverseSignal, avgRestOf, STAGED_DIP, stagedDipSignal } from './_bear.js';
 
 const VOL_SIZED_RISK = { positionPct: 10, stopLossPct: 2, takeProfitPct: 4, maxTradesPerDay: INTRADAY_RULES.maxBuysPerDay }; // 손절·금액은 종목마다 정하고(sizeByVolatility) 이건 예비값
@@ -47,6 +48,8 @@ export const STRATEGY_RULES = {
   // 사는 날은 설정(cfg.dipAvgDays)으로 골라요: auto 과열기엔 쉬기(기본, restOf) / all 매일 / drop 코스피200이 -2% 넘게 빠진 날만(gateOf).
   // 최대 10종목(2026-12-13 사용자 요청): 5종목 +37.1%(낙폭 -7.5%) → 10종목 +48.0%(-9.2%). 15종목·제한 없음은 수익 그대로·낙폭 -12%.
   'dip-avg': { swing: true, moment: true, gate: 'none', maxPositions: 10, maxHoldDays: 10, noRiskCut: true, maxExposurePct: 90, keepOnOff: true },
+  // 52주 신고가(2026-12-23): 시장 필터·보유 기한·위험 줄이기를 넣으면 시험에서 나아지지 않아 모두 뺐어요. 한도 30%(10종목 × 3%)는 사용자 결정.
+  'new-high': { swing: true, moment: true, gate: 'none', maxPositions: 10, noMaxHold: true, noRiskCut: true, maxExposurePct: 30 },
   inverse: { swing: true, gate: 'none', maxPositions: 1, maxHoldDays: INVERSE_RULE.maxHoldDays, etf: true, noRiskCut: true },
   daytrade: { day: true, gate: 'up' },
   scalp: { day: true, gate: 'up' },
@@ -117,6 +120,7 @@ export function swingBuySignal(id, q, { daily, minutes, trend } = {}) {
   if (id === 'dip-nextday') return dipNextDaySignal(q, daily, minutes);
   if (id === 'dip-solo' || id === 'crash-rebound' || id === 'dip-avg') return dipCloseSignal(q, minutes);
   if (id === 'staged-dip') return stagedDipSignal(q, minutes);
+  if (id === 'new-high') return newHighSignal(q, minutes); // 살 종목은 밤에 정한 목록으로 이미 걸러져 있어요
   if (id === 'inverse') return inverseSignal(trend);
   const r = STRATEGY_RULES[id];
   return !!(r && r.band && inBand(r.band, q.changePct));

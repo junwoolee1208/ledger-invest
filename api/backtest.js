@@ -18,8 +18,9 @@ import {
 } from './_backtest-core.js';
 import { DEFAULT_LINEAGES, describeStrategy, advanceGeneration } from './_evolve-core.js';
 import { MARKET_STATES, SHAPES, cyclePicks, cyclePlan } from './_cycle.js'; // 진화형 자동탐색: 사이클 지도로 살 종목 정하기
+import { NEW_HIGH, NEW_HIGH_KEY, newHighName, newHighPlan, newHighPool } from './_newhigh.js'; // 52주 신고가: 다음 거래일에 살 종목·팔 종목 정하기
 import { tradingDayFn, lastClosedDay } from './_healthcheck.js';
-import { kvGetJson, kvSetJson, kvReady, kvMGetJson, kvMSetJson } from './_kv.js';
+import { kvCommand, kvGetJson, kvSetJson, kvReady, kvMGetJson, kvMSetJson } from './_kv.js';
 import { FIXED_UNIVERSE, INVERSE_ETF, universeName } from './_universe.js';
 import { METHODS_KEY } from './_methods.js';
 import { WALLET_KEY, WALLET_CASH, WALLET_BEFORE_KEY } from './_wallet.js';
@@ -208,6 +209,39 @@ async function handleEvolve(req, res) {
     res.status(200).json(Object.assign(cycleView(doc), { decided: true }));
   } catch (e) {
     console.error('backtest.js(evolve) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
+/* ==================== mode=newhigh (52주 신고가: 다음 거래일에 살 종목·팔 종목) ====================
+   그해 50종목의 1년 치 일봉을 받아 마지막 거래일 종가까지 보고 정해요(계산은 _newhigh.js, AI 안 씀).
+   평일 20시대 크론이 부르고, 못 정했으면 23시대 gate-run이 한 번 더 불러요. 정한 날은 다시 계산하지 않아서 여러 번 불려도 결과가 같아요. */
+async function handleNewHigh(req, res) {
+  try {
+    const got = await kvMGetJson([NEW_HIGH_KEY, KR_HOLIDAYS_KEY]);
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    const saved = got[NEW_HIGH_KEY], now = Date.now(), isTrading = tradingDayFn((got[KR_HOLIDAYS_KEY] || {}).dates), last = lastClosedDay(now, isTrading);
+    let next = last;
+    do next = new Date(Date.parse(next) + 86400000).toISOString().slice(0, 10); while (!isTrading(next));
+    const view = (d) => ({ ok: true, date: d.date, asOf: d.asOf, buys: d.buys.map((x) => ({ symbol: x.symbol, name: newHighName(x.symbol), up: x.up })), below: d.below.length, missing: d.missing.length });
+    if (saved && saved.date === next) { res.status(200).json(view(saved)); return; }
+    // 장이 막 끝난 때는 종가가 아직 안 들어왔을 수 있어서 16시부터 정해요.
+    const kst = new Date(now + 9 * 3600 * 1000);
+    if (last === kst.toISOString().slice(0, 10) && kst.getUTCHours() < 16) { res.status(409).json({ error: '오늘 종가가 확정된 뒤(16시부터) 정할 수 있어요.' }); return; }
+    if ((await kvCommand(['SET', 'lock:newhigh', '1', 'NX', 'EX', '90'])) !== 'OK') { res.status(409).json({ error: '지금 정하는 중이에요. 잠시 뒤 다시 해 주세요.' }); return; }
+    const token = await getKisToken(), lastYmd = last.replace(/-/g, ''), nextYmd = next.replace(/-/g, ''), pool = newHighPool(nextYmd), bars = {};
+    for (let i = 0; i < pool.length; i += 5) {
+      await Promise.all(pool.slice(i, i + 5).map(async (s) => {
+        try { bars[s] = (await fetchSymbolHistory(token, s, 400)).filter((r) => r.date <= lastYmd && r.close); } catch (e) { /* 못 받은 종목은 missing으로 */ }
+      }));
+    }
+    // 어떤 쪽이 빠졌는지 모르는 짧은 기록으로는 "1년 최고가"를 잘못 볼 수 있어요. 신고가 판단은 245일이 다 있을 때만 해요(newHighState).
+    const plan = newHighPlan(bars, lastYmd, nextYmd), full = pool.filter((s) => (bars[s] || []).length > NEW_HIGH.highDays).length;
+    if (plan.missing.length > 5 || full < 40) { res.status(503).json({ error: `가격을 다 받지 못했어요(못 받은 종목 ${plan.missing.length}개). 다음 실행에서 다시 해요.` }); return; }
+    const doc = Object.assign({ date: next, asOf: last, updatedAt: now }, plan);
+    if (!(await kvSetJson(NEW_HIGH_KEY, doc))) { res.status(503).json({ error: '저장하지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+    res.status(200).json(Object.assign(view(doc), { decided: true }));
+  } catch (e) {
+    console.error('backtest.js(newhigh) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
@@ -1017,6 +1051,7 @@ async function handleReconcile(req, res) {
     let acct = acctKeys.length ? await kvMGetJson(acctKeys) : null;
     const wallet = acct && acct[WALLET_KEY], together = !!(wallet && date >= wallet.date);
     if (wallet && !together) acct = ((await kvGetJson(WALLET_BEFORE_KEY, null)) || {}).accounts || null;
+    ids.delete('new-high'); // 서버에는 1년 치 가격이 없어 백테스트를 못 해요. 빼 두면 그 전략이 쓴 돈은 아래 otherCash로 지갑에서 빠져요.
     const startOf = (id) => { const k = keysFor(id, 'KR'); return acct ? startOfDay(acct[k.positionsKey], acct[k.cashKey], dayLog.filter((e) => e.strategy === id), date, k.startingCash) : null; };
     let shared = null;
     if (together) {
@@ -1070,6 +1105,7 @@ async function handleReconcile(req, res) {
 export default async function handler(req, res) {
   const mode = (req.query.mode || 'presets').trim();
 
+  if (mode === 'newhigh') return handleNewHigh(req, res);
   if (mode === 'evolve') {
     if (!kvReady()) {
       res.status(500).json({ error: 'KV(Upstash Redis)가 설정되지 않았습니다.' });

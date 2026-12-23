@@ -2418,6 +2418,7 @@ async function handleGateRun(req, res) {
     list.forEach((s) => { s.real = realizedSince(months, s.id, s.since); s.market = indexSince(indexRows, s.since); s.sim = null; });
 
     // 같은 기간 백테스트: 과거 가격을 오늘 것까지 준비한 뒤, 시작일이 같은 전략끼리 한 번에 계산해요.
+    if (onMap['new-high']) await callBacktest('mode=newhigh', 20_000); // 52주 신고가: 20시대에 못 정했으면 여기서 한 번 더(이미 정했으면 바로 끝나요)
     const api = callBacktest, ready = await prepareBars(t0, 30_000);
     if (ready) {
       await callBacktest('mode=evolve', 15_000); // 진화형: 다음 거래일에 살 종목을 정해요(이미 정했으면 바로 끝나요)

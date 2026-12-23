@@ -91,6 +91,29 @@ test('진화형: 오늘 날짜로 정한 종목만 사고, 어제 목록으로�
   }
 });
 
+test('52주 신고가: 오늘 목록의 종목만 아침에 사고, 20일 평균 아래로 내려온 날에만 판다', async () => {
+  const OUT = '096770'; // 고정 50종목 밖(해마다 고르는 목록에만 있는 종목)
+  const plan = (date, buys, below, pool = [A, OUT]) => store.set('autotrade:newhigh:plan', JSON.stringify({ date, pool, buys: buys.map((symbol) => ({ symbol, up: 30 })), below, missing: [] }));
+  reset(); index = -3; prices[A] = 2; prices[OUT] = 2; // 시장이 빠져도 사요(시장 필터 없음)
+  setOn({ 'new-high': true });
+  plan('2026-12-23', [A], []);
+  assert.deepEqual(await run('2026-12-24T09:01'), []); // 어제 목록이면 안 사요
+  plan('2026-12-24', [OUT, A], []);
+  assert.deepEqual(await run('2026-12-24T10:00'), []); // 10시부터는 안 사요
+  assert.deepEqual(await run('2026-12-24T09:02'), [`new-high BUY ${OUT}`, `new-high BUY ${A}`]);
+  const pos = () => JSON.parse(store.get('autotrade:strategy:new-high:positions:kr'));
+  assert.equal(pos()[OUT].name, 'SK이노베이션');
+  assert.ok(pos()[A].costBasis <= 300_000);
+  assert.deepEqual(await run('2026-12-24T15:05'), []); // 위험 줄이기 없음
+  prices[A] = 60;
+  assert.deepEqual(await run('2027-02-10T09:01'), []); // 목록이 없으면 그대로, 보유 기한·익절 없음
+  plan('2027-02-11', [], [A]);
+  assert.deepEqual(await run('2027-02-11T09:01'), [`new-high SIGNAL_EXIT ${A}`]);
+  plan('2027-02-12', [], [], [A]);
+  assert.deepEqual(await run('2027-02-12T09:01'), [`new-high SIGNAL_EXIT ${OUT}`]); // 새 목록에서 빠지면 팔아요
+  prices[A] = 0; prices[OUT] = 0;
+});
+
 test('오르면 사는 전략: 코스피200이 60일 평균 아래면 새로 사지 않는다', async () => {
   for (const [vsMa, n] of [[-8.6, 0], [3, 1]]) {
     reset(); index = 0.5; prices[A] = 3;
