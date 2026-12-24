@@ -2174,7 +2174,7 @@ async function handleHealthRun(req, res) {
     // 누구나 부를 수 있는 주소라 2분에 한 번만 실제로 돌아요(저장소·한국투자증권 호출을 아끼려고).
     if ((await kvCommand(['SET', 'health:lock', '1', 'NX', 'EX', '120'])) !== 'OK') { res.status(200).json({ ok: true, skipped: true, message: '방금 점검했어요. 2분 뒤에 다시 할 수 있어요.' }); return; }
     const out = await runHealthCheck({
-      base: SITE_URL, env: { ai: !!process.env.ANTHROPIC_API_KEY, dart: !!process.env.DART_API_KEY },
+      base: SITE_URL, env: process.env,
       fetchIndex: async (from, to) => fetchIndexDaily(await getKisToken(), from, to)
     });
     if (out.error) { res.status(503).json(out); return; }

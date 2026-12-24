@@ -229,7 +229,7 @@ export function checkStored(got, aiUsage, env, now) {
   const okAt = (got[AI_LAST_OK_KEY] || {}).at || 0, err = got[AI_LAST_ERROR_KEY];
   const budget = normalizeAiConfig(got[AI_CONFIG_KEY]).monthlyBudgetUsd, usd = aiUsage.totalUsd;
   const fails = Object.values(aiUsage.byFeature).reduce((s, f) => s + (f.fails || 0), 0);
-  if (!env.ai) add('ai', '뉴스·AI', 'AI 연결', 'bad', 'Vercel에 ANTHROPIC_API_KEY가 없어요');
+  if (!env.ANTHROPIC_API_KEY) add('ai', '뉴스·AI', 'AI 연결', 'bad', 'Vercel에 ANTHROPIC_API_KEY가 없어요');
   // 키·크레딧처럼 사람이 고쳐야 하는 실패는 바로 "고장". 시간 초과·연결 끊김처럼 저절로 풀릴 수 있는 실패는 하루 넘게 계속될 때만 "고장"
   // (2026-12-15: 오후에 한 번 시간 초과 난 뒤 밤까지 AI를 부를 일이 없어서, 멀쩡한데도 "고장"으로 보였어요).
   else if (err && err.at > okAt && (!AI_TRANSIENT.has(err.reason) || err.at - okAt > 24 * 3600 * 1000)) add('ai', '뉴스·AI', 'AI 연결', 'bad', AI_REASON_TEXT[err.reason] || 'AI 호출이 실패하고 있어요');
@@ -237,7 +237,7 @@ export function checkStored(got, aiUsage, env, now) {
   else if (budget > 0 && usd >= budget * 0.8) add('ai', '뉴스·AI', 'AI 연결', 'warn', `이번 달 예산의 ${Math.round(usd / budget * 100)}%를 썼어요`);
   else if (fails >= 5 && fails > aiUsage.totalCalls * 0.2) add('ai', '뉴스·AI', 'AI 연결', 'warn', `이번 달에 ${fails}번 실패했어요`);
   else add('ai', '뉴스·AI', 'AI 연결', 'ok', `이번 달 ${aiUsage.totalCalls}번, $${usd.toFixed(2)}`);
-  add('dart', '뉴스·AI', '회사 공시(DART)', env.dart ? 'ok' : 'idle', env.dart ? '켜져 있어요' : '선택 기능 — Vercel에 DART_API_KEY를 넣으면 켜져요');
+  add('dart', '뉴스·AI', '회사 공시(DART)', env.DART_API_KEY ? 'ok' : 'idle', env.DART_API_KEY ? '켜져 있어요' : '선택 기능 — Vercel에 DART_API_KEY를 넣으면 켜져요');
   return items;
 }
 
@@ -339,6 +339,7 @@ export function checkWallet(cashes, positions, wallet) {
   return it('ok', `주식에 ${Math.round(held / (held + left || 1) * 100)}% 쓰는 중, 남은 돈 ${Math.round(left).toLocaleString('ko-KR')}원`);
 }
 
+// env: process.env를 통째로 받아요. 골라서 넘기면 새 환경변수가 빠져서 "키가 없어요"라는 틀린 경보가 떠요(2026-12-23에 있었던 일).
 export async function runHealthCheck({ base, env, fetchIndex, now = Date.now() }) {
   const [got, aiUsage, saved, items2, records] = await Promise.all([kvMGetJson(STORED_KEYS), loadAiUsage(), kvMGetJson([HEALTH_KEY]), runProbes(base), checkRecords(now)]);
   if (!got || !saved) return { error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' };

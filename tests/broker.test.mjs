@@ -255,3 +255,21 @@ test('같이 시작: 국내 가상계좌만 1천만원으로 되돌리고, 옛 �
   // 아침 8시 50분 전이면 그날부터
   reset(); fill(); clock = at('2026-12-29T08:00'); assert.equal((await go()).code, 200); assert.equal(val('autotrade:wallet').date, '2026-12-29');
 });
+
+test('기능 점검표: 키가 있으면 "없다"고 하지 않고, 멈춘 건 멈췄다고 알린다', async () => {
+  const items = async (halt) => {
+    reset(); clock = at('2026-12-28T22:10');
+    store.set('broker:config', JSON.stringify({ on: true, onAt: clock }));
+    store.set('broker:state', JSON.stringify(Object.assign(M.newBrokerState(), { checkedDate: '2026-12-28', halt })));
+    assert.equal((await call('health-run', 'GET')).code, 200);
+    return Object.fromEntries(JSON.parse(store.get('health:v1')).items.map((x) => [x.id, x]));
+  };
+  process.env.OWNER_EMAIL = 'me@test.kr'; Object.assign(process.env, ENV);
+  const good = await items(null);
+  assert.equal(good.broker.status, 'ok', good.broker.note); assert.equal(good.owner.status, 'ok');
+  assert.match((await items({ at: clock, kind: 'reject', text: 'x' })).broker.note, /멈췄어요/);
+  delete process.env.KIS_PAPER_APP_KEY; delete process.env.OWNER_EMAIL;
+  const bad = await items(null);
+  assert.equal(bad.broker.status, 'bad'); assert.equal(bad.owner.status, 'bad');
+  Object.assign(process.env, ENV);
+});

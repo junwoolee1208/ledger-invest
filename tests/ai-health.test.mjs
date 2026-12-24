@@ -27,7 +27,7 @@ test('AI: 장중 짧은 일은 Haiku에서 생각을 꺼서 빨리 답해요(다
 });
 
 const aiItem = (err, okAt, now) => checkStored({ 'autotrade:config': { enabled: true, lineup: LINEUP_VERSION }, 'ai:last-error': err, 'ai:last-ok': { at: okAt } },
-  { totalUsd: 0, totalCalls: 10, byFeature: {} }, { ai: true }, at(now)).find((x) => x.id === 'ai');
+  { totalUsd: 0, totalCalls: 10, byFeature: {} }, { ANTHROPIC_API_KEY: 'k' }, at(now)).find((x) => x.id === 'ai');
 
 test('점검표 AI 연결: 한 번 시간 초과는 "확인 필요", 키·크레딧 문제나 하루 넘게 계속되면 "고장"', () => {
   const ok = at('2026-12-15T14:00:00');
