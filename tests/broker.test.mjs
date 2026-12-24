@@ -273,3 +273,12 @@ test('기능 점검표: 키가 있으면 "없다"고 하지 않고, 멈춘 건 �
   assert.equal(bad.broker.status, 'bad'); assert.equal(bad.owner.status, 'bad');
   Object.assign(process.env, ENV);
 });
+
+test('잔고 실패 문구: 그 뒤에 잔고를 다시 받았으면 사라지고, 아직 못 받았으면 남는다', () => {
+  reset();
+  Object.assign(state, { total: 10_000_000, cash: 10_000_000, checkedAt: 1000, lastError: { at: 2000, text: '답을 받지 못했어요' } });
+  const err = (seen) => M.brokerView(state, cfg, true, {}, seen).lastError;
+  assert.equal(err(null).text, '답을 받지 못했어요');
+  assert.ok(err({ total: 1, cash: 1, at: 1500 })); // 실패하기 전에 받은 잔고
+  assert.equal(err({ total: 1, cash: 1, at: 3000 }), null);
+});

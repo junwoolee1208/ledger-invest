@@ -401,10 +401,13 @@ export function brokerView(s, cfg, ready, names, seen) {
   const filled = s.orders.filter((o) => o.filled && o.ref);
   // 가상 가격보다 불리하게 체결된 정도(+면 불리: 비싸게 샀거나 싸게 팔았어요)
   const gap = filled.length ? filled.reduce((t, o) => t + (o.avg / o.ref - 1) * (isBuy(o) ? 100 : -100), 0) / filled.length : null;
+  const money = brokerMoney(s, seen);
+  // 실패한 뒤에 잔고를 다시 받았으면 옛 실패는 보여 주지 않아요(엔진과 화면이 잔고를 따로 받아서, 화면 쪽 성공은 lastError를 못 지워요)
+  const lastError = s.lastError && !(money && money.at >= s.lastError.at) ? s.lastError : null;
   return {
     ready, on: cfg.on, fresh: brokerEmpty(s), halt: isHalted(s, cfg) ? s.halt : null, resuming: !!(s.halt && cfg.resumeAt > s.halt.at),
     limits: { maxOrder: cfg.maxOrder, maxBuys: cfg.maxBuys, maxLossPct: cfg.maxLossPct, capital: cfg.capital },
-    money: brokerMoney(s, seen), startTotal: s.startTotal || null, lastError: s.lastError || null, day: s.day, stats: s.stats,
+    money, startTotal: s.startTotal || null, lastError, day: s.day, stats: s.stats,
     gapPct: gap === null ? null : Math.round(gap * 100) / 100, gapN: filled.length,
     holdings: Object.entries(s.book).flatMap(([id, l]) => Object.entries(l).map(([symbol, b]) => ({ strategy: names[id] || id, symbol, name: b.name || symbol, qty: b.qty, avg: b.qty ? Math.round(b.cost / b.qty) : 0 }))),
     orders: s.orders.slice(-60).reverse().map((o) => ({ at: o.sentAt || o.at, strategy: names[o.strategy] || o.strategy, name: o.name, side: o.side, qty: o.sentQty || o.qty, filled: o.filled || 0, avg: o.avg || null, ref: o.ref, status: o.status, why: o.why || '' }))
