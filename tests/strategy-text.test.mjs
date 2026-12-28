@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { BASE_RISK, COMMON_RULES, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, SWING_MAX_HOLD_DAYS, horizonOf } from '../api/_strategies.js';
-import { STRATEGY_RULES, TREND_REST_IDS, baseRiskOf, maxHoldOf } from '../api/_entryrules.js';
+import { CALM, CALM_REST_IDS, STRATEGY_RULES, TREND_REST_IDS, baseRiskOf, maxHoldOf } from '../api/_entryrules.js';
 import { DEFAULT_METHODS } from '../api/_methods.js';
 import { AVG_REST, BEAR_TREND, DIP_CLOSE, DIP_NEXTDAY, DIP_REBOUND, INVERSE_RULE, STAGED_DIP, inverseShouldExit, inverseSignal, marketGate } from '../api/_bear.js';
 import { SCALP_MIN_CHANGE_PCT, breakoutSignal, dayRulesFor, pullbackSignal, sizeByVolatility } from '../api/_intraday.js';
@@ -43,6 +43,8 @@ test('설명 속 숫자가 실제 규칙과 같다', () => {
   ['breakout', 'selective'].forEach((id) => has(id, `-${BASE_RISK[id].stopLossPct}%에서`, `+${BASE_RISK[id].takeProfitPct}%`));
   has('selective', `(${BASE_RISK.selective.positionPct}%)`);
   Object.keys(DEFS).forEach((id) => assert.equal(/60일 평균 아래면 쉬어요/.test(DEFS[id].easy), TREND_REST_IDS.includes(id), id));
+  Object.keys(DEFS).forEach((id) => assert.equal(/급등·급락 시장에서만 사요/.test(DEFS[id].easy), CALM_REST_IDS.includes(id), id));
+  assert.ok(html.includes(`최근 ${BEAR_TREND.retDays}거래일 동안 ${CALM.movePct}% 넘게 오르거나 내렸을 때만 새로 사요`), '설정 설명의 급등·급락 기준');
   has('scalp', `${SCALP_MIN_CHANGE_PCT}%만 올라도`, dayRulesFor('scalp').buyEnd, dayRulesFor('scalp').closeAt);
   const ob = dayRulesFor('opening-breakout');
   has('opening-breakout', `${ob.buyStart}~${ob.buyEnd}`, `동시에 ${ob.maxPositions}종목`, `하루 ${ob.maxBuysPerDay}번`, `${ob.dailyLossLimitPct}%`);
@@ -67,7 +69,7 @@ const EXTRA = {
 };
 const plain = (x) => (typeof x === 'function' ? x.toString().replace(/\/\/.*$/gm, '').replace(/\s+/g, ' ') : x); // 주석·줄바꿈만 바뀐 건 괜찮아요
 const printOf = (id) => createHash('sha256').update(JSON.stringify([STRATEGY_RULES[id], baseRiskOf(id), DEFAULT_METHODS[id], dayRulesFor(id), TREND_REST_IDS.includes(id),
-  COMMON_RULES, plain(marketGate), (EXTRA[id] || []).map(plain)])).digest('hex').slice(0, 12);
+  COMMON_RULES, plain(marketGate), (EXTRA[id] || []).map(plain), ...(CALM_REST_IDS.includes(id) ? [CALM] : [])])).digest('hex').slice(0, 12);
 
 test('규칙이 바뀌면 설명과 시험 성적을 다시 확인한다', () => {
   const saved = JSON.parse(fs.readFileSync(new URL('./strategy-text.json', import.meta.url), 'utf8')), now = Object.fromEntries(Object.keys(TESTS).map((id) => [id, printOf(id)]));

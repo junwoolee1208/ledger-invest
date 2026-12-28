@@ -10,7 +10,7 @@ import { makeDay, symOf } from './make-day.mjs';
 
 const buys = (id, stock, idx) => {
   const { data, day } = makeDay({ 0: () => 100 * (1 + stock / 100), idx: () => 100 + idx }, {});
-  return simulateStrategy(id, data, [day], { recordBuys: true });
+  return simulateStrategy(id, data, [day], { recordBuys: true, calmRest: 'all' }); // 평평한 가짜 시장이라 "보통 시장엔 쉬기"는 꺼요
 };
 
 test('시장 조건에 맞는 전략만 산다', () => {

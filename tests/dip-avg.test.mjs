@@ -115,7 +115,7 @@ test('과열기 자동 쉬기: 어제까지 흐름이 과열이면 새로 사지
   assert.equal(restOf('dip-avg', {}, { vsMa: -12, ret20: -8 }, -0.5).rest, false); // 크게 빠진 뒤는 오히려 잘 맞아서 사요
   assert.equal(restOf('dip-avg', {}, null, -0.5).rest, false); // 흐름을 모르면 평소대로
   assert.equal(restOf('dip-avg', { dipAvgDays: 'all' }, hot, -0.5).rest, false);
-  assert.equal(restOf('dip-solo', {}, hot, -0.5).rest, false); // 다른 전략엔 영향 없음
+  assert.equal(restOf('dip-solo', { calmRest: 'all' }, hot, -0.5).rest, false); // 다른 전략엔 영향 없음
   assert.match(avgRestOf(hot, 0).why, /과열/);
   const t = bearTrendOf(Array.from({ length: 70 }, (_, i) => 100 + i)); // 엔진이 하루 한 번 저장하는 값에 10일 흐름도 있어요
   assert.ok(typeof t.ret10 === 'number' && typeof t.vsMa === 'number');

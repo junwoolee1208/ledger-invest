@@ -43,7 +43,7 @@ test('같은 등락률에서 자동매매가 사면 백테스트도 산다', () 
     for (let chg = -8; chg <= 8; chg += 0.25) {
       const price = 100000 * (1 + chg / 100);
       const { data, day } = makeDay({ 0: () => price }, { base: 100000 });
-      const sim = simulateStrategy(id, data, [day], { recordBuys: true });
+      const sim = simulateStrategy(id, data, [day], { recordBuys: true, calmRest: 'all' });
       const real = def.shouldBuy({ symbol: FIXED_UNIVERSE[0].symbol }, { price, changePct: chg }, {});
       assert.equal(sim.buyLog.some((b) => b.symbol === FIXED_UNIVERSE[0].symbol), real, `${id} ${chg}%`);
     }

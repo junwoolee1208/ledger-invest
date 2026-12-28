@@ -85,11 +85,30 @@ export const TREND_REST_IDS = ['selective', 'breakout', 'momentum'];
 export const TREND_REST = ['auto', 'all']; // 설정 cfg.trendRest: auto 쉬기(기본) / all 매일
 export const trendRestOf = (cfg) => (cfg && cfg.trendRest === 'all' ? 'all' : 'auto');
 
+// 보통 시장에 쉬는 전략(2026-12-28 사용자 아이디어: 급등·급락한 특수한 시장과 보통 시장을 나눠 전략을 쓰기).
+// 코스피200이 최근 20거래일에 ±8% 안에서 움직였으면 "보통"이에요. 2018~2025년엔 날의 86~91%가 보통이었는데 최근 15개월은 38%뿐이라,
+// 최근에 좋아 보인 전략은 특수한 시장에 맞춰진 것이었어요. 보통 시장엔 급락 평단 낮추기·진화형만 새로 사게 했더니
+// 함께 쓰는 지갑의 가장 큰 낙폭이 2018~2020 -37→-22%, 2021~2022 -31→-9%, 2023~2025.8 -26→-18%, 최근 -17→-15%로 줄었어요(나쁜 쪽 계산).
+// 더 버는 규칙은 아니에요: 최근 수익은 +108→+101%로 조금 줄고, 좋은 쪽 계산으론 2018~2020·2023~2025.8에도 덜 벌었어요. 기준을 6·10·12%로 바꿔도 비슷해요.
+// 시험에 없던 전략(52주 신고가·단계별 저점 매수·미국)과 폭락 보험(인버스)은 그대로 둬요.
+export const CALM_REST_IDS = ['selective', 'breakout', 'momentum', 'dip-solo', 'crash-rebound'];
+export const CALM = { movePct: 8 }; // 최근 20거래일(_bear.js BEAR_TREND.retDays) 등락이 이보다 크면 급등·급락
+export const CALM_REST = ['auto', 'all']; // 설정 cfg.calmRest: auto 쉬기(기본) / all 매일
+export const calmRestOf = (cfg) => (cfg && cfg.calmRest === 'all' ? 'all' : 'auto');
+// 지금 시장: hot 급등 / crash 급락 / calm 보통 / null 모름. trend는 어제 종가까지 본 값(_bear.js bearTrendOf)
+export function marketMoodOf(trend) {
+  if (!trend || typeof trend.ret20 !== 'number') return null;
+  return trend.ret20 >= CALM.movePct ? 'hot' : trend.ret20 <= -CALM.movePct ? 'crash' : 'calm';
+}
+
 // 오늘 새로 사지 않고 쉬는지(시장 필터와 별개). 이미 산 종목의 더 사기·팔기는 그대로 해요.
 export function restOf(id, cfg, trend, idxChg) {
   if (id === 'dip-avg' && dipAvgDaysOf(cfg) === 'auto') return avgRestOf(trend, idxChg);
   if (TREND_REST_IDS.includes(id) && trendRestOf(cfg) === 'auto' && trend && typeof trend.vsMa === 'number' && trend.vsMa < 0) {
     return { rest: true, kind: 'below', why: `코스피200이 60일 평균보다 ${trend.vsMa}% 아래라 쉬어요` };
+  }
+  if (CALM_REST_IDS.includes(id) && calmRestOf(cfg) === 'auto' && marketMoodOf(trend) === 'calm') {
+    return { rest: true, kind: 'calm', why: `보통 시장(최근 20거래일 ${trend.ret20 >= 0 ? '+' : ''}${trend.ret20}%)이라 쉬어요` };
   }
   return { rest: false };
 }

@@ -540,7 +540,7 @@ function* strategySteps(id, data, dates, opts) {
   const costs = tickMode ? Object.assign({}, baseCosts, { kr: Object.assign({}, baseCosts.kr, { slippagePct: 0 }) }) : baseCosts;
   const startCash = opts.startingCash || 10_000_000;
   const prof = strategyProfile(id, opts);
-  const restCfg = { dipAvgDays: opts.dipAvgDays, dipAvgDropOnly: opts.dipAvgDropOnly, trendRest: opts.trendRest }; // 급락 평단 낮추기 "사는 날" 설정
+  const restCfg = { dipAvgDays: opts.dipAvgDays, dipAvgDropOnly: opts.dipAvgDropOnly, trendRest: opts.trendRest, calmRest: opts.calmRest }; // 전략별 "사는 날" 설정
   const m = opts.method || (rule ? rule.method : methodOf(id, opts.methods));
   const risk = prof.risk;
   const pathMode = opts.pathMode === 'optimistic' ? 'optimistic' : 'conservative';

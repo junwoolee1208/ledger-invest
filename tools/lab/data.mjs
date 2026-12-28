@@ -84,7 +84,13 @@ async function fillFromSite(min) {
   return extra.days;
 }
 
-// 반환: { bars(일봉으로 합친 값), idx(지수), min(5분봉) }
+// 반환: { bars(일봉으로 합친 값), idx(지수), min(5분봉), trendRows(시장 흐름용 코스피200 일봉) }
+// 시장 흐름: idx는 토스 코스피(200 아님)라 20거래일 등락이 코스피200과 1~2%p 달라요. 자동매매는 코스피200으로 급등·급락·보통을 나누니
+// 흐름만은 코스피200(KODEX 200) 일봉으로 계산해요. 이걸 안 했더니 최근 수익이 99%가 아니라 81%로 나왔어요(2026-12-28).
+export function withK200Trend(data, trendRows, bearTrendSeries) {
+  data.bearTrendByDate = new Map([...(data.bearTrendByDate || []), ...bearTrendSeries(trendRows || [])]); // 일봉이 아직 없는 날만 코스피로 대신
+  return data;
+}
 export async function loadRecent({ offline } = {}) {
   const min = loadToss();
   const extra = offline ? readJson(new URL('extra5.json', LAB_DIR), { days: {} }).days : await fillFromSite(min);
@@ -108,7 +114,7 @@ export async function loadRecent({ offline } = {}) {
   for (const s of Object.keys(min)) bars[s] = Object.keys(min[s]).sort().map((d) => toDaily(d, min[s][d]));
   const idx = bars.KOSPI || [];
   delete bars.KOSPI;
-  return { bars, idx, min }; // 계산 준비(prepareData)는 시험대가 고른 계산 코드로 해요(사본 시험 때문에)
+  return { bars, idx, min, trendRows: daily.IDX || [] }; // 계산 준비(prepareData)는 시험대가 고른 계산 코드로 해요(사본 시험 때문에)
 }
 
 // ---- 일봉(2017년~) ----

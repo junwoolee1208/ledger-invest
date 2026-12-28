@@ -1086,6 +1086,21 @@
         <div id="atNewsCompare" style="font-size:12.5px; color:var(--muted); margin-top:8px;"></div>
       </div>
       <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
+        <div style="font-size:13px; font-weight:600; margin-bottom:4px;">보통 시장에 쉬는 전략(신중한 선별·강한 돌파·모멘텀·혼자 급락 매수·급락장 반등)</div>
+        <details class="more"><summary>자세히 보기</summary><div class="more-body">
+          <p><b>자동</b>: 코스피200이 최근 20거래일 동안 8% 넘게 오르거나 내렸을 때만 새로 사요. 보통 시장엔 급락 평단 낮추기·진화형 위주로 사요. 과거에 크게 잃는 폭이 줄었지만, 더 버는지는 확실하지 않아요. 이미 산 종목은 규칙대로 팔아요.</p>
+        </div></details>
+        <div class="stat-grid">
+          <div class="stat">
+            <div class="k">사는 날</div>
+            <select id="atCalmRest" style="width:100%; margin-top:4px;">
+              <option value="auto">자동(보통 시장엔 쉬기)</option>
+              <option value="all">매일</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--line); padding-top:14px; margin-bottom:16px;">
         <div style="font-size:13px; font-weight:600; margin-bottom:4px;">오르면 사는 전략(신중한 선별·강한 돌파·모멘텀)</div>
         <details class="more"><summary>자세히 보기</summary><div class="more-body">
           <p><b>자동</b>: 코스피200이 60일 평균보다 낮으면 새로 사지 않아요. 이미 산 종목은 규칙대로 팔아요.</p>
@@ -3915,13 +3930,13 @@
   // 전략 설명 — easy: 한 줄 설명(중학생도 알 수 있게), detail: "자세히 보기"에 나오는 긴 설명, tag: 카드 이름 옆 꼬리표
   var AT_STRATEGY_DEFS = [
     { id:'momentum', horizon:'swing', name:'모멘텀(추세 추종)', tag:'스윙',
-      easy:'오늘 많이 오르고 있는 주식을 따라 사요. 코스피200이 60일 평균 아래면 쉬어요.',
+      easy:'오늘 많이 오르고 있는 주식을 따라 사요. 코스피200이 60일 평균 아래면 쉬어요. 급등·급락 시장에서만 사요.',
       detail:'"오르는 주식은 계속 오르는 경향이 있다"는 생각으로 사는 전략이에요. 고정 50종목 중 어제보다 1% 이상 오르면 사요. 한 번에 2.5%(처음엔 그 절반)만 사고 보유 한도는 15%예요. 한 주가 그보다 비싼 종목은 건너뛰어요. 며칠씩 갖고 있을 수 있어요(최대 20거래일). 하락장이거나 코스피200이 약한 날(-1% 아래, 시가 아래)은 새로 사지 않아요. 처음 방법은 "오르면 한 번 더 사고, 가장 높았던 가격에서 5% 밀리면 팔기"예요.' },
     { id:'pullback', horizon:'swing', name:'눌림목(과열 회피)', tag:'스윙',
       easy:'조금만(0~2%) 오른 주식을 사요. 너무 많이 오른 건 피해요.',
       detail:'이미 크게 오른 주식은 다시 떨어질 위험이 커요. 그래서 이제 막 천천히 오르기 시작한(어제보다 0~2%) 주식을 골라요.' },
     { id:'breakout', horizon:'swing', name:'강한 돌파', tag:'스윙',
-      easy:'아주 힘있게(4% 이상) 오르는 주식만 사서, 틀리면 빨리 팔고 맞으면 오래 태워요. 코스피200이 60일 평균 아래면 쉬어요.',
+      easy:'아주 힘있게(4% 이상) 오르는 주식만 사서, 틀리면 빨리 팔고 맞으면 오래 태워요. 코스피200이 60일 평균 아래면 쉬어요. 급등·급락 시장에서만 사요.',
       detail:'고정 50종목이 어제보다 4% 이상 오를 때만 사요. -3%에서 빨리 손절하고, +15%까지 기다려요.' },
     { id:'reversal', horizon:'swing', name:'역추세(저가 반등)', tag:'스윙',
       easy:'조금 떨어진(-2~-6%) 주식이 다시 오를 걸 노려요.',
@@ -3930,7 +3945,7 @@
       easy:'조건을 낮춰 자주 사고, 조금만 오르거나 내려도 바로 팔아요.',
       detail:'고정 50종목이 어제보다 0.5%만 올라도 사요. 손절·익절 폭을 아주 좁게 잡아 빠르게 치고 빠져요. 15:00 뒤에는 새로 사지 않고, 15:10이 되면 남은 주식을 모두 팔아요. 국내 주식만 해요.' },
     { id:'selective', horizon:'swing', name:'신중한 선별(엄격)', tag:'스윙',
-      easy:'크게 오르는 종목만 골라 가끔 사요. 코스피200이 60일 평균 아래면 쉬어요.',
+      easy:'크게 오르는 종목만 골라 가끔 사요. 코스피200이 60일 평균 아래면 쉬어요. 급등·급락 시장에서만 사요.',
       detail:'고정 50종목이 어제보다 2.5% 이상 오를 때만 사요. 한 번에 가진 돈의 일부(4%)만 사고, -4%에서 손절·+15%에서 익절해요. 다른 전략이 쓸 돈을 남기려고 보유 한도는 15%예요.' },
     { id:'wideswing', horizon:'swing', name:'광폭 스윙(길게 보유)', tag:'스윙',
       easy:'모멘텀처럼 사지만, 오르내림을 크게 참고 오래 갖고 있어요.',
@@ -3981,11 +3996,11 @@
       rules:'어제 -5% 넘게 하락한 종목 · 손절 4% · 최대 5거래일',
       detail:'하루 단위로만 보지 않는 전략이에요. 어제 -5% 넘게 빠진 종목이 오늘 09:30 뒤에 시가 위에 있고, 오늘 가장 낮았던 가격보다 1% 위에서 버티면 사요. 오늘도 -3% 넘게 빠져 있으면 사지 않아요. 떨어진 다음에 사니까, 사기 전 밤사이 급락은 피해요. 반등하면 반을 팔고 나머지는 가장 높았던 가격에서 3% 밀리면 팔아요. 최대 5거래일 갖고 있어요.' },
     { id:'dip-solo', horizon:'swing', name:'혼자 급락 매수', tag:'스윙',
-      easy:'시장은 괜찮은데 혼자 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요.',
+      easy:'시장은 괜찮은데 혼자 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요. 급등·급락 시장에서만 사요.',
       rules:'오늘 -5% 넘게 하락 + 코스피200 -1% 위 · 손절 5% · 익절 5% · 비중 6%',
       detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -1% 아래면 쉬어요. 5% 오르거나 내리면 팔고, 다음 날까지 안 팔리면 그다음 날 아침에 팔아요.' },
     { id:'crash-rebound', horizon:'swing', bear:true, name:'급락장 반등', tag:'하락장',
-      easy:'시장 전체가 무너진 날 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요.',
+      easy:'시장 전체가 무너진 날 크게 빠진 종목을 오후 3시에 사서, 다음 날 반등하면 팔아요. 급등·급락 시장에서만 사요.',
       rules:'오늘 -5% 넘게 하락 + 코스피200 -3% 아래 · 손절 5% · 익절 5% · 비중 6%',
       detail:'15:00~15:15에 어제보다 5% 넘게 빠진 종목을 최대 5개 사요. 코스피200이 -3%보다 덜 빠진 날은 쉬어요. 파는 방법은 "혼자 급락 매수"와 같아요. 급락한 날 15시에 절반을 미리 파는 공통 안전장치는 이 전략에서만 꺼 뒀어요.' },
     { id:'new-high', horizon:'swing', name:'52주 신고가', tag:'스윙',
@@ -4006,17 +4021,17 @@
   // 규칙을 바꾸면 tests/strategy-text.test.mjs가 실패해요 → 다시 시험해서 여기와 설명을 고쳐요.
   var AT_TEST_INFO = { from:'2025-09-24', mid:'2026-05-01', to:'2026-12-18', kospi:65.7, oldSpan:'2018-04~2025-08' };
   var AT_TESTS = {
-    selective:{ recent:[2.6,-2.9,2.9,-0.4], old:[-8.4,-11.6], market:'오르는 시장에서 벌어요. 약한 시장에선 손해라 쉬어요.' },
-    breakout:{ recent:[15.4,-3.6,13.4,1.2], market:'오르는 시장에서 벌어요. 약한 시장에선 손해라 쉬어요.' },
-    momentum:{ recent:[1.6,-2.5,3.2,-1.4], old:[7.8,-2.9], market:'오르는 시장에서 벌어요. 약한 시장에선 쉬어요.' },
+    selective:{ recent:[7.2,-2.6,6.9,-0.5], old:[-0.4,-3.6], market:'크게 오르는 시장에서 벌어요. 보통 시장과 약한 시장에선 손해라 쉬어요.' },
+    breakout:{ recent:[10.9,-3,9.8,-0.1], old:[-22.7,-22.9], market:'최근 급등한 시장에서 벌었어요. 보통 시장과 약한 시장에선 손해라 쉬어요. 예전엔 급등한 시장에서도 손해였어요.' },
+    momentum:{ recent:[1.8,-1.9,3.1,-1.1], old:[-0.3,-2.4], market:'오르는 시장에서 조금 벌어요. 보통 시장과 약한 시장에선 쉬어요.' },
     pullback:{ recent:[8.3,-5.4,11.6,-1.3], old:[-4.5,-17.2], market:'오르는 시장에서 벌고, 최근처럼 내리는 시장에선 손해였어요.' },
     wideswing:{ recent:[15.3,-6.7,17.4,-4.3], old:[17,-15.4], market:'오르는 시장에서 벌고, 최근처럼 내리는 시장에선 손해였어요.' },
     reversal:{ recent:[-5.5,-8.5,-3.3,-3], old:[1.6,-15.4], market:'최근엔 오르는 시장과 내리는 시장 모두 손해였어요.' },
     evolved:{ recent:[19.2,-9.7,12.4,5.2], old:[127.2,-16], oldSpan:'2020~2026년, 해마다 그 전 기록만 보고 고르기', market:'오르는 시장에선 강한 종목, 내리는 시장에선 급락한 종목을 사서 양쪽을 노려요. 2022년처럼 오래 내리면 조금 손해였어요.' },
     'dip-avg':{ recent:[70.1,-15,29.4,35.1], old:[15.1,-35.3], market:'시장 전체가 크게 빠졌다가 되돌아올 때 가장 많이 벌어요. 과열기와 조금씩 내려가는 시기엔 손해라 쉬어요. 2020년 폭락처럼 계속 빠지면 크게 잃어요.' },
     'new-high':{ recent:[10.9,-4,11.6,-0.1], old:[30.7,-5.2], market:'오르는 시장, 특히 몇몇 종목이 크게 치고 나갈 때 벌어요. 옆으로 기거나 내리는 시장에선 살 종목이 줄고 조금씩 잃어요. 이익의 대부분이 몇 종목에서 나왔어요.', note:'하루 가격으로 잰 값이고, 해마다 그 전에 거래가 많던 50종목으로 시험했어요.' },
-    'dip-solo':{ recent:[7.4,-2.2,3,3.5], old:[-10.8,-5.9], market:'시장은 버티는데 한 종목만 빠진 날에만 사요. 최근엔 벌었지만 예전 기간엔 손해였어요.' },
-    'crash-rebound':{ recent:[-0.1,-6.5,4.5,-4.6], old:[1,-4.6], market:'급락 다음 날 바로 되돌아오면 벌고, 며칠 더 빠지면 손해예요.' },
+    'dip-solo':{ recent:[4.8,-3.2,1.4,3.3], old:[-1.9,-2.6], market:'최근 한 달 크게 움직인 시장에서, 한 종목만 빠진 날에 사요. 보통 시장에선 손해가 많아 쉬어요. 예전 기간엔 조금 손해였어요.' },
+    'crash-rebound':{ recent:[2.6,-3.4,3.7,-1.2], old:[-0.2,-4.6], market:'급락 다음 날 바로 되돌아오면 벌고, 며칠 더 빠지면 손해예요.' },
     'staged-dip':{ recent:[13.2,-5.2,3.7,8.1], old:[-69.3,-32], market:'최근에만 벌었고, 예전엔 어느 시장에서도 손해였어요.' },
     'dip-nextday':{ recent:[0.9,-7.5,6,-3.5], old:[-16.3,-10.1], market:'오르는 시장에서만 조금 벌었어요.' },
     inverse:{ recent:[-8.2,-9.2,-1.4,-6.9], old:[3,-4], market:'2020년처럼 한 번에 길게 무너질 때 벌어요. 최근처럼 떨어졌다 금방 되돌아오면 손해예요.' },
@@ -4338,6 +4353,7 @@
     }
     var learnLine = (!s.enabled && !s.hidden) ? atOffLine(s)
       : s.locked ? '<span style="color:var(--muted);">🔒 시험한 숫자로 고정 · AI 자동조정 안 함</span>' : atLearningLine(s);
+    if(s.enabled && s.resting) rules += '<div class="st-trend">⏸ '+escapeHtml(s.resting)+'</div>'; // 켜져 있는데 새로 안 사는 이유
     if(s.id === 'inverse') rules += atTrendLine(s.bearTrend);
     if(s.id === 'us-index') rules += atUsIndexLine(s.usIndex);
     if(s.id === 'us-strong') rules += atUsStrongLine(s.usStrong);
@@ -4730,6 +4746,7 @@
       document.getElementById('atNewsMode').value = ['record','on','off'].indexOf(cfg.newsMode) >= 0 ? cfg.newsMode : 'record';
       document.getElementById('atDipAvgDays').value = ['auto','all','drop'].indexOf(cfg.dipAvgDays) >= 0 ? cfg.dipAvgDays : (cfg.dipAvgDropOnly ? 'drop' : 'auto');
       document.getElementById('atTrendRest').value = cfg.trendRest === 'all' ? 'all' : 'auto';
+      document.getElementById('atCalmRest').value = cfg.calmRest === 'all' ? 'all' : 'auto';
       loadNewsCompare();
       atLoaded = true;
     }).catch(function(e){ console.error('auto-trade config load failed', e); });
@@ -6229,7 +6246,8 @@
       adjustIntervalHours: Number(document.getElementById('atAdjustInterval').value) || 24,
       newsMode: document.getElementById('atNewsMode').value,
       dipAvgDays: document.getElementById('atDipAvgDays').value,
-      trendRest: document.getElementById('atTrendRest').value
+      trendRest: document.getElementById('atTrendRest').value,
+      calmRest: document.getElementById('atCalmRest').value
     };
     msg.textContent = '저장 중…';
     msg.style.color = 'var(--muted)';

@@ -118,9 +118,23 @@ test('오르면 사는 전략: 코스피200이 60일 평균 아래면 새로 사
   for (const [vsMa, n] of [[-8.6, 0], [3, 1]]) {
     reset(); index = 0.5; prices[A] = 3;
     setOn({ selective: true });
-    store.set('autotrade:bear-trend', JSON.stringify({ date: '2026-12-21', on: false, vsMa, ret10: 1, ret20: 1 }));
+    store.set('autotrade:bear-trend', JSON.stringify({ date: '2026-12-21', on: false, vsMa, ret10: 1, ret20: 9 }));
     assert.equal((await run('2026-12-21T10:00')).length, n);
   }
+  prices[A] = 0;
+});
+
+test('보통 시장: 다섯 전략은 새로 사지 않고, 이미 산 종목은 팔고, 급등이면 다시 산다', async () => {
+  const trend = (date, ret20) => store.set('autotrade:bear-trend', JSON.stringify({ date, on: false, vsMa: 3, ret10: 1, ret20 }));
+  for (const [id, idx, chg, at] of [['selective', 0.5, 3, '10:00'], ['breakout', 0.5, 5, '10:00'], ['momentum', 0.5, 3, '10:00'], ['dip-solo', -0.5, -6, '15:01'], ['crash-rebound', -4, -6, '15:01']]) {
+    for (const [ret20, n] of [[3.8, 0], [9, 1], [-9, 1]]) {
+      reset(); index = idx; prices[A] = chg; setOn({ [id]: true }); trend('2026-12-29', ret20);
+      assert.equal((await run('2026-12-29T' + at)).length, n, `${id} ${ret20}`);
+    }
+  }
+  // 급락 시장에서 산 종목은 다음 날 보통 시장이 되어도 규칙대로 팔아요
+  index = 0; prices[A] = -1; trend('2026-12-30', 2);
+  assert.deepEqual(await run('2026-12-30T10:00'), [`crash-rebound TAKE_PROFIT ${A}`]);
   prices[A] = 0;
 });
 
@@ -160,7 +174,7 @@ test('실행이 중간에 끊겨도 매도 기록이 사라지지 않고, 두 �
 test('한 번 살 돈보다 한 주가 비싸면 건너뛴다(정한 비중을 넘겨 사지 않음)', async () => {
   for (const [id, price, want] of [['momentum', 2_000_000, 0], ['momentum', 100_000, 1], ['selective', 2_000_000, 0]]) {
     reset(); index = 0.5; prices[A] = 3; base = price; setOn({ [id]: true });
-    store.set('autotrade:bear-trend', JSON.stringify({ date: '2026-12-21', on: false, vsMa: 3, ret10: 1, ret20: 1 }));
+    store.set('autotrade:bear-trend', JSON.stringify({ date: '2026-12-21', on: false, vsMa: 3, ret10: 1, ret20: 9 }));
     await run('2026-12-21T10:00');
     const held = JSON.parse(store.get(keysFor(id, 'KR').positionsKey) || '{}')[A];
     assert.equal(held ? held.qty : 0, want, id);

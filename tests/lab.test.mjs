@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { combos, neighborsOf, gridNeighbors, splitRecent, shiftedStarts, yearUniverse, randomBaseline, verdict, skillLabel } from '../tools/lab/checks.mjs';
+import { withK200Trend } from '../tools/lab/data.mjs';
 import { prepareData, simulateStrategy } from '../api/_strategy-sim.js';
 import { FIXED_UNIVERSE, INVERSE_ETF } from '../api/_universe.js';
 
@@ -79,6 +80,12 @@ FIXED_UNIVERSE.map((u) => u.symbol).concat([INVERSE_ETF.symbol]).forEach((s, i) 
 });
 dates.forEach((date, k) => { const c = 100 + Math.sin(k / 3) * 4; index.push({ date, open: c, high: c + 1, low: c - 1, close: 100 + Math.sin((k + 1) / 3) * 4 }); });
 const data = prepareData(bars, index), period = dates.slice(40);
+
+test('시험대의 시장 흐름은 코스피가 아니라 코스피200으로 계산한다', () => { // 코스피로 계산해서 급등한 날을 보통으로 잘못 나눈 적이 있어요(2026-12-28)
+  const x = { bearTrendByDate: new Map([['1', { ret20: 7 }], ['9', { ret20: 1 }]]) };
+  const out = withK200Trend(x, [{ date: '1', close: 1 }], (rows) => new Map(rows.map((r) => [r.date, { ret20: 9 }])));
+  assert.deepEqual([out.bearTrendByDate.get('1').ret20, out.bearTrendByDate.get('9').ret20], [9, 1]);
+});
 
 test('백테스트 시험용 옵션: universeOf로 고를 수 있는 종목을 날마다 바꾸고, keepTrades:all이면 매매를 전부 준다', () => {
   const opts = { dipAvgDays: 'all', trendRest: 'all' };

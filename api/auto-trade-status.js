@@ -58,7 +58,7 @@ import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod
 import { EVENING_KEY, eveningDue, runEvening, fetchEveningQuote, eveningSummary } from './_evening.js'; // 저녁 가격 기록(매매엔 안 씀)
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
 import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
-import { clipRisk, DIP_AVG_DAYS, dipAvgDaysOf, TREND_REST, trendRestOf } from './_entryrules.js';
+import { clipRisk, DIP_AVG_DAYS, dipAvgDaysOf, TREND_REST, trendRestOf, CALM_REST, calmRestOf, restOf } from './_entryrules.js';
 import { MATCH_KEY, addMatchDay, comparableRows, compareRow, judgeMatch } from './_match.js'; // 실제와 백테스트 비교(매일 밤)
 import {
   FIXED_UNIVERSE, INVERSE_ETF, UNIVERSE_CHOSEN_AT, UNIVERSE_RULE, UNIVERSE_REVIEW_KEY, universeReviewState, fetchUniverseStats
@@ -177,6 +177,7 @@ async function handleConfig(req, res) {
       newsMode: NEWS_MODES.includes(body.newsMode) ? body.newsMode : newsModeOf(prev),
       // 급락 평단 낮추기 "사는 날"(auto 과열기엔 쉬기 / all 매일 / drop 시장 -2% 넘게 빠진 날만). 요청에 없으면 이어받아요.
       trendRest: TREND_REST.includes(body.trendRest) ? body.trendRest : trendRestOf(prev),
+      calmRest: CALM_REST.includes(body.calmRest) ? body.calmRest : calmRestOf(prev), // 보통 시장에 쉬기(auto) / 매일(all)
       dipAvgDays: DIP_AVG_DAYS.includes(body.dipAvgDays) ? body.dipAvgDays : dipAvgDaysOf(prev),
       strategies: STRATEGY_IDS.reduce((acc, id) => {
         acc[id] = strategiesIn[id] !== false;
@@ -309,7 +310,9 @@ async function buildStrategyList() {
       const off = enabledMap[id] === false
         ? (byLineup ? { by: 'lineup', date: LINEUP_DATE } : own || { by: 'manual', date: null })
         : null;
-      return { id, name: STRATEGY_NAMES[id], kind, horizon: horizonOf(id), bear: BEAR_IDS.includes(id), enabled: enabledMap[id] !== false, hidden: hidden.includes(id), risk, daytrade, learning: learningOf(id), off,
+      // 지금 새로 사기를 쉬는 이유(어제 종가 기준). 켜져 있는데 왜 안 사는지 카드에서 바로 보이게 해요.
+      const rest = enabledMap[id] !== false ? restOf(id, cfg, bearTrend, null) : { rest: false };
+      return { id, name: STRATEGY_NAMES[id], kind, resting: rest.rest ? rest.why : null, horizon: horizonOf(id), bear: BEAR_IDS.includes(id), enabled: enabledMap[id] !== false, hidden: hidden.includes(id), risk, daytrade, learning: learningOf(id), off,
         locked: NO_AUTO_ADJUST_IDS.includes(id), ...(id === 'inverse' ? { bearTrend } : {}),
         method, methodText: method ? describeMethod(method) : null,
         ...(id === 'longterm' ? { longterm } : {}), ...(id === US_INDEX_ID ? { usIndex } : {}), ...(id === US_STRONG_ID ? { usStrong } : {}) };

@@ -29,7 +29,7 @@ import { normalizeRule, describeRule } from './_rules.js';
 import { strategyEnabled, keysFor, STRATEGY_IDS, OWN_SETTINGS_IDS, WEIGHT_BASED_IDS } from './_strategies.js';
 import { startOfDay } from './_match.js'; // 실제와 맞춰보기: 그날 아침 계좌 되돌리기
 import { fetchIndexDaily } from './_bear.js';
-import { dipAvgDaysOf, trendRestOf } from './_entryrules.js'; // 급락 평단 낮추기 "사는 날" 설정을 백테스트에도 똑같이
+import { dipAvgDaysOf, trendRestOf, calmRestOf } from './_entryrules.js'; // 급락 평단 낮추기 "사는 날" 설정을 백테스트에도 똑같이
 import {
   MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY,
   validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX, tapeQuoteFn
@@ -700,7 +700,7 @@ async function loadSimInputs() {
   return {
     bars, indexRows, missing, barsClosed: (day) => oldest >= Date.parse(day + 'T15:40:00+09:00'), customs: Array.isArray(customs) ? customs : [],
     opts: {
-      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDays: dipAvgDaysOf(cfg), trendRest: trendRestOf(cfg)
+      costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDays: dipAvgDaysOf(cfg), trendRest: trendRestOf(cfg), calmRest: calmRestOf(cfg)
     }
   };
 }

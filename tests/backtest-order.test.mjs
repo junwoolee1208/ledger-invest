@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { simulateStrategy } from '../api/_strategy-sim.js';
 import { makeDay, symOf } from './make-day.mjs';
 
-const run = (paths, opt, more) => { const { data, day } = makeDay(paths, opt); return simulateStrategy('selective', data, [day], { recordBuys: true, keepTrades: true, ...more }); };
+const run = (paths, opt, more) => { const { data, day } = makeDay(paths, opt); return simulateStrategy('selective', data, [day], { recordBuys: true, keepTrades: true, calmRest: 'all', ...more }); };
 const at = (minute, v) => (t) => (t >= minute ? v : 100); // 그 시각부터 가격이 v
 
 test('목록 순서가 아니라 먼저 조건에 닿은 종목부터 산다', () => {
@@ -41,9 +41,9 @@ test('지수 분봉이 없어 ETF로 대신할 땐 진짜 코스피200의 시가
   // ETF는 100.2에서 시작했지만 진짜 지수의 시가는 100: 지금 100.1이면 "시가보다 위"라서 사야 해요(2026-12-04 문제).
   const { data, day } = makeDay({ 0: at(600, 104), idx: (t) => (t < 545 ? 100.2 : 100.1) });
   data.maps['069500'] = new Map([[day, { open: 100.2, prevClose: 100 }]]);
-  assert.equal(simulateStrategy('selective', data, [day], { recordBuys: true }).buyLog.length, 1);
+  assert.equal(simulateStrategy('selective', data, [day], { recordBuys: true, calmRest: 'all' }).buyLog.length, 1);
   delete data.maps['069500'];
-  assert.equal(simulateStrategy('selective', data, [day], { recordBuys: true }).buyLog.length, 0); // 바로잡지 않으면 못 사요
+  assert.equal(simulateStrategy('selective', data, [day], { recordBuys: true, calmRest: 'all' }).buyLog.length, 0); // 바로잡지 않으면 못 사요
 });
 test('들고 있던 종목과 남은 돈에서 시작할 수 있다(맞춰보기용)', () => {
   const held = { qty: 10, costBasis: 1000, avgPrice: 100, firstPrice: 100, peak: 100, tranches: 1, adds: 0, entryDate: '20260820' };

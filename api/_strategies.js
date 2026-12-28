@@ -48,9 +48,10 @@ export const LINEUP_DEFAULTS = {
   pullback: false, reversal: false, wideswing: false, 'regime-adaptive': false, longterm: false
 };
 // 나중에 더한 전략이 처음 매매할 수 있는 날. 합격 기준표·밤 비교가 있지도 않던 날을 "안 샀다"고 세지 않게 해요.
-export const STRATEGY_SINCE = { 'dip-solo': '2026-12-14', 'crash-rebound': '2026-12-14', 'dip-avg': '2026-12-14',
+export const STRATEGY_SINCE = { 'dip-solo': '2026-12-29', 'crash-rebound': '2026-12-29', 'dip-avg': '2026-12-14',
   'staged-dip': '2026-12-21', evolved: '2026-12-21', // 규칙을 통째로 바꿔서 이날부터 새로 세요
-  selective: '2026-12-21', breakout: '2026-12-21', momentum: '2026-12-21', inverse: '2026-12-23', 'new-high': '2026-12-24' }; // 코스피200이 60일 평균 아래면 쉬기(TREND_REST_IDS)를 더한 날
+  selective: '2026-12-29', breakout: '2026-12-29', momentum: '2026-12-29', // 보통 시장에 쉬기(_entryrules.js CALM_REST_IDS)를 더한 날
+  inverse: '2026-12-23', 'new-high': '2026-12-24' };
 // 꺼진 전략이 들고 있던 주식을 정리해야 하는 목록 { lineup, ids } — 엔진(auto-trade-check.js)이 정리하고, 끄기 버튼이 더해요.
 export const CLOSE_PENDING_KEY = 'autotrade:close-pending';
 export function enabledMapOf(cfg) {

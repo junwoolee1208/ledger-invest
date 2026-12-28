@@ -2,7 +2,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { loadRecent, loadDailyBars } from './data.mjs';
+import { loadRecent, loadDailyBars, withK200Trend } from './data.mjs';
 import { splitRecent, shiftedStarts, yearUniverse, randomBaseline, r2 } from './checks.mjs';
 
 const { spec } = workerData;
@@ -14,6 +14,7 @@ const MT = await import(API + '_methods.js');
 const CO = await import(API + '_costs.js');
 const CY = await import(API + '_cycle.js');
 const U = await import(API + '_universe.js');
+const BR = await import(API + '_bear.js');
 const FIXED = U.FIXED_UNIVERSE.map((u) => u.symbol);
 const COST = CO.buyCostPct(CO.DEFAULT_COSTS, 'KR') + CO.sellCostPct(CO.DEFAULT_COSTS, 'KR');
 const id = spec.strategy;
@@ -22,7 +23,7 @@ const id = spec.strategy;
 let R = null, D = null;
 if (!spec.noRecent) {
   const x = await loadRecent({ offline: true });
-  const data = S.prepareData(x.bars, x.idx);
+  const data = withK200Trend(S.prepareData(x.bars, x.idx), x.trendRows, BR.bearTrendSeries);
   data.minute = { size: 1, has: (s, d) => !!(x.min[s] && x.min[s][d]), get: (s, d) => (x.min[s] && x.min[s][d]) || null };
   R = { data, min: x.min, parts: splitRecent(data.allDates, spec.warm, spec.holdout) };
 }

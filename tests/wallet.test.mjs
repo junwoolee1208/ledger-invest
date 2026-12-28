@@ -62,7 +62,7 @@ const data = prepareData(bars, index), period = dates.slice(40);
 
 test('백테스트: 전략 하나만 함께 쓰기로 돌리면 혼자 돌린 것과 똑같다', () => {
   for (const id of ['dip-avg', 'momentum']) {
-    const solo = simulateStrategy(id, data, period, { dipAvgDays: 'all', trendRest: 'all' }), t = simulateTogether([id], data, period, { dipAvgDays: 'all', trendRest: 'all' });
+    const solo = simulateStrategy(id, data, period, { dipAvgDays: 'all', trendRest: 'all', calmRest: 'all' }), t = simulateTogether([id], data, period, { dipAvgDays: 'all', trendRest: 'all', calmRest: 'all' });
     assert.ok(solo.buys > 0, id + '가 한 번은 사야 시험이 돼요');
     assert.equal(t.results[0].finalEquity, solo.finalEquity); assert.equal(t.total.finalEquity, solo.finalEquity); assert.equal(t.results[0].buys, solo.buys);
   }
@@ -70,7 +70,7 @@ test('백테스트: 전략 하나만 함께 쓰기로 돌리면 혼자 돌린 �
 
 test('백테스트: 함께 쓰면 주식에 든 돈이 지갑을 넘지 않고, 전략마다 번 돈의 합이 지갑과 같다', () => {
   const ids = ['dip-avg', 'dip-solo', 'crash-rebound', 'momentum', 'selective', 'staged-dip'];
-  const t = simulateTogether(ids, data, period, { dipAvgDays: 'all', trendRest: 'all', startingCash: 10_000_000, otherCash: [4_000_000] }); // 다른 전략이 600만원을 쓰는 중
+  const t = simulateTogether(ids, data, period, { dipAvgDays: 'all', trendRest: 'all', calmRest: 'all', startingCash: 10_000_000, otherCash: [4_000_000] }); // 다른 전략이 600만원을 쓰는 중
   const sum = t.results.reduce((s, r) => s + r.profit, 0);
   assert.ok(Math.abs(sum - t.total.profit) < 10);
   assert.ok(t.total.shortBuys > 0, '돈이 모자란 상황이 있어야 시험이 돼요');

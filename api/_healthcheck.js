@@ -29,7 +29,7 @@ import { LAST_FIXED_AT } from './_events.js';
 import { TRADES_KEY_PREFIX } from './_ledger.js';
 import { WALLET_KEY, WALLET_CASH } from './_wallet.js';
 import { LINEUP_DATE, RETIRED_IDS, STRATEGY_IDS, STRATEGY_NAMES, STRATEGY_SINCE, enabledMapOf, keysFor, weekdaysBetween } from './_strategies.js';
-import { maxHoldOf, restOf } from './_entryrules.js';
+import { CALM_REST_IDS, calmRestOf, marketMoodOf, maxHoldOf, restOf } from './_entryrules.js';
 import { US_INDEX_STATE_KEY, nyNow, usIndexMissed } from './_usindex.js';
 import { US_STRONG_SINCE, US_STRONG_STATE_KEY, strongPoolYears } from './_usstrong.js';
 import { MARKET_STATES } from './_cycle.js';
@@ -100,6 +100,13 @@ export function checkStored(got, aiUsage, env, now) {
   if (!on.inverse) add('bear', '자동매매', '폭락 판단(인버스)', 'idle', '인버스 전략이 꺼져 있어요');
   else if (!bear || bear.failed || behind(bear.date)) add('bear', '자동매매', '폭락 판단(인버스)', 'warn', '마지막 거래일에 계산하지 못했어요');
   else add('bear', '자동매매', '폭락 판단(인버스)', 'ok', bear.on ? '폭락 신호가 켜져 있어요' : '큰 폭락이 아니라 사지 않는 중이에요');
+
+  // 시장 나누기(급등·급락·보통): 흐름을 못 구하면 쉬어야 할 날에도 평소처럼 사게 되니 알려요.
+  const mood = bear && !bear.failed && !behind(bear.date) ? marketMoodOf(bear) : null, M = ['mood', '자동매매', '시장 나누기(급등·급락·보통)'];
+  if (!cfg.enabled || !CALM_REST_IDS.some((id) => on[id])) add(...M, 'idle', '쓰는 전략이 꺼져 있어요');
+  else if (calmRestOf(cfg) === 'all') add(...M, 'idle', '설정에서 "매일"로 바꿔 둬서 쓰지 않아요');
+  else if (!mood) add(...M, 'warn', '마지막 거래일에 계산하지 못해서 쉬는 날을 정하지 못했어요');
+  else add(...M, 'ok', `${mood === 'calm' ? '보통 시장이라 급락 평단·진화형 위주로 사요' : mood === 'hot' ? '급등 시장이라 모든 전략을 써요' : '급락 시장이라 모든 전략을 써요'}(최근 20거래일 ${bear.ret20 >= 0 ? '+' : ''}${bear.ret20}%)`);
 
   // 급락 매수 두 전략은 코스피200 값을 모르면 조용히 쉬어요. 마지막 기록(15시대)에 값이 없었으면 알려요.
   if (!on['dip-solo'] && !on['crash-rebound']) add('dip-close', '자동매매', '급락 매수(코스피200 값)', 'idle', '전략이 꺼져 있어요');

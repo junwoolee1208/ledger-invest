@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { CYCLE, MARKET_STATES, SECTOR_OF, SHAPES, cyclePicks, cyclePlan, cycleReason, cycleRows, marketState, tableFor, trainCells } from '../api/_cycle.js';
 import { CYCLE_TABLE } from '../api/_cycle-table.js';
 import { stagedDipSignal } from '../api/_bear.js';
-import { TREND_REST_IDS, restOf } from '../api/_entryrules.js';
+import { CALM, CALM_REST_IDS, TREND_REST_IDS, marketMoodOf, restOf } from '../api/_entryrules.js';
 import { prepareData, simulateStrategy } from '../api/_strategy-sim.js';
 import { STRATEGY_SINCE, horizonOf } from '../api/_strategies.js';
 import { gateSince } from '../api/_gate.js';
@@ -88,6 +88,25 @@ test('오르면 사는 전략은 코스피200이 60일 평균 아래면 쉰다(�
   ['dip-solo', 'crash-rebound', 'evolved', 'inverse'].forEach((id) => assert.equal(restOf(id, {}, { vsMa: -10, ret20: -10 }, 0).rest, false));
 });
 
+test('보통 시장(20거래일 ±8% 안)엔 급락 평단·진화형·보험만 새로 사고, 급등·급락이면 모두 쓴다', () => {
+  const T = CALM.movePct, up = (ret20) => ({ vsMa: 3, ret20 });
+  assert.deepEqual([T, T - 0.01, -T + 0.01, -T].map((r) => marketMoodOf(up(r))), ['hot', 'calm', 'calm', 'crash']);
+  assert.equal(marketMoodOf(null), null);
+  CALM_REST_IDS.forEach((id) => {
+    assert.equal(restOf(id, {}, up(3.8), 0).kind, 'calm', id);
+    assert.equal(restOf(id, { calmRest: 'all' }, up(3.8), 0).rest, false, id);
+    [T, -T].forEach((r) => assert.equal(restOf(id, {}, up(r), 0).rest, false, id));
+    assert.equal(restOf(id, {}, null, 0).rest, false, id); // 흐름을 모르면 평소대로
+  });
+  // 백테스트도 같은 판단: 평평한 시장엔 안 사고, 설정을 "매일"로 하거나 급등 시장이면 사요
+  const { data, day } = makeDay({ 0: () => 103, idx: (t) => 100 + (t - 540) / 1000 }, {});
+  const buys = (opts) => simulateStrategy('selective', data, [day], opts).buys;
+  assert.deepEqual([buys({}), buys({ calmRest: 'all' })], [0, 1]);
+  data.bearTrendByDate = new Map([...data.bearTrendByDate].map(([d, t]) => [d, { ...t, ret20: T + 1 }]));
+  assert.equal(buys({}), 1);
+  ['dip-avg', 'evolved', 'inverse', 'new-high'].forEach((id) => assert.equal(restOf(id, {}, up(3.8), 0).rest, false, id));
+});
+
 test('단계별 저점 매수: 15:00~15:15에만 사고, 당일엔 팔지 않고, 다음 거래일 장이 열리면 판다', () => {
   const q = { price: 97, open: 100, changePct: -3 };
   for (const [m, ok] of [[600, false], [899, false], [900, true], [914, true], [915, false], [undefined, false]]) assert.equal(stagedDipSignal(q, m), ok, String(m));
@@ -113,4 +132,16 @@ test('점검표: 다음 거래일에 살 종목을 못 정하면 알린다', () 
   assert.equal(item({ date: '2026-12-23', state: 'downFall', picks: [] }).status, 'ok');
   assert.equal(item({ date: '2026-12-22', state: 'downFall', picks: [] }).status, 'warn');
   assert.equal(item({ week: '20261221', globalBest: {} }).status, 'warn'); // 예전 방식의 기록
+});
+
+test('점검표: 시장 나누기를 계산하지 못하면 알린다', () => {
+  const now = Date.parse('2026-12-23T22:00:00+09:00'), cfg = { enabled: true, lineup: 3, strategies: { selective: true } };
+  const item = (bear, more) => checkStored({ 'autotrade:config': { ...cfg, ...more }, 'autotrade:bear-trend': bear }, { byFeature: {}, totalUsd: 0, totalCalls: 0 }, {}, now).find((x) => x.id === 'mood');
+  const t = { date: '2026-12-23', on: false, vsMa: -7, ret20: 3.8, ret5: 0 };
+  assert.equal(item(t).status, 'ok');
+  assert.match(item(t).note, /보통 시장.*\+3\.8%/);
+  assert.match(item({ ...t, ret20: -9 }).note, /급락 시장/);
+  assert.equal(item({ date: '2026-12-23', failed: true }).status, 'warn');
+  assert.equal(item(null).status, 'warn');
+  assert.equal(item(t, { calmRest: 'all' }).status, 'idle');
 });
