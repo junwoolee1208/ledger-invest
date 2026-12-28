@@ -10,11 +10,11 @@ import { makeDay, symOf } from './make-day.mjs';
 const M = methodOf('dip-avg');
 const P = (o) => Object.assign({ qty: 10, avgPrice: 100, costBasis: 1000, entryDate: 'D0' }, newPositionFields(M, 100, 600), o);
 
-test('스윙 전에는 손절 없이 평단 +2.3%에 팔고, 더 사지 않는다', () => {
+test('스윙 전에는 손절 없이 평단 +3%에 팔고, 더 사지 않는다', () => {
   const L = levelsOf(P(), M, 5, 10, 'D1');
-  assert.deepEqual([L.stop, L.add, Math.round(L.take * 10) / 10, L.swing], [null, null, 102.3, 97]);
+  assert.deepEqual([L.stop, L.add, Math.round(L.take * 10) / 10, L.swing], [null, null, 103, 97]);
   assert.equal(exitDecision(P(), 50, M, 5, 10, 'D1'), null); // 손절 없음
-  assert.equal(exitDecision(P(), 102.3, M, 5, 10, 'D1').side, 'TAKE_PROFIT');
+  assert.equal(exitDecision(P(), 103, M, 5, 10, 'D1').side, 'TAKE_PROFIT');
   assert.equal(addDecision(P(), 90, M, 5, 10, 'D1'), null);
 });
 
@@ -43,7 +43,7 @@ test('스윙에선 마지막 산 값의 -5%마다 하루 1번, 최대 2번 더 �
 
 test('저장된 이상한 값은 안전한 범위로 맞추고, 설명이 나온다', () => {
   const n = normalizeMethod({ buy: { type: 'avgdown', addPct: 0, times: 99, quickTakePct: 'x' } }, M);
-  assert.deepEqual([n.buy.addPct, n.buy.times, n.buy.quickTakePct], [1, 4, 2.3]);
+  assert.deepEqual([n.buy.addPct, n.buy.times, n.buy.quickTakePct], [1, 4, 3]);
   assert.match(describeMethod(M), /평단 낮추기.*손절 없음/);
 });
 
@@ -72,7 +72,7 @@ test('백테스트: 어제 산 종목이 더 빠지면 스윙으로 바꿔 더 �
 test('이름이 같고, 이미 저장된 설정에서도 켜지며, 처음 매매하는 날이 적혀 있다', () => {
   assert.equal(STRATEGY_DEFS.find((d) => d.id === 'dip-avg').name, STRATEGY_NAMES['dip-avg']);
   assert.ok(strategyEnabled({ lineup: LINEUP_VERSION, strategies: { selective: true } }, 'dip-avg'));
-  assert.equal(STRATEGY_SINCE['dip-avg'], '2026-12-14');
+  assert.equal(STRATEGY_SINCE['dip-avg'], '2026-12-29');
 });
 
 test('점검표: 보유 기한이 지났는데 안 팔린 종목을 알리고, 꺼도 마무리 중이면 보여준다', async () => {

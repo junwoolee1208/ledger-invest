@@ -31,8 +31,10 @@ export const DEFAULT_METHODS = {
   // 한 번에 파는 쪽(+10.4%)이 나았어요. 하락장 판단이 풀리면(흐름 전환) 팔아요.
   inverse: SINGLE,
   // 급락 평단 낮추기(2026-12-13 사용자 요청): 2025-09~2026-12 5분봉 시험에서 손절을 넣으면 반등 전에 팔려 늘 나빴어요.
-  // 그래서 손절 없이 "보유 기한(10거래일)"으로만 끝내요. 목표는 비용(왕복 약 0.33%)을 넣은 값이에요(+2.3% ≈ 남는 2%).
-  'dip-avg': { buy: { type: 'avgdown', quickTakePct: 2.3, quickDays: 1, swingAtPct: 3, swingTakePct: 3.3, addPct: 5, times: 2 }, sell: { type: 'single' } }
+  // 그래서 손절 없이 "보유 기한(10거래일)"으로만 끝내요. 목표는 비용(왕복 약 0.33%)을 넣은 값이에요(+3% ≈ 남는 2.7%).
+  // 첫 목표 2.3→3%(2026-12-28 사용자 결정): 조건 63가지 중 유일하게 2018년부터 고르게 나았고(옆 숫자 2.6·3.5·4도), 그해 큰 회사 목록으로도 7년 모두 나았어요.
+  // 보유 7일·4%마다 더 사기는 고정 50종목에서만 좋아 보여서(그해 큰 회사 목록에선 더 나쁨) 안 바꿨어요. 이미 산 종목은 산 때의 목표로 팔아요.
+  'dip-avg': { buy: { type: 'avgdown', quickTakePct: 3, quickDays: 1, swingAtPct: 3, swingTakePct: 3.3, addPct: 5, times: 2 }, sell: { type: 'single' } }
 };
 
 const clip = (v, lo, hi, fb) => {

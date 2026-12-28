@@ -48,14 +48,23 @@ function reset(on = true, seeded = true) {
     strategies: { selective: false, breakout: false, inverse: false, 'dip-solo': false, 'crash-rebound': false, 'dip-avg': on } }));
 }
 
-test('조금 오르면(평단 +2.3%) 바로 판다', async () => {
+test('조금 오르면(평단 +3%) 바로 판다', async () => {
   reset(); prices[A] = 9400;
   assert.deepEqual(await run('2026-12-14T14:59'), []);
   assert.deepEqual(await run('2026-12-14T15:01'), [`BUY ${A}`]);
-  prices[A] = 9600; // +2.1%: 아직
+  prices[A] = 9660; // +2.8%: 아직(예전 목표 +2.3%는 넘음)
   assert.deepEqual(await run('2026-12-15T10:00'), []);
-  prices[A] = 9620; // +2.3% 넘음
+  prices[A] = 9690; // +3% 넘음
   assert.deepEqual(await run('2026-12-15T10:01'), [`TAKE_PROFIT ${A}`]);
+});
+
+test('첫 목표를 바꾸기 전에 산 종목은 산 때의 목표(+2.3%)로 판다', async () => {
+  reset(); prices[A] = 9400;
+  await run('2026-12-14T15:01');
+  const key = 'autotrade:strategy:dip-avg:positions:kr', held = JSON.parse(store.get(key));
+  held[A].method.buy.quickTakePct = 2.3; store.set(key, JSON.stringify(held));
+  prices[A] = 9630; // +2.4%
+  assert.deepEqual(await run('2026-12-15T10:00'), [`TAKE_PROFIT ${A}`]);
 });
 
 test('더 빠지면 스윙으로 바꾸고, 하루 1번·최대 2번 더 사서 평단 +3.3%에 판다', async () => {
@@ -127,7 +136,7 @@ test('시험용 미리 넣기: 12/14 첫 실행에 금요일 종목을 한 번�
   assert.ok(Object.values(book).every((p) => p.entryDate === '2026-12-11' && p.seed && p.qty >= 1));
   assert.deepEqual(await run('2026-12-14T09:02'), []); // 두 번 넣지 않아요
   const s0 = DIP_AVG_SEED.items[0];
-  prices[s0.symbol] = Math.ceil(s0.price * 1.024); // 하나가 목표가에 닿으면 팔고
+  prices[s0.symbol] = Math.ceil(s0.price * 1.031); // 하나가 목표가에 닿으면 팔고
   const C = FIXED_UNIVERSE.find((u) => !DIP_AVG_SEED.items.some((s) => s.symbol === u.symbol)).symbol; // 미리 넣은 종목과 겹치지 않게
   prices[C] = 9300; // 15시에 빈자리로 새 급락 종목을 살 수 있어요(미리 넣은 5개는 오늘 산 횟수가 아니라서)
   assert.deepEqual(await run('2026-12-14T10:00'), [`TAKE_PROFIT ${s0.symbol}`]);

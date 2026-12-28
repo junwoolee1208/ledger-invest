@@ -45,7 +45,7 @@ test('기록: 저녁에 목표가에 닿으면 한 번만 남기고, 판 뒤엔 
   const quote = async (s) => ({ price: quotes[s], src: 'UN', krx: 101 });
   const got = { [K]: { A: pos(100, '2026-12-11'), B: pos(100, '2026-12-11') } };
   let r = await runEvening(got, [], quote, at('2026-12-14T17:30:00'));
-  assert.equal(r.added, 1); // A만 목표가(평단 +2.3%)에 닿았어요. 평단 낮추기는 손절이 없어서 B는 기록 없음
+  assert.equal(r.added, 1); // A만 목표가(평단 +3%)에 닿았어요. 평단 낮추기는 손절이 없어서 B는 기록 없음
   const e = r.state.events[0];
   assert.deepEqual([e.symbol, e.kind, e.price, e.pct], ['A', 'take', 103, 3]);
   got[EVENING_KEY] = r.state;
