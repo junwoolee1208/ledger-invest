@@ -692,6 +692,7 @@ function* strategySteps(id, data, dates, opts) {
       const lossLimitS = startCash * (COMMON_RULES.dailyLossLimitPct / 100);
       const gateFixed = idxAt ? null : gateOk(prof.gate, idx, regimePrev); // 지수 분봉이 없으면 시가만 보고 판단
       let buysS = 0;
+      const openT = days.reduce((m, [, d]) => Math.min(m, d.bars[0].t), DAY_END_MIN); // 새해 첫 거래일처럼 10시에 여는 날도 있어요
       for (let t = DAY_START_MIN, s = 0; t < KR_LAST_TRADE_MIN; t += BAR_MIN, s++) {
         const iq = idxAt ? idxAt(t) : null, iqEnd = idxAt ? idxAt(t, true) : null;
         for (let k = 0; k < 4; k++) {
@@ -713,7 +714,7 @@ function* strategySteps(id, data, dates, opts) {
           if (buysS >= risk.maxTradesPerDay || realized <= -lossLimitS) continue;
           if (prof.maxPositions && Object.keys(positions).length >= prof.maxPositions) continue;
           // 장이 막 열린 순간엔 지수가 시가 그대로라 필터가 늘 통과해요. 실제 매매처럼 지수가 움직인 걸 본 뒤(첫 5분 끝)부터 사요.
-          if (idxAt && prof.gate !== 'none' && t === DAY_START_MIN && k < 3) continue;
+          if (idxAt && prof.gate !== 'none' && t === openT && k < 3) continue;
           if (gateFixed === null ? !marketGate(prof.gate, nowIdx, regimePrev).ok : !gateFixed) continue;
           if (restOf(id, restCfg, trendPrev, nowIdx ? nowIdx.changePct : idx ? idx.chg : null).rest) continue; // 과열기엔 쉬기(실제 매매와 같은 판단)
           for (const [sym, day] of days) {

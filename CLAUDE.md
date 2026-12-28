@@ -120,7 +120,7 @@
 - 자동매매가 일봉으로 계산하는 값(점수·시장 상황)은 **어제까지만** 본다: `_backtest-core.js`의 `factorsAsOf`/`regimeAsOf`만 쓸 것(장중엔 오늘의 덜 끝난 봉이 섞여 온다).
 - "어떻게 사고팔지"는 `_methods.js`에 있고 자동매매와 백테스트가 같이 쓴다. 매매 방식 계산을 한쪽에만 따로 만들지 말 것.
 - 단타의 "살까?" 판단·시간 규칙은 `_intraday.js`의 `intradayBuySignal`/`dayRulesFor`(데이트레이딩은 `_daytrade.js`의 `daytradeSignal`)에 있고, 분봉 백테스트도 같은 함수를 쓴다.
-- 국내 휴장일은 `market:kr-holidays`(토스 장 운영 달력)로 걸러서 자동매매가 쉰다.
+- 국내 휴장일은 `market:kr-holidays`(토스 장 운영 달력)로 걸러서 자동매매가 쉰다. 10시에 여는 날(새해 첫 거래일은 저절로, 수능날은 해마다 `EXAM_DAYS`에 날짜 추가)은 `_minute-data.js` `krOpenMinOf`가 정하고, 그 전엔 휴장일처럼 쉰다. 개장 시간을 `9 * 60`으로 새로 적지 말 것.
 - 뉴스·공시 판단(`_signals.js`)은 엔진이 장중 30분마다 50종목을 10개씩 나눠 모아 `signals:v1`에 둔다(맨 앞 `kvMGetJson`에 포함, 앞 작업이 15초 넘으면 다음 실행으로 미룸).
   설정 `newsMode`: `record`(기본, 매매는 그대로·판단만 기록, 악재인데 산 매수에 `newsWouldSkip`) / `on`(점수 -0.5 이하는 안 사고 근거 있는 종목 먼저) / `off`. 과거 검증 전이라 기본은 기록만.
 - 조립한 전략(`_rules.js`)은 자동매매(`ruleDefOf` → `processStrategyMarket`)와 백테스트가 같은 `ruleSignal`을 쓴다. 조립 화면은 뺐고(2026-12-23) 서버 코드만 남아 있다.

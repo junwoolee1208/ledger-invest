@@ -22,6 +22,20 @@ export const HEARTBEAT_KEY = 'autotrade:heartbeat'; // { at, date, idx: 코스�
 
 export const BAR_MIN = 5; // 묶음 크기(분)
 export const DAY_START_MIN = 9 * 60; // 09:00
+// 장이 한 시간 늦게(10:00) 열리는 날: 새해 첫 거래일(마감은 15:30 그대로)과 수능날. 9시엔 시세가 어제 그대로라 그 값으로 사고팔면 안 돼요(2026-12-28).
+// 새해 첫 거래일은 휴장일 목록으로 저절로 찾고, 수능날은 해마다 날짜를 적어요(11월까지 안 적으면 기능 점검표가 알려줘요).
+// 수능날은 마감도 16:30으로 늦지만, 자동매매는 평소처럼 15:20까지만 움직여요.
+export const LATE_OPEN_MIN = 10 * 60;
+export const EXAM_DAYS = [];
+export function krOpenMinOf(date, holidays) {
+  if (EXAM_DAYS.includes(date)) return LATE_OPEN_MIN;
+  if (date.slice(5) > '01-12') return DAY_START_MIN;
+  const off = holidays || [];
+  for (let t = Date.parse(date.slice(0, 4) + '-01-02T00:00:00Z'); ; t += 86400000) { // 1월 1일은 늘 쉬어요
+    const d = new Date(t).toISOString().slice(0, 10), w = new Date(t).getUTCDay();
+    if (w >= 1 && w <= 5 && !off.includes(d)) return d === date ? LATE_OPEN_MIN : DAY_START_MIN;
+  }
+}
 export const DAY_END_MIN = 15 * 60 + 30; // 15:30 (장전·장후 시간외는 빼요 — 자동매매는 정규장에서만 해요)
 
 // 엔진이 장중에 직접 받은 코스피200 값 기록(2026-12-22). 백테스트의 시장 필터가 실제 매매와 똑같은 값을 보게 하려고요.

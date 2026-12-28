@@ -50,7 +50,7 @@ import { WATCH_KEY, WATCH_SYMBOLS_KEY, runNewsWatch, sendTelegramText, watchDue 
 import { DROPS_KEY, dropBrief, dropEntries, dropsDue, runDrops, DROP_RULE } from './_drops.js'; // 급락 이유(기록만, 매매 판단에는 쓰지 않아요)
 import { tradingDayFn } from './_healthcheck.js';
 import { BROKER_CONFIG_KEY, BROKER_STATE_KEY, brokerBusy, brokerConfig, brokerState, catchUp, enqueueTrades, paperClient, paperReady, runBroker } from './_broker.js'; // 모의투자 주문(실전 주문은 없어요)
-import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY, INDEX_TAPE_KEY, tapeAdd } from './_minute-data.js';
+import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY, INDEX_TAPE_KEY, tapeAdd, krOpenMinOf } from './_minute-data.js';
 import { normalizeRule, ruleSignal, ruleDayRules } from './_rules.js'; // 화면에서 조립한 전략(전략연구실 "전략 조립") // 토스증권 장 운영 달력에서 받아 둔 국내 휴장일(tools/toss-sync.mjs meta)
 
 export const config = { maxDuration: 30 };
@@ -209,7 +209,7 @@ STRATEGY_DEFS.forEach((d) => {
   if (r.day) {
     d.dayRules = (cfg) => dayRulesFor(d.id, cfg.daytrade);
     d.shouldBuy = (cand, q, cfg) => intradayBuySignal(d.id, q, cfg._minutes, cfg._intraday, Date.now(), cfg.daytrade);
-  } else d.shouldBuy = (cand, q, cfg) => swingBuySignal(d.id, q, { daily: cfg._daily && cfg._daily[cand.symbol], minutes: cfg._minutes, trend: cfg._bearTrend });
+  } else d.shouldBuy = (cand, q, cfg) => swingBuySignal(d.id, q, { daily: cfg._daily && cfg._daily[cand.symbol], minutes: cfg._minutes, trend: cfg._bearTrend, lateMin: cfg._lateMin });
 });
 // 시험용 미리 넣기(2026-12-13 사용자 요청): "급락 평단 낮추기"를 월요일 장 시작부터 시험해 보려고, 금요일(12/11)에 이 전략이
 // 15시에 샀을 종목을 같은 백테스트 코드(_strategy-sim.js)로 뽑아 그 가격으로 가상계좌에 넣어요. 12/14 첫 실행에서 계좌가 비어 있을 때 한 번만.
@@ -1247,6 +1247,16 @@ export default async function handler(req, res) {
       return;
     }
   }
+  // 새해 첫 거래일·수능날은 10시에 열려요. 그 전엔 휴장일처럼 국내 매매를 쉬어요(시세가 어제 그대로라).
+  const krOpenMin = krOpenMinOf(todayKST(), holidays && holidays.dates);
+  const krNotYet = krOpen && marketClock('KR').minutes < krOpenMin;
+  if (krNotYet) {
+    krOpen = false;
+    if (!usOpen) {
+      res.status(200).json({ skipped: true, reason: 'kr-late-open' });
+      return;
+    }
+  }
   const cfg = snap[CONFIG_KEY];
   if (!cfg || !cfg.enabled) {
     res.status(200).json({ skipped: true, reason: 'disabled' });
@@ -1260,7 +1270,8 @@ export default async function handler(req, res) {
     res.status(200).json({ skipped: true, reason: 'busy' });
     return;
   }
-  cfg._krHoliday = krHoliday; // 이번 실행 동안만 쓰는 값(저장되지 않음)
+  cfg._lateMin = krOpenMin - KR_OPEN_MIN; // 오늘 장이 평소보다 몇 분 늦게 여는지
+  cfg._krHoliday = krHoliday || krNotYet; // 이번 실행 동안만 쓰는 값(저장되지 않음)
 
   try {
     const token = await getKisToken();

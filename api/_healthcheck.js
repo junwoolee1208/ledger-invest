@@ -10,7 +10,7 @@ import { AI_CONFIG_KEY, AI_FEATURES, AI_LAST_ERROR_KEY, AI_LAST_OK_KEY, AI_REASO
 // 저절로 풀릴 수 있는 AI 실패(시간 초과·연결·잠깐 막힘·답이 비었음)
 const AI_TRANSIENT = new Set(['timeout', 'network', 'rate', 'empty', 'error', 'refusal']);
 const FEATURE_LABEL = (f) => (AI_FEATURES[f] && AI_FEATURES[f].label) || f || 'AI';
-import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY } from './_minute-data.js';
+import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY, EXAM_DAYS } from './_minute-data.js';
 export const TAPE_SINCE = '2026-12-22'; // 엔진이 코스피200 값을 기록하기 시작한 날
 import { FILL_STATE_KEY } from './_minute-fill.js';
 import { SIGNALS_KEY, newsModeOf } from './_signals.js';
@@ -233,6 +233,8 @@ export function checkStored(got, aiUsage, env, now) {
   items.push(matchItem(got[MATCH_KEY], last, behind));
   const evLeft = Math.round((LAST_FIXED_AT - now) / 86400000);
   add('events', '정리', '경제 일정표', evLeft < 0 ? 'bad' : evLeft < 30 ? 'warn' : 'ok', `${iso(LAST_FIXED_AT)}까지 있어요` + (evLeft < 30 ? '. 클로드에게 "경제 일정 채워줘"라고 해 주세요' : ''));
+  // 수능날(11월 셋째 주쯤)은 10시에 열려요. 날짜를 안 적으면 9시부터 어제 값으로 매매하게 돼서 미리 알려요.
+  if (/-(10|11)-/.test(today) && !EXAM_DAYS.some((d) => d.startsWith(today.slice(0, 4)))) add('exam', '정리', '수능날 개장 시간', 'warn', '수능날은 10시에 장이 열려요. 클로드에게 "수능날 개장 시간 넣어줘"라고 해 주세요');
   const okAt = (got[AI_LAST_OK_KEY] || {}).at || 0, err = got[AI_LAST_ERROR_KEY];
   const budget = normalizeAiConfig(got[AI_CONFIG_KEY]).monthlyBudgetUsd, usd = aiUsage.totalUsd;
   const fails = Object.values(aiUsage.byFeature).reduce((s, f) => s + (f.fails || 0), 0);

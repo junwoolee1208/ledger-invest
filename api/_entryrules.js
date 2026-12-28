@@ -134,12 +134,12 @@ export const inBand = (band, changePct) => changePct !== null && changePct !== u
   (band.min === undefined || changePct >= band.min) && (band.max === undefined || changePct <= band.max);
 
 // 스윙·기준선의 "지금 살까?" (단타는 _intraday.js intradayBuySignal). daily: { d1 }, trend: 시장 흐름(_bear.js bearTrendOf)
-export function swingBuySignal(id, q, { daily, minutes, trend } = {}) {
+export function swingBuySignal(id, q, { daily, minutes, trend, lateMin = 0 } = {}) {
   if (id === 'baseline') return true;
   if (id === 'dip-nextday') return dipNextDaySignal(q, daily, minutes);
   if (id === 'dip-solo' || id === 'crash-rebound' || id === 'dip-avg') return dipCloseSignal(q, minutes);
   if (id === 'staged-dip') return stagedDipSignal(q, minutes);
-  if (id === 'new-high') return newHighSignal(q, minutes); // 살 종목은 밤에 정한 목록으로 이미 걸러져 있어요
+  if (id === 'new-high') return newHighSignal(q, typeof minutes === 'number' ? minutes - lateMin : minutes); // 살 종목은 밤에 정한 목록으로 이미 걸러져 있어요. 늦게 여는 날은 그만큼 늦게까지 사요
   if (id === 'inverse') return inverseSignal(trend);
   const r = STRATEGY_RULES[id];
   return !!(r && r.band && inBand(r.band, q.changePct));

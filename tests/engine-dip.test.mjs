@@ -114,6 +114,26 @@ test('52주 신고가: 오늘 목록의 종목만 아침에 사고, 20일 평균
   prices[A] = 0; prices[OUT] = 0;
 });
 
+test('새해 첫 거래일: 10시 전엔 어제 값으로 매매하지 않고, 10시부터 산다(다음 날은 9시부터)', async () => {
+  const plan = (date, buys) => store.set('autotrade:newhigh:plan', JSON.stringify({ date, pool: [A], buys: buys.map((symbol) => ({ symbol, up: 30 })), below: [], missing: [] }));
+  const skipped = async (at) => { // 쉬는 실행은 actions 없이 이유만 돌려줘요
+    clock = Date.parse(at + ':00+09:00'); let out;
+    const res = { status: () => res, json: (o) => { out = o; return res; }, setHeader() {} };
+    await engine({ query: { key: 't' }, headers: {}, method: 'GET' }, res); return out.reason;
+  };
+  reset(); index = 0; prices[A] = 2; setOn({ 'new-high': true });
+  store.set('market:kr-holidays', JSON.stringify({ dates: ['2026-12-31', '2027-01-01'] }));
+  plan('2027-01-04', [A]);
+  for (const t of ['09:00', '09:30', '09:59']) assert.equal(await skipped('2027-01-04T' + t), 'kr-late-open', t);
+  assert.equal(store.has('autotrade:log'), false);
+  assert.deepEqual(await run('2027-01-04T10:00'), [`new-high BUY ${A}`]); // 평소 "10시까지만"이 11시까지로 밀려요
+  reset(); setOn({ 'new-high': true }); plan('2027-01-04', [A]);
+  assert.deepEqual(await run('2027-01-04T11:00'), []);
+  plan('2027-01-05', [A]);
+  assert.deepEqual(await run('2027-01-05T09:00'), [`new-high BUY ${A}`]);
+  prices[A] = 0;
+});
+
 test('오르면 사는 전략: 코스피200이 60일 평균 아래면 새로 사지 않는다', async () => {
   for (const [vsMa, n] of [[-8.6, 0], [3, 1]]) {
     reset(); index = 0.5; prices[A] = 3;

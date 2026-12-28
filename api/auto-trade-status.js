@@ -57,7 +57,7 @@ const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { EVENING_KEY, eveningDue, runEvening, fetchEveningQuote, eveningSummary } from './_evening.js'; // 저녁 가격 기록(매매엔 안 씀)
 import { normalizeRule, describeRule } from './_rules.js'; // 전략연구실 "전략 조립"으로 만든 전략
-import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY } from './_minute-data.js';
+import { MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, LATE_OPEN_MIN, krOpenMinOf } from './_minute-data.js';
 import { clipRisk, DIP_AVG_DAYS, dipAvgDaysOf, TREND_REST, trendRestOf, CALM_REST, calmRestOf, restOf } from './_entryrules.js';
 import { MATCH_KEY, addMatchDay, comparableRows, compareRow, judgeMatch } from './_match.js'; // 실제와 백테스트 비교(매일 밤)
 import {
@@ -1701,7 +1701,8 @@ async function handleHome(req, res) {
     const holidays = (snap[KR_HOLIDAYS_KEY] && snap[KR_HOLIDAYS_KEY].dates) || [];
     const isTradingDay = (d) => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w >= 1 && w <= 5 && !holidays.includes(d); };
     const todayTrading = isTradingDay(now.date);
-    const marketOpen = todayTrading && now.min >= 9 * 60 && now.min < 15 * 60 + 30;
+    const openMin = krOpenMinOf(now.date, holidays); // 새해 첫 거래일은 10시
+    const marketOpen = todayTrading && now.min >= openMin && now.min < 15 * 60 + 30;
     const todos = [];
     // key: 알림 이름(같은 알림인지), sig: 지금 상황(바뀌면 숨긴 알림도 다시 떠요), fix: 알림 안에서 바로 처리하는 버튼
     const add = (level, icon, title, text, go, key, sig, fix) => todos.push({ level, icon, title, text, go: go || null, key: key || title, sig: sig === undefined ? null : sig, fix: fix || null });
@@ -1740,7 +1741,7 @@ async function handleHome(req, res) {
     // 2) 자동매매 엔진: 꺼짐 / 장중인데 멈춤(10분마다 남기는 기록이 25분 넘게 없음)
     const cfg = snap[CONFIG_KEY];
     if (!cfg || !cfg.enabled) add('urgent', '⏸️', '자동매매가 꺼져 있어요', '자동매매 탭 맨 위의 설정에서 켤 수 있어요.', 'auto', 'engine-off', null);
-    else if (marketOpen && now.min >= 9 * 60 + 30) {
+    else if (marketOpen && now.min >= openMin + 30) {
       const hb = snap[HEARTBEAT_KEY];
       const agoMin = hb ? (Date.now() - hb.at) / 60000 : null;
       if (hb && agoMin > 25) add('urgent', '🛑', '자동매매가 멈춘 것 같아요', '장중인데 마지막으로 돈 지 ' + Math.round(agoMin) + '분 지났어요. cron-job.org에서 1분마다 부르는 작업이 켜져 있는지 확인해 주세요.', null, 'engine-stall', String(hb.at));
@@ -1808,6 +1809,9 @@ async function handleHome(req, res) {
     // 6) 7일 안의 휴장일
     const soon = holidays.filter((d) => d >= now.date && d <= isoAddDays(now.date, 7));
     if (soon.length) add('info', '🏖️', soon.join(', ') + ' 휴장', '이날은 장이 열리지 않아 자동매매가 쉬어요.', null, 'holiday', soon.join(','));
+
+    const late = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => isoAddDays(now.date, i)).find((d) => isTradingDay(d) && krOpenMinOf(d, holidays) === LATE_OPEN_MIN);
+    if (late) add('info', '⏰', Number(late.slice(5, 7)) + '월 ' + Number(late.slice(8)) + '일은 10시에 장이 열려요', '평소보다 한 시간 늦게 열려서 자동매매도 10시부터 움직여요.', null, 'late-open', late);
 
     // 7) 투자 유의 종목
     const meta = snap[TOSS_META_KEY];
@@ -1941,7 +1945,7 @@ async function handleLog(req, res) {
       strategies,
       wallet: walletSummary(strategies, first.got[WALLET_KEY]), // 전략들이 함께 쓰는 1천만원
       usWallet: usWalletSummary(strategies), // 미국 전략들의 달러 계좌 합계
-      markets: { kr: wd >= 1 && wd <= 5 && !closed.includes(nowKst.date) && nowKst.min >= 540 && nowKst.min < 930, us: usMarketOpen(Date.now()) },
+      markets: { kr: wd >= 1 && wd <= 5 && !closed.includes(nowKst.date) && nowKst.min >= krOpenMinOf(nowKst.date, closed) && nowKst.min < 930, us: usMarketOpen(Date.now()) },
       costs,
       daytradeToday,
       taxSummary: { year, byStrategy: taxByStrategy },
