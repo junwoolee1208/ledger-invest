@@ -1,4 +1,4 @@
-// 홈 관심종목이 장중에만 1분마다 새로 바뀌는지, 가짜 화면에서 확인해요.
+// 홈 관심종목이 장중에만 10초마다 새로 바뀌는지, 가짜 화면에서 확인해요.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,15 +21,16 @@ function page(o = {}) {
   return c;
 }
 test('장중에 홈을 보고 있으면 보이는 국내 종목만 새로 받고, 저장해 둔 값은 쓰지 않는다', async () => {
-  const c = page(); assert.equal(c.timers[0].ms, 30000); // 자동매매(매분 0초)와 겹치지 않게 30초에
+  const c = page(); assert.equal(c.timers[0].ms, 5000); // 자동매매(매분 0초)와 겹치지 않게 5·15·25…초에
   await c.tick();
-  assert.equal(c.asked[0].length, 10); assert.ok(!('QUOTE:100000' in c.state.cache)); assert.equal(c.drawn, 1); assert.match(c.label.textContent, /^\d\d:\d\d 기준$/);
-  c.wlAll = true; await c.tick(); assert.equal(c.asked[1].length, 12); // 미국 장은 닫혀서 AAPL은 빼요
-  c.wlSessions = { kr: null, us: KR }; await c.tick(); assert.deepEqual([...c.asked[2]], ['AAPL']);
+  assert.equal(c.asked[0].length, 10); assert.ok(!('QUOTE:100000' in c.state.cache)); assert.equal(c.drawn, 1); assert.match(c.label.textContent, /^\d\d:\d\d:\d\d 기준$/);
+  c.wlAll = true; c.now += 5000; await c.tick(); assert.equal(c.asked.length, 1); assert.equal(c.timers[0].ms, 20000); // 모두 펼치면 30초마다(25초·55초)
+  c.now += 30000; await c.tick(); assert.equal(c.asked[1].length, 12); // 미국 장은 닫혀서 AAPL은 빼요
+  c.now += 30000; c.wlSessions = { kr: null, us: KR }; await c.tick(); assert.deepEqual([...c.asked[2]], ['AAPL']);
 });
 test('장이 닫혔거나 다른 화면을 보면 받지 않는다', async () => {
   for (const f of [(c) => { c.now = KR[1] + 61000; }, (c) => { c.now = KR[0] - 1; }, (c) => { c.active = false; }, (c) => { c.document.hidden = true; }, (c) => { c.wlSessions = null; }]) {
-    const c = page(); f(c); await c.tick(); assert.equal(c.asked.length, 0); assert.equal(c.timers.length, 1); // 다음 1분은 계속 예약돼요
+    const c = page(); f(c); await c.tick(); assert.equal(c.asked.length, 0); assert.equal(c.timers.length, 1); // 다음 차례는 계속 예약돼요
   }
 });
 test('못 받으면 보던 값과 시각을 그대로 두고, 메모를 쓰는 중엔 다시 그리지 않는다', async () => {
@@ -37,9 +38,9 @@ test('못 받으면 보던 값과 시각을 그대로 두고, 메모를 쓰는 �
   assert.equal(c.drawn, 0); assert.equal(c.label.textContent, undefined); assert.deepEqual(Object.keys(c.wlErr), []);
   c.fail = false; c.typing = true; await c.tick(); assert.equal(c.drawn, 0); assert.equal(c.state.quotes['100000'].price, 1);
 });
-test('화면으로 돌아왔을 때 1분이 지났으면 바로 받는다', async () => {
+test('화면으로 돌아왔을 때 10초가 지났으면 바로 받는다', async () => {
   const c = page(); await c.tick(); c.visible(); assert.equal(c.asked.length, 1);
-  c.now += 61000; c.visible(); assert.equal(c.asked.length, 2);
+  c.now += 11000; c.visible(); assert.equal(c.asked.length, 2);
 });
 test('미국 장 시각은 서머타임과 휴일을 따른다', () => {
   const at = (s) => Date.parse(s + '+09:00');
