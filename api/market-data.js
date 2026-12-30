@@ -94,7 +94,7 @@ async function handleQuoteBatch(req, res) {
     res.status(400).json({ error: 'symbols 파라미터가 필요합니다.' });
     return;
   }
-  const symbols = Array.from(new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))).slice(0, 50);
+  const symbols = Array.from(new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))).slice(0, 100); // 관심종목이 50개를 넘어도 모두 받게
 
   if (!process.env.KIS_APP_KEY || !process.env.KIS_APP_SECRET) {
     res.status(500).json({ error: 'KIS_APP_KEY / KIS_APP_SECRET이 설정되지 않았습니다. Vercel 환경변수를 확인해주세요.' });

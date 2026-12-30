@@ -747,7 +747,7 @@
       </div>
     <div class="section-head">
       <div>
-        <h2>관심종목</h2>
+        <h2>관심종목 <span class="wl-sub" id="wlAsOf" title="장중에는 1분마다 저절로 바뀌어요"></span></h2>
       </div>
       <div class="row">
         <div class="ac-wrap">
@@ -2385,6 +2385,7 @@
       // 지금 할 일: 위쪽 한 줄. 급한 것부터 짧은 제목만 보여주고, [자세히]를 누르면 설명과 버튼이 펼쳐져요.
       var status = '<span class="ts-status" title="분봉 데이터·장 상태">📊 분봉 '+(d.data.lastMinute ? escapeHtml(d.data.lastMinute.slice(5).replace('-', '/'))+'까지' : '없음')+' · '+(d.marketOpen ? '🟢 장중' : '장 닫힘')+'</span>';
       homeTodos = d.todos;
+      wlSessions = d.sessions || null;
       var hiddenN = (d.hiddenTodos || []).length;
       var restore = hiddenN ? '<button type="button" class="ts-restore" title="'+escapeHtml(d.hiddenTodos.map(function(h){ return h.title; }).join(' · '))+'">숨긴 알림 '+hiddenN+'개 다시 보기</button>' : '';
       if(!d.todos.length){
@@ -2855,14 +2856,17 @@
   // 관심종목 표: 처음엔 10개만 보이고, 많이 오른·내린 순으로도 볼 수 있어요(50개를 다 펼치면 화면이 너무 길었어요).
   var WL_PAGE = 10, wlSort = 'mine', wlAll = false, wlErr = {}, wlLoading = false;
   function wonOrUsd(sym, v){ return fmt(v, isKoreanSymbol(sym) ? 0 : 2); }
+  // 지금 고른 순서대로의 종목 목록
+  function wlOrdered(){
+    var list = state.watchlist.slice();
+    if(wlSort === 'mine') return list;
+    var pct = function(sym){ var q = state.quotes[sym]; return q && typeof q.changePct === 'number' ? q.changePct : null; }, dir = wlSort === 'up' ? -1 : 1;
+    return list.sort(function(a, b){ var x = pct(a), y = pct(b); return x === null ? (y === null ? 0 : 1) : y === null ? -1 : (x - y) * dir; }); // 시세가 없는 종목은 맨 뒤
+  }
   function renderWatchlist(){
-    var list = state.watchlist.slice(), more = document.getElementById('wlMore');
+    var list = wlOrdered(), more = document.getElementById('wlMore');
     wlEmpty.style.display = list.length ? 'none' : 'block';
     document.getElementById('wlSeg').style.display = list.length > 1 ? '' : 'none';
-    if(wlSort !== 'mine'){
-      var pct = function(sym){ var q = state.quotes[sym]; return q && typeof q.changePct === 'number' ? q.changePct : null; }, dir = wlSort === 'up' ? -1 : 1;
-      list.sort(function(a, b){ var x = pct(a), y = pct(b); return x === null ? (y === null ? 0 : 1) : y === null ? -1 : (x - y) * dir; }); // 시세가 없는 종목은 맨 뒤
-    }
     more.hidden = list.length <= WL_PAGE;
     more.textContent = wlAll ? '접기 ▴' : '나머지 '+(list.length - WL_PAGE)+'개 더 보기 ▾';
     if(!wlAll) list = list.slice(0, WL_PAGE);
@@ -2953,10 +2957,44 @@
     fetchQuotesForSymbols(state.watchlist).then(function(results){
       wlLoading = false; wlErr = {};
       results.forEach(function(r){ if(r.ok) state.quotes[r.sym] = r.quote; else wlErr[r.sym] = r.err; });
+      if(results.some(function(r){ return r.ok; })) wlStamp();
       renderWatchlist();
       if(results.some(function(r){ return r.err && r.err.message==='RATE_LIMIT'; })) banner(dashBanner,'err','일부 종목의 시세를 불러오지 못했습니다 — '+errMsg({message:'RATE_LIMIT'}));
     });
   }
+
+  // [관심종목 자동 새로고침] 장이 열려 있고 홈을 보고 있을 때만 1분마다 가격을 새로 받아요.
+  // 자동매매는 매분 0초쯤 시세를 받아서, 한국투자증권 호출이 몰리지 않게 화면은 매분 30초에 받아요.
+  var wlSessions = null, wlAt = 0, wlBusy = false; // wlSessions: 홈이 알려 준 오늘 장 시각, wlAt: 마지막으로 받은 때
+  function wlStamp(){
+    wlAt = Date.now();
+    var d = new Date(wlAt);
+    document.getElementById('wlAsOf').textContent = String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+' 기준';
+  }
+  // 새로 받을 종목: 장이 열린 시장만. 접어 둔 채 "내 순서"로 보면 보이는 종목만(많이 오른·내린 순은 순서를 정하려면 전부 필요해요)
+  function wlDue(now){
+    var open = function(s){ return !!s && now >= s[0] && now < s[1] + 60000; }, ss = wlSessions || {}, kr = open(ss.kr), us = open(ss.us); // 1분 더: 마지막 가격까지 받게
+    if(!kr && !us) return [];
+    return (wlAll || wlSort !== 'mine' ? state.watchlist : wlOrdered().slice(0, WL_PAGE)).filter(function(s){ return isKoreanSymbol(s) ? kr : us; });
+  }
+  function wlAutoRefresh(){
+    if(document.hidden || wlBusy || wlLoading || !document.getElementById('view-dashboard').classList.contains('active')) return;
+    var due = wlDue(Date.now());
+    if(!due.length) return;
+    due.forEach(function(s){ delete state.cache['QUOTE:'+s]; }); // 1분 저장해 둔 값을 다시 쓰지 않게
+    wlBusy = true;
+    fetchQuotesForSymbols(due).then(function(results){
+      wlBusy = false;
+      var ok = results.filter(function(r){ return r.ok; });
+      if(!ok.length) return; // 못 받으면 보던 가격과 시각을 그대로 둬요
+      ok.forEach(function(r){ state.quotes[r.sym] = r.quote; delete wlErr[r.sym]; });
+      wlStamp();
+      if(!wlBody.contains(document.activeElement)) renderWatchlist(); // 메모를 쓰는 중이면 지워지지 않게 다음에 그려요
+    });
+  }
+  (function tick(){ setTimeout(function(){ wlAutoRefresh(); tick(); }, 60000 - (Date.now() + 30000) % 60000); })();
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden && Date.now() - wlAt > 60000) wlAutoRefresh(); });
+  // [관심종목 자동 새로고침 끝]
 
   /* ---- 오늘의 요약 카드 (홈) ---- */
   // 하루 요약(장 마감 뒤 오후 4시대에 만들어져요): 겉에는 한 줄, 나머지는 펼치면 보여요.

@@ -133,6 +133,12 @@ export function usMarketOpen(ms) {
   return ny.weekday && !usHoliday(ny.date) && ny.minutes >= 570 && ny.minutes < 960;
 }
 
+// 뉴욕의 오늘 정규장이 열리고 닫히는 시각(ms). 쉬는 날이면 null. 홈 관심종목이 장중에만 새로 받게 할 때 써요.
+export function usSessionOf(ms) {
+  const ny = nyNow(ms), at = (min) => (Math.floor(ms / 60000) + min - ny.minutes) * 60000;
+  return ny.weekday && !usHoliday(ny.date) ? [at(570), at(960)] : null;
+}
+
 // 하루에 한 번만 판단해요. 실패하면 10분 뒤 다시 해요(1분마다 시세를 부르지 않게).
 // 꺼져 있으면(on=false) 들고 있는 주식이 남았을 때만 정리하러 돌아요.
 export function usIndexDue(state, on, nowMs) {

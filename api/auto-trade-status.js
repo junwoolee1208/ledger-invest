@@ -41,7 +41,7 @@ import {
   BEAR_IDS, LINEUP_VERSION, LINEUP_DEFAULTS, LINEUP_DATE, enabledMapOf, RETIRED_IDS, NO_AUTO_ADJUST_IDS, CLOSE_PENDING_KEY, US_ONLY_IDS
 } from './_strategies.js';
 import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진을 그대로 불러요
-import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue, usMarketOpen } from './_usindex.js';
+import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue, usMarketOpen, usSessionOf } from './_usindex.js';
 import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan, strongRebalanceDue } from './_usstrong.js';
 import { BEAR_TREND_KEY } from './_bear.js';
 import { BROKER_CONFIG_KEY, BROKER_MONEY_KEY, BROKER_STATE_KEY, MONEY_FRESH_MS, brokerBusy, brokerConfig, brokerEmpty, brokerMoney, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
@@ -1846,6 +1846,8 @@ async function handleHome(req, res) {
     const sorted = rankList.slice().sort((a, b) => b.pnl - a.pnl);
     res.status(200).json({
       ok: true, now, marketOpen, todos, hiddenTodos,
+      // 오늘 장이 열리고 닫히는 시각(ms). 쉬는 날이면 null. 관심종목을 장중에만 1분마다 새로 받게 해요.
+      sessions: { kr: todayTrading ? [openMin, 15 * 60 + 30].map((m) => Date.parse(now.date + 'T00:00:00+09:00') + m * 60000) : null, us: usSessionOf(Date.now()) },
       ranking: rankDay ? {
         date: rankDay, isToday: rankDay === now.date, total: Math.round(rankList.reduce((s, x) => s + x.pnl, 0)), count: rankList.length,
         top: sorted.filter((s) => s.pnl > 0).slice(0, 5), bottom: sorted.filter((s) => s.pnl < 0).reverse().slice(0, 5)
