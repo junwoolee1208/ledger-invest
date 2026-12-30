@@ -23,6 +23,7 @@ import { DAILY_KEY_PREFIX } from './_ledger.js';
 import { FIXED_UNIVERSE } from './_universe.js';
 import { SIGNAL_SCORE_KEY } from './_signalscore.js';
 import { DAILY_KEY } from './_daily.js';
+import { REPORT_INDEX_KEY, REPORT_SINCE } from './_report.js';
 import { GATE_KEY } from './_gate.js';
 import { MATCH_KEY, MATCH_SINCE, judgeMatch } from './_match.js';
 import { LAST_FIXED_AT } from './_events.js';
@@ -74,7 +75,7 @@ export function lastClosedDay(now, isTrading) {
 export const STORED_KEYS = [
   ...JOB_KEYS,
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY, REPORT_INDEX_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -244,6 +245,13 @@ export function checkStored(got, aiUsage, env, now) {
   if (!dl && last < NEW_SINCE) add('daily', '정리', '하루 요약·시그널 채점', 'idle', `${md(NEW_SINCE)}에 처음 시작해요`);
   else if (!dl || behind(dl.date)) add('daily', '정리', '하루 요약·시그널 채점', 'bad', dl ? `${md(dl.date)} 뒤로 정리하지 못했어요` : '정리한 기록이 없어요');
   else add('daily', '정리', '하루 요약·시그널 채점', 'ok', `${md(dl.date)}까지 정리했어요` + (sc ? `(판단 ${sc.days}일치)` : ''));
+  // 평일 보고서는 21시대, 주간 보고서는 토요일 10시대에 만들어요. 그 시각 전에는 지난 것이 있으면 정상이에요.
+  const reps = got[REPORT_INDEX_KEY] || [], repDay = reps.find((x) => x.kind === 'day'), repWeek = reps.find((x) => x.kind === 'week');
+  const repLate = last === today && new Date(now + 9 * 3600 * 1000).getUTCHours() < 23 ? 1 : 0, sat = addDays(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 1) % 7)), satDue = sat === today ? addDays(sat, -7) : sat;
+  const noDay = last >= REPORT_SINCE.day && !(repLate && last === REPORT_SINCE.day) && behind(repDay && repDay.date) > repLate, noWeek = satDue >= REPORT_SINCE.week && !(repWeek && repWeek.date >= satDue);
+  if (last < REPORT_SINCE.day && !reps.length) add('report', '정리', '평일·주말 보고서', 'idle', `${md(REPORT_SINCE.week)}에 처음 만들어요`);
+  else if (noDay || noWeek) add('report', '정리', '평일·주말 보고서', 'warn', noDay ? '마지막 거래일 보고서를 만들지 못했어요' : '지난 주말 보고서를 만들지 못했어요');
+  else add('report', '정리', '평일·주말 보고서', 'ok', reps.length ? `${md(reps[0].date)}까지 만들었어요` : '오늘 밤에 처음 만들어요');
   if (!gt && last <= NEW_SINCE) add('gate', '정리', '전략 합격 기준표', 'idle', `${md(NEW_SINCE)}에 처음 시작해요`);
   else if (!gt || behind(gt.date) >= 2) add('gate', '정리', '전략 합격 기준표', 'warn', gt ? `${md(gt.date)} 값이에요` : '계산한 기록이 없어요'); // 점검보다 늦게 돌아서 하루 늦은 건 정상
   else add('gate', '정리', '전략 합격 기준표', 'ok', `${md(gt.date)}에 계산했어요`);
@@ -388,6 +396,7 @@ export async function runHealthCheck({ base, env, fetchIndex, now = Date.now() }
 // views: 이 화면을 연 날을 세요. ai: 이 AI 기능을 부른 횟수를 세요. rare: 가끔만 쓰는 게 정상인 기능("안 씀"으로 치지 않아요)
 export const USE_LIST = [
   { id: 'analysis', name: '종목분석', views: ['analysis'], ai: ['explain', 'opinion', 'sentiment'] },
+  { id: 'report', name: '보고서', views: ['report'], ai: ['week-report'] },
   { id: 'trades', name: '매매 기록', views: ['trades'] },
   { id: 'scorecard', name: '채점표', views: ['scorecard'] },
   { id: 'changes', name: '변경 이력', views: ['strategychanges'], rare: true },

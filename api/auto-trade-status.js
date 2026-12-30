@@ -26,6 +26,7 @@
 //   action=reset-all-risk,  POST : 모든 전략의 숫자를 처음 값으로 되돌리고 실험을 새로 시작(선택: 가상계좌도 초기화)
 //   action=methods,         GET  : 전략별 사는/파는 방법 / POST(로그인): 방법 저장·되돌리기
 //   action=universe,        GET  : 고정 50종목 목록 + 마지막 점검 / POST(로그인): 지금 점검
+//   action=report,          GET  : 평일·주말 보고서(목록과 본문) / report-run: 만들기(vercel.json 크론)
 //   action=avoid-list,      GET  : "피해야 할 전략" 목록 / POST(로그인): { items } 저장 또는 { reset:true } 처음 목록으로
 
 import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
@@ -43,7 +44,7 @@ import {
 import runEngine from './auto-trade-check.js'; // 밤 크론(us-run)이 엔진을 그대로 불러요
 import { US_INDEX_ID, US_INDEX_STATE_KEY, nyNow, usIndexDue, usMarketOpen, usSessionOf } from './_usindex.js';
 import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan, strongRebalanceDue } from './_usstrong.js';
-import { BEAR_TREND_KEY } from './_bear.js';
+import { BEAR_TREND_KEY, bearTrendOf } from './_bear.js';
 import { BROKER_CONFIG_KEY, BROKER_MONEY_KEY, BROKER_STATE_KEY, MONEY_FRESH_MS, brokerBusy, brokerConfig, brokerEmpty, brokerMoney, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { NEW_HIGH_KEY } from './_newhigh.js';
@@ -56,7 +57,8 @@ import { GATE_KEY, GATE_FROM, GATE_RULE, gateSince, realizedSince, indexSince, j
 import { upcoming, EARNINGS_WATCH } from './_events.js'; // 경제 일정
 import { DAILY_KEY, buildSummary, summaryText } from './_daily.js'; // 하루 요약
 import { DROPS_KEY, viewDrops } from './_drops.js'; // 급락 이유
-import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone } from './_signals.js';
+import { REPORT_INDEX_KEY, REPORT_PREFIX, REPORT_KEEP, addDays, buildDayReport, buildWeekReport, fetchMarketFlow, fetchSectors, holdings, judgeIdea, planRows, planSells, topFlows, tradeRows, weekPnl, writeFeedback } from './_report.js'; // 평일·주말 보고서
+import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone, fetchInvestorFlow } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
 import { EVENING_KEY, eveningDue, runEvening, fetchEveningQuote, eveningSummary } from './_evening.js'; // 저녁 가격 기록(매매엔 안 씀)
@@ -2380,6 +2382,117 @@ async function handleDaily(req, res) {
   const d = got[DAILY_KEY] || {};
   res.status(200).json({ ok: true, last: d.last || null, events: upcoming(d.earnings, Date.now(), Date.now() + 35 * 86400000).slice(0, 8) });
 }
+/* ==================== action=report-run / report (평일·주말 보고서) ====================
+   report-run GET : kind=day 평일 21시대, kind=week 토요일·일요일 10시대(일요일은 토요일에 다 못 했을 때만). vercel.json 크론이 불러요.
+                    이미 다 만든 보고서는 다시 만들지 않아서, 누가 여러 번 불러도 AI 비용이 늘지 않아요.
+   report     GET : 목록과 보고서 하나(id 없으면 가장 최근 것) */
+async function handleReport(req, res) {
+  const got = await kvMGetJson([REPORT_INDEX_KEY]);
+  if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+  const list = got[REPORT_INDEX_KEY] || [], want = String(req.query.id || ''), hit = want ? list.find((x) => x.id === want) : list[0];
+  if (req.query.list === '1') { res.status(200).json({ ok: true, list }); return; }
+  if (want && !hit) { res.status(404).json({ error: '그 보고서는 없어요.' }); return; }
+  const doc = hit ? await kvMGetJson([REPORT_PREFIX + hit.id]) : {};
+  if (!doc) { res.status(503).json({ error: '저장소를 읽지 못했어요. 잠시 뒤 다시 해 주세요.' }); return; }
+  res.status(200).json({ ok: true, list, report: hit ? doc[REPORT_PREFIX + hit.id] || null : null });
+}
+// 보고서와 목록을 같이 저장해요. 오래된 보고서는 목록에서 빠지고 본문도 지워요(저장 공간이 끝없이 늘지 않게).
+async function saveReport(doc, index) {
+  const all = [{ id: doc.id, kind: doc.kind, date: doc.date, title: doc.title }].concat(index.filter((x) => x.id !== doc.id)).sort((a, b) => b.date.localeCompare(a.date));
+  const keep = ['day', 'week'].flatMap((k) => all.filter((x) => x.kind === k).slice(0, REPORT_KEEP[k])), next = all.filter((x) => keep.includes(x));
+  if (!(await kvMSetJson({ [REPORT_PREFIX + doc.id]: doc, [REPORT_INDEX_KEY]: next }))) return null;
+  const old = all.filter((x) => !keep.includes(x)).map((x) => REPORT_PREFIX + x.id);
+  if (old.length) await kvCommand(['DEL', ...old]);
+  return next;
+}
+async function handleReportRun(req, res) {
+  try {
+    const week = req.query.kind === 'week', t0 = Date.now(), now = kstNowParts(), wd = new Date(now.date + 'T00:00:00Z').getUTCDay();
+    if (week && wd !== 0 && wd !== 6) { res.status(200).json({ ok: true, skipped: 'weekday' }); return; }
+    const pre = await kvMGetJson([KR_HOLIDAYS_KEY, REPORT_INDEX_KEY]);
+    if (!pre) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    const isTrading = tradingDayFn((pre[KR_HOLIDAYS_KEY] || {}).dates), last = lastClosedDay(t0, isTrading), index = pre[REPORT_INDEX_KEY] || [];
+    let next = isoAddDays(last, 1);
+    while (!isTrading(next)) next = isoAddDays(next, 1);
+    // 평일 보고서는 장이 끝난 날 저녁부터 다음 날 새벽까지만. 더 늦으면 가격이 바뀌어서 "그날 현황"이 아니에요. 쉬는 날 저녁엔 만들 게 없어요.
+    const fresh = last === now.date ? now.min >= 17 * 60 : isoAddDays(last, 1) === now.date && now.min < 7 * 60;
+    if (!week && !fresh) { res.status(200).json({ ok: true, skipped: 'market' }); return; }
+    const sat = wd === 0 ? isoAddDays(now.date, -1) : now.date, date = week ? sat : last, id = (week ? 'week:' : 'day:') + date;
+    const from = week ? addDays(sat, -5) : last, to = week ? addDays(sat, -1) : last;
+    const before = index.find((x) => x.kind === 'day' && x.date < from); // 지난 보고서의 지갑과 견줘서 그날·그 주에 번 돈을 알아요
+    const dates = [];
+    for (let d = from; d <= to; d = isoAddDays(d, 1)) dates.push(d);
+    const months = Array.from(new Set([from, to].map((d) => DAILY_KEY_PREFIX + d.slice(0, 7))));
+    const got = await kvMGetJson([CONFIG_KEY, CUSTOM_KEY, COST_CONFIG_KEY, WALLET_KEY, WATCH_KEY, DAILY_KEY, HEALTH_KEY, GATE_KEY, EVOLVE_KEY, NEW_HIGH_KEY, AVOID_KEY, REPORT_PREFIX + id]
+      .concat(before ? [REPORT_PREFIX + before.id] : [], months, dates.map((d) => TRADES_KEY_PREFIX + d)));
+    if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    const saved = got[REPORT_PREFIX + id];
+    if (saved && !saved.partial) { res.status(200).json({ ok: true, skipped: 'done', id }); return; }
+    if (!(await holdRun('report-' + (week ? 'week' : 'day')))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+
+    // 계좌(모든 전략 — 꺼진 전략이 들고 있는 것도 지갑에 들어가요)와 지금 시세
+    const cfg = got[CONFIG_KEY] || {}, customs = Array.isArray(got[CUSTOM_KEY]) ? got[CUSTOM_KEY] : [], onMap = enabledMapOf(cfg);
+    const names = Object.assign({}, STRATEGY_NAMES, Object.fromEntries(customs.map((c) => [c.id, c.name])));
+    const loaded = await loadAccounts(STRATEGY_IDS.concat(customs.map((c) => c.id)));
+    if (!loaded) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+    const accounts = loaded.accounts, token = await getKisToken();
+    try { await attachLivePrices(accounts, token, normalizeCosts(got[COST_CONFIG_KEY] || null)); } catch (e) { console.error('auto-trade-status.js(report prices) error:', e); }
+    const ids = STRATEGY_IDS.filter((x) => onMap[x] && !RETIRED_IDS.includes(x)).concat(customs.filter((c) => c.enabled !== false).map((c) => c.id));
+    const ymd = last.replace(/-/g, ''), indexRows = await fetchIndexDaily(token, isoAddDays(last, -130).replace(/-/g, ''), ymd);
+    // 어제까지가 아니라 마지막 거래일 종가까지 본 흐름이에요. 다음 거래일에 엔진이 보는 값과 같아요.
+    const trend = indexRows.length && indexRows[indexRows.length - 1].date === ymd ? bearTrendOf(indexRows.map((r) => r.close)) : null;
+    const plan = planRows({ ids, names, cfg, trend, next, evolve: got[EVOLVE_KEY], newHigh: got[NEW_HIGH_KEY], accounts });
+    const trades = tradeRows(dates.flatMap((d) => got[TRADES_KEY_PREFIX + d] || []), names, isSellSide);
+    const common = {
+      date, next, now: t0, plan, sells: planSells({ next, newHigh: got[NEW_HIGH_KEY], accounts, names }), held: holdings(accounts, names, last),
+      wallet: walletSummary(accounts, got[WALLET_KEY]), usWallet: usWalletSummary(accounts),
+      events: upcoming((got[DAILY_KEY] || {}).earnings, t0, Date.parse((week ? isoAddDays(next, 4) : next) + 'T23:59:00+09:00')).slice(0, 8).map((e) => ({ when: e.when, name: e.name, why: e.why }))
+    };
+    const old = before ? got[REPORT_PREFIX + before.id] : null, prev = old && old.wallet ? { date: old.date, kr: old.wallet.kr, us: old.wallet.us } : null;
+    const pctFrom = (startYmd) => { const a = indexRows.filter((r) => r.date < startYmd).pop(), b = indexRows[indexRows.length - 1]; return a && b && b.date >= startYmd ? Math.round((b.close / a.close - 1) * 1000) / 10 : null; };
+
+    if (!week) {
+      const flows = {}, syms = FIXED_UNIVERSE.map((u) => u.symbol), nameOf = (s) => FIXED_UNIVERSE.find((u) => u.symbol === s).name;
+      const [flow, sectors] = await Promise.all([fetchMarketFlow(token, ymd), fetchSectors(token)]);
+      for (let i = 0; i < syms.length; i += 8) await Promise.all(syms.slice(i, i + 8).map(async (s) => { flows[s] = await fetchInvestorFlow(token, s); }));
+      const day = (ms) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
+      const news = ((got[WATCH_KEY] || {}).items || []).filter((x, i, a) => x.top && day(x.at) === date && a.findIndex((y) => y.title === x.title) === i).slice(0, 6).map((x) => ({ title: x.title, text: x.sum, dir: x.dir || 0 }));
+      const doc = buildDayReport(Object.assign(common, { flow, sectors, stockFlow: topFlows(flows, nameOf, ymd), evolve: got[EVOLVE_KEY], daily: (got[DAILY_KEY] || {}).last, prevWallet: prev, news, trades, k200: pctFrom(ymd) }));
+      if (!(await saveReport(doc, index))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+      res.status(200).json({ ok: true, id, partial: doc.partial, missing: doc.missing, ms: Date.now() - t0 }); return;
+    }
+
+    const sold = trades.filter((t) => t.pct !== null && t.side !== 'BUY').sort((a, b) => b.pct - a.pct);
+    const doc = buildWeekReport(Object.assign(common, {
+      from, to, pnl: weekPnl(Object.fromEntries(months.map((k) => [k, got[k]])), names, from, to), prev, k200: pctFrom(from.replace(/-/g, '')), health: got[HEALTH_KEY],
+      gate: ((got[GATE_KEY] || {}).rows || []).map((r) => ({ name: r.name, verdict: r.verdict, sells: r.sells })), best: sold[0] || null, worst: sold.length > 1 ? sold[sold.length - 1] : null
+    }));
+    // 숫자부터 저장해 두면, AI가 늦어서 끊겨도 보고서는 볼 수 있어요.
+    doc.aiTries = ((saved && saved.aiTries) || 0) + 1;
+    if (saved && saved.feedback) { doc.feedback = saved.feedback; doc.ideas = saved.ideas || []; doc.aiTries = saved.aiTries; }
+    let list = await saveReport(doc, index);
+    if (!list) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+    if (!doc.feedback && doc.aiTries <= 3) {
+      const olds = index.filter((x) => x.kind === 'week' && x.id !== id).slice(0, 8), past = (olds.length ? await kvMGetJson(olds.map((x) => REPORT_PREFIX + x.id)) : {}) || {};
+      const fb = await writeFeedback(doc, trades, Object.values(past).flatMap((p) => p.ideas || []), (got[AVOID_KEY] || {}).items || DEFAULT_AVOID, 140_000);
+      if (fb.feedback) Object.assign(doc, fb); else { doc.aiError = fb.error; console.error('auto-trade-status.js(report ai):', fb.error); }
+    }
+    // 아이디어마다 최근 1년 4개월을 백테스트해요(손대지 않고 그대로 보여 줘요).
+    for (const idea of doc.ideas) {
+      const left = 285_000 - (Date.now() - t0);
+      if (idea.test || left < 30_000) continue;
+      const d = await callBacktest('mode=strategy&ids=draft&start=' + isoAddDays(last, -485) + '&end=' + last + '&cash=10000000&rule=' + encodeURIComponent(JSON.stringify(idea.raw)), Math.min(70_000, left - 10_000));
+      idea.test = d && d.results ? judgeIdea(d.results[0], (d.benchmark || {}).equalWeightPct) : null;
+    }
+    doc.partial = doc.missing.length > 0 || (doc.feedback ? doc.ideas.some((i) => !i.test) : doc.aiTries < 3);
+    list = await saveReport(doc, list);
+    if (!list) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+    res.status(200).json({ ok: true, id, partial: doc.partial, missing: doc.missing, ideas: doc.ideas.length, ms: Date.now() - t0 });
+  } catch (e) {
+    console.error('auto-trade-status.js(report-run) error:', e);
+    res.status(500).json({ error: '서버 오류가 발생했습니다.' });
+  }
+}
 async function callBacktest(path, ms) {
   try { const r = await fetch(SITE_URL + '/api/backtest?' + path, { signal: AbortSignal.timeout(ms) }); return r.ok ? await r.json() : null; } catch (e) { return null; }
 }
@@ -2592,6 +2705,8 @@ export default async function handler(req, res) {
   if (action === 'daily-close') return runJob('daily-close', handleDailyClose, req, res);
   if (action === 'daily') return handleDaily(req, res);
   if (action === 'broker') return handleBroker(req, res);
+  if (action === 'report') return handleReport(req, res);
+  if (action === 'report-run') return req.query.kind === 'week' ? runJob('report-week', handleReportRun, req, res) : runJob('report-day', handleReportRun, req, res);
   if (action === 'gate-run') return runJob('gate-run', handleGateRun, req, res);
   if (action === 'match-run') return runJob('match-run', handleMatchRun, req, res);
   if (action === 'gate') return handleGate(req, res);

@@ -43,6 +43,8 @@ export const AI_FEATURES = {
   'backtest-feedback': { label: '전략연구실 AI 피드백', defaultModel: 'claude-haiku-5-5', effort: 'low', heavy: false },
   // 큰 작업: 많이 읽고 깊게 판단해요. 월 예산을 다 쓰면 멈춰요.
   'deep-eval': { label: '주간 AI 심층 평가서', defaultModel: 'claude-opus-5-5', effort: 'medium', heavy: true },
+  // 주말 보고서의 피드백과 새 전략 아이디어(일주일에 한 번)
+  'week-report': { label: '주간 보고서 피드백·새 전략 아이디어', defaultModel: 'claude-opus-5-5', effort: 'medium', heavy: true },
   chat: { label: 'AI 전략 상담', defaultModel: 'claude-sonnet-5-5', effort: 'medium', heavy: true }
 };
 

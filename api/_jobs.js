@@ -24,7 +24,9 @@ export const JOBS = [
   { id: 'evening-run', name: '저녁 가격 기록', path: '/api/auto-trade-status?action=evening-run' },
   { id: 'us-run', name: '미국 전략 예비 실행', path: '/api/auto-trade-status?action=us-run' },
   { id: 'watch-run', name: '아침 뉴스 요약', path: '/api/auto-trade-status?action=watch-run' },
-  { id: 'health-run', name: '기능 점검', path: '/api/auto-trade-status?action=health-run' }
+  { id: 'health-run', name: '기능 점검', path: '/api/auto-trade-status?action=health-run' },
+  { id: 'report-day', name: '평일 보고서', path: '/api/auto-trade-status?action=report-run&kind=day' },
+  { id: 'report-week', name: '주간 보고서', path: '/api/auto-trade-status?action=report-run&kind=week' }
 ];
 export const jobKey = (id) => 'job:' + id;
 export const JOB_KEYS = JOBS.map((j) => jobKey(j.id));

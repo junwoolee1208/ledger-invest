@@ -20,6 +20,9 @@
     { "path": "/api/auto-trade-status?action=evening-run", "schedule": "30 9 * * 1-5" },
     { "path": "/api/auto-trade-status?action=evening-run", "schedule": "30 10 * * 1-5" },
     { "path": "/api/auto-trade-status?action=us-run", "schedule": "0 15 * * 1-5" },
+    { "path": "/api/auto-trade-status?action=report-run&kind=day", "schedule": "0 12 * * 1-5" },
+    { "path": "/api/auto-trade-status?action=report-run&kind=week", "schedule": "0 1 * * 6" },
+    { "path": "/api/auto-trade-status?action=report-run&kind=week", "schedule": "0 1 * * 0" },
     { "path": "/api/auto-trade-status?action=us-run", "schedule": "0 16 * * 1-5" }
   ]
 }
