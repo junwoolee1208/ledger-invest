@@ -45,6 +45,8 @@ export const AI_FEATURES = {
   'deep-eval': { label: '주간 AI 심층 평가서', defaultModel: 'claude-opus-5-5', effort: 'medium', heavy: true },
   // 주말 보고서의 피드백과 새 전략 아이디어(일주일에 한 번)
   'week-report': { label: '주간 보고서 피드백·새 전략 아이디어', defaultModel: 'claude-opus-5-5', effort: 'medium', heavy: true },
+  // 평일 보고서 맨 위의 서너 문장 요약(하루 한 번, 한 달에 약 0.2달러)
+  'day-report': { label: '평일 보고서 요약 글', defaultModel: 'claude-sonnet-5-5', effort: 'low', heavy: false },
   chat: { label: 'AI 전략 상담', defaultModel: 'claude-sonnet-5-5', effort: 'medium', heavy: true }
 };
 

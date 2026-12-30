@@ -161,6 +161,41 @@ export function buildWeekReport(x) {
 // 이미 시험해서 떨어진 것들. AI가 같은 걸 또 내지 않게 알려 줘요(새로 떨어진 건 지난 보고서의 아이디어로 쌓여요).
 const TESTED = ['당일에 사고파는 단타 전부(비용이 더 커요)', '크게 오른 날 따라 사기, 그 뒤 숏', '+1~5%에 빨리 팔기, 고점에서 내려오면 팔기', '레버리지·무한매수·코인·금', '변동성 돌파, 하룻밤만 보유', '강한 5종목 집중', '크게 빠진 날 인버스 사기', '급락 평단 낮추기의 기한 7일·간격 4%'];
 export const IDEA_PASS = { minSells: 30, maxDropPct: 15 };
+// 평일 보고서 맨 위의 짧은 요약 글(AI). 숫자는 자료에 있는 것만 쓰게 하고, 없는 숫자가 나오면 그 글은 버려요(지어낸 숫자 막기).
+export function dayFacts(rep) {
+  return {
+    날짜: rep.title, 시장: { 코스피200_등락률: rep.market.k200, 코스피: rep.market.kospi && { 등락률: rep.market.kospi.pct, 외국인_억원: rep.market.kospi.f, 기관_억원: rep.market.kospi.i }, 코스닥: rep.market.kosdaq && { 등락률: rep.market.kosdaq.pct, 외국인_억원: rep.market.kosdaq.f, 기관_억원: rep.market.kosdaq.i } },
+    업종: rep.sectors, 많이_사고판_종목_억원: rep.stockFlow && { 외국인: rep.stockFlow.foreign, 기관: rep.stockFlow.inst }, 뉴스: rep.news.map((n) => ({ 제목: n.title, 내용: n.text })),
+    국내지갑: { 지금_원: rep.wallet.kr.value, 처음보다_퍼센트: rep.wallet.kr.pct, 지난_보고서보다_원: rep.wallet.dayPnl }, 미국지갑: { 지금_달러: rep.wallet.us.value, 처음보다_퍼센트: rep.wallet.us.pct },
+    들고있는_주식: rep.held.map((h) => ({ 전략: h.strategy, 종목: h.name, 수익률: h.pct })), 오늘_매매: rep.trades.map((t) => ({ 종목: t.name, 종류: t.side === 'BUY' ? '매수' : '매도', 전략: t.strategy, 손익: t.side === 'BUY' ? null : t.pnl })),
+    다음_거래일: rep.nextText, 다음_거래일_계획: rep.plan.map((p) => ({ 전략: p.name, 상태: { set: '정해짐', wait: '아직 못 정함', cond: '조건이 맞으면 삼', rest: '쉼' }[p.state], 종목: (p.picks || []).map((x) => x.name), 설명: p.text })), 다가오는_일정: rep.events
+  };
+}
+// 글에 있는 숫자가 모두 자료에 있는지(부호·쉼표는 빼고, 소수 첫째 자리나 정수로 줄여 쓴 것은 허용)
+export function numbersOk(text, facts) {
+  const nums = (s) => (String(s).replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(\.\d+)?/g) || []).map(Number);
+  const known = nums(JSON.stringify(facts)), ok = new Set(known.flatMap((v) => [v, Math.round(v * 10) / 10, Math.round(v)]));
+  return nums(text).every((v) => ok.has(v));
+}
+export async function writeDaySummary(rep, timeoutMs) {
+  const facts = dayFacts(rep);
+  const prompt = `아래 자료로 오늘 하루를 짧게 요약해. 읽는 사람은 투자 초보야. 쉬운 한국어 존댓말(~해요)로 3~4문장, 250자 안쪽.
+순서: 오늘 시장이 어땠는지(누가 사고팔았는지, 어떤 업종이 강하고 약했는지) → 우리 가상계좌는 어땠는지 → 다음 거래일에 무엇을 하는지.
+자료에 없는 숫자·이유는 쓰지 마. 합계나 개수도 새로 계산하지 마. 뉴스와 주가를 원인과 결과로 잇지 마. 금액은 자료처럼 "억 원"으로 써(조로 바꾸지 마). 사라·팔라는 말은 하지 마.
+
+자료(JSON): ${JSON.stringify(facts)}
+
+JSON으로만 답해: {"summary":"..."}`;
+  let error = 'AI 답을 읽지 못했어요.';
+  for (let k = 0; k < 2; k++) {
+    const ai = await askClaude({ feature: 'day-report', prompt, maxTokens: 3000, timeoutMs, retries: 0 });
+    if (!ai.ok) { error = ai.message; continue; }
+    const j = extractJson(ai.text, 'object'), text = j && typeof j.summary === 'string' ? j.summary.trim().slice(0, 500) : '';
+    if (text && numbersOk(text, facts)) return { summary: text };
+    if (text) error = '자료에 없는 숫자가 있어서 쓰지 않았어요.';
+  }
+  return { error };
+}
 export function feedbackPrompt(rep, trades, prevIdeas, avoid) {
   const conds = Object.entries(RULE_CONDITIONS).map(([k, c]) => `${k}=${c.label}(%)`).join(', ');
   const facts = {

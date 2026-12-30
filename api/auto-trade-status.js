@@ -57,7 +57,7 @@ import { GATE_KEY, GATE_FROM, GATE_RULE, gateSince, realizedSince, indexSince, j
 import { upcoming, EARNINGS_WATCH } from './_events.js'; // 경제 일정
 import { DAILY_KEY, buildSummary, summaryText } from './_daily.js'; // 하루 요약
 import { DROPS_KEY, viewDrops } from './_drops.js'; // 급락 이유
-import { REPORT_INDEX_KEY, REPORT_PREFIX, REPORT_KEEP, addDays, buildDayReport, buildWeekReport, fetchMarketFlow, fetchSectors, holdings, judgeIdea, planRows, planSells, topFlows, tradeRows, weekPnl, writeFeedback } from './_report.js'; // 평일·주말 보고서
+import { REPORT_INDEX_KEY, REPORT_PREFIX, REPORT_KEEP, addDays, buildDayReport, buildWeekReport, fetchMarketFlow, fetchSectors, holdings, judgeIdea, planRows, planSells, topFlows, tradeRows, weekPnl, writeFeedback, writeDaySummary } from './_report.js'; // 평일·주말 보고서
 import { SIGNALS_KEY, SIGNAL_RULE, NEWS_MODES, newsModeOf, flowTone, fetchInvestorFlow } from './_signals.js';
 const BASELINE_ON = !RETIRED_IDS.includes('baseline'); // 기준선을 뺐으면 채점표는 "본전(0%)"과 비교해요
 import { METHODS_KEY, DEFAULT_METHODS, methodOf, normalizeMethod, describeMethod } from './_methods.js';
@@ -2427,7 +2427,7 @@ async function handleReportRun(req, res) {
       .concat(before ? [REPORT_PREFIX + before.id] : [], months, dates.map((d) => TRADES_KEY_PREFIX + d)));
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
     const saved = got[REPORT_PREFIX + id];
-    if (saved && !saved.partial) { res.status(200).json({ ok: true, skipped: 'done', id }); return; }
+    if (saved && !saved.partial && (week || saved.summary || saved.aiTries >= 3)) { res.status(200).json({ ok: true, skipped: 'done', id }); return; }
     if (!(await holdRun('report-' + (week ? 'week' : 'day')))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
 
     // 계좌(모든 전략 — 꺼진 전략이 들고 있는 것도 지갑에 들어가요)와 지금 시세
@@ -2458,7 +2458,18 @@ async function handleReportRun(req, res) {
       const day = (ms) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
       const news = ((got[WATCH_KEY] || {}).items || []).filter((x, i, a) => x.top && day(x.at) === date && a.findIndex((y) => y.title === x.title) === i).slice(0, 6).map((x) => ({ title: x.title, text: x.sum, dir: x.dir || 0 }));
       const doc = buildDayReport(Object.assign(common, { flow, sectors, stockFlow: topFlows(flows, nameOf, ymd), evolve: got[EVOLVE_KEY], daily: (got[DAILY_KEY] || {}).last, prevWallet: prev, news, trades, k200: pctFrom(ymd) }));
-      if (!(await saveReport(doc, index))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+      // 숫자부터 저장하고, 요약 글은 그다음에(AI가 늦거나 안 돼도 보고서는 볼 수 있게). 하루에 세 번까지만 불러요.
+      doc.aiTries = (saved && saved.aiTries) || 0; doc.summary = (saved && saved.summary) || null;
+      let list = await saveReport(doc, index);
+      if (!list) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+      if (doc.aiTries < 3) {
+        const s = await writeDaySummary(doc, 40_000);
+        doc.aiTries++;
+        if (s.summary) doc.summary = s.summary; else console.error('auto-trade-status.js(report summary):', s.error);
+        doc.partial = doc.missing.length > 0 || (!doc.summary && doc.aiTries < 3);
+        list = await saveReport(doc, list);
+        if (!list) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
+      }
       res.status(200).json({ ok: true, id, partial: doc.partial, missing: doc.missing, ms: Date.now() - t0 }); return;
     }
 

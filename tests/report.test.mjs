@@ -71,7 +71,7 @@ test('평일 보고서: 장이 끝난 날 저녁에만 만들고, 필요한 내�
   assert.equal(p.evolved.state, 'set'); assert.equal(p.evolved.picks[0].name, '현대차'); assert.equal(p.breakout.state, 'rest'); assert.equal(p['new-high'].state, 'wait');
   assert.equal(d.held[0].name, '삼성전기'); assert.ok(d.held[0].pct > 9); assert.equal(d.trades.length, 1);
   assert.deepEqual(d.sells.map((s) => s.name), ['삼성전기']); // 12/22에 사서 1/5이면 10거래일
-  assert.ok(!JSON.stringify(d).includes('모의전용')); assert.equal(aiCalls, 0);
+  assert.ok(!JSON.stringify(d).includes('모의전용')); assert.equal(aiCalls, 1); assert.ok(d.summary);
   assert.equal(d.partial, true); assert.equal(store.get('job:report-day').ok, false); // 못 정한 목록이 있으면 새벽에 다시 돌아요
 });
 test('목록이 정해지면 새벽에 채우고, 다 만든 보고서는 다시 만들지 않는다', async () => {
@@ -100,6 +100,11 @@ test('주말 보고서: 그 주만 세고, 피드백과 시험까지 하고, 끝
   assert.equal(d.next, '2027-01-04'); assert.equal(d.health.warn[0].name, '토스 연결'); assert.ok(d.feedback.summary);
   assert.equal(d.ideas.length, 1); assert.equal(d.ideas[0].test.ok, true); assert.equal(sims, 1); // 조건이 없는 아이디어는 빠져요
   const n = aiCalls; assert.equal((await run('week')).skipped, 'done'); assert.equal(aiCalls, n);
+});
+test('요약 글에 자료에 없는 숫자가 있으면 쓰지 않는다', () => {
+  const f = { a: -9284, b: 2.27, c: 9999211 };
+  assert.equal(R.numbersOk('기관이 9,284억 원 팔았고 코스닥은 2.3% 올랐어요. 지갑은 9,999,211원이에요.', f), true);
+  assert.equal(R.numbersOk('기관이 1.2조 팔았어요.', f), false);
 });
 test('AI가 계속 안 되면 세 번까지만 부른다', async () => {
   aiOk = false; const n = aiCalls;

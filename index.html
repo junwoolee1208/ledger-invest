@@ -3103,6 +3103,7 @@
 
     if(r.kind === 'day'){
       var m = r.market, kp = m.kospi || {}, kq = m.kosdaq || {}, f = r.stockFlow;
+      if(r.summary) out += '<div class="panel rp-card" style="margin:0 0 16px;"><h3>한눈에 보기</h3><div>'+E(r.summary)+'</div></div>';
       out += '<div class="stat-grid">' + stat('코스피', pc(kp.pct,2)) + stat('코스닥', pc(kq.pct,2)) + stat('외국인(코스피)', eok(kp.f)) + stat('기관(코스피)', eok(kp.i)) +
         stat('국내 지갑', K.value.toLocaleString()+'원<div class="rp-note">'+(typeof r.wallet.dayPnl === 'number' ? '지난 보고서보다 '+won(r.wallet.dayPnl) : '처음보다 '+pc(K.pct,2))+'</div>') + stat('미국 지갑', '$'+fmt(U.value,2)+'<div class="rp-note">처음보다 '+pc(U.pct,2)+'</div>') + '</div>' + warn;
       var flowT = function(name, k){ return f ? '<div class="rp-two"><div><h4>'+name+'이 많이 산 종목</h4>'+list(f[k].buy, function(x){ return row(E(x.name), eok(x.v)); }, '없어요')+'</div><div><h4>'+name+'이 많이 판 종목</h4>'+list(f[k].sell, function(x){ return row(E(x.name), eok(x.v)); }, '없어요')+'</div></div>' : ''; };

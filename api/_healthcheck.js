@@ -396,7 +396,7 @@ export async function runHealthCheck({ base, env, fetchIndex, now = Date.now() }
 // views: 이 화면을 연 날을 세요. ai: 이 AI 기능을 부른 횟수를 세요. rare: 가끔만 쓰는 게 정상인 기능("안 씀"으로 치지 않아요)
 export const USE_LIST = [
   { id: 'analysis', name: '종목분석', views: ['analysis'], ai: ['explain', 'opinion', 'sentiment'] },
-  { id: 'report', name: '보고서', views: ['report'], ai: ['week-report'] },
+  { id: 'report', name: '보고서', views: ['report'], ai: ['day-report', 'week-report'] },
   { id: 'trades', name: '매매 기록', views: ['trades'] },
   { id: 'scorecard', name: '채점표', views: ['scorecard'] },
   { id: 'changes', name: '변경 이력', views: ['strategychanges'], rare: true },
