@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 Object.assign(process.env, { KV_REST_API_URL: 'http://kv.test', KV_REST_API_TOKEN: 't', KIS_APP_KEY: 't', KIS_APP_SECRET: 't', AUTO_TRADE_SECRET: 't', ANTHROPIC_API_KEY: '' });
 
 const store = new Map(), prices = {};
-let clock = 0, index = 0, dieAtLog = false, busy = false, base = 10000;
+let clock = 0, index = 0, dieAtLog = false, busy = false, base = 10000, lockLog = [];
 const realNow = Date.now;
 Date.now = () => clock;
 const J = (o) => new Response(JSON.stringify(o), { headers: { 'content-type': 'application/json' } });
@@ -15,6 +15,7 @@ globalThis.fetch = async (url, opts) => {
     const c = JSON.parse(opts.body);
     if (c[0] === 'GET') return J({ result: store.get(c[1]) ?? null });
     if (c[0] === 'MGET') return J({ result: c.slice(1).map((k) => store.get(k) ?? null) });
+    if (c[0] === 'DEL') { lockLog.push('DEL ' + c[1]); return J({ result: 1 }); }
     if (busy && c[1] === 'lock:auto-trade') return J({ result: null });
     if (dieAtLog && /^M?SET$/.test(c[0]) && c.some((x) => /^autotrade:(log|trades|realized|daily)/.test(String(x)))) return new Response('', { status: 500 });
     if (c[0] === 'SET' || c[0] === 'MSET') { for (let i = 1; i + 1 < c.length; i += 2) { store.set(c[i], c[i + 1]); if (c[0] === 'SET') break; } return J({ result: 'OK' }); }
@@ -37,7 +38,7 @@ const A = FIXED_UNIVERSE[0].symbol;
 async function run(at) {
   clock = Date.parse(at + ':00+09:00');
   let out;
-  const res = { status: () => res, json: (o) => { out = o; return res; }, setHeader() {} };
+  const res = { status: () => res, json: (o) => { lockLog.push('reply'); out = o; return res; }, setHeader() {} };
   await engine({ query: { key: 't' }, headers: {}, method: 'GET' }, res);
   assert.ok(out && out.ok, JSON.stringify(out));
   return out.actions.map((a) => `${a.strategy} ${a.side} ${a.symbol}`);
@@ -237,10 +238,13 @@ test('함께 쓰는 지갑: 처음 한 번만 옛 계좌를 보관하고 1천만
 });
 
 test('함께 쓰는 지갑: 앞 실행이 도는 중이면 쉬어서 같은 돈을 두 번 쓰지 않는다', async () => {
-  reset(); index = -0.5; prices[A] = -6; busy = true; clock = Date.parse('2026-12-21T15:01:00+09:00');
+  reset(); index = -0.5; prices[A] = -6; lockLog = []; await run('2026-12-21T14:50');
+  assert.deepEqual(lockLog, ['DEL lock:auto-trade', 'reply']); // 잠금을 푼 뒤에 답해요(1분 뒤 실행을 막지 않게)
+  reset(); lockLog = []; busy = true; clock = Date.parse('2026-12-21T15:01:00+09:00');
   let out; const res = { status: () => res, json: (o) => { out = o; return res; }, setHeader() {} };
   await engine({ query: { key: 't' }, headers: {}, method: 'GET' }, res);
   busy = false;
+  assert.deepEqual(lockLog.filter((x) => x !== 'reply'), []); // 남이 잠근 건 풀지 않아요
   assert.equal(out.reason, 'busy'); assert.equal(store.has('autotrade:log'), false);
   prices[A] = 0;
 });

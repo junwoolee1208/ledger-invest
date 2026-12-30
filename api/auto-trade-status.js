@@ -28,6 +28,7 @@
 //   action=universe,        GET  : 고정 50종목 목록 + 마지막 점검 / POST(로그인): 지금 점검
 //   action=avoid-list,      GET  : "피해야 할 전략" 목록 / POST(로그인): { items } 저장 또는 { reset:true } 처음 목록으로
 
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
 import { kvGetJson, kvSetJson, kvCommand, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
 import {
@@ -45,6 +46,9 @@ import { US_STRONG_ID, US_STRONG_PLAN_KEY, US_STRONG_STATE_KEY, buildStrongPlan,
 import { BEAR_TREND_KEY } from './_bear.js';
 import { BROKER_CONFIG_KEY, BROKER_MONEY_KEY, BROKER_STATE_KEY, MONEY_FRESH_MS, brokerBusy, brokerConfig, brokerEmpty, brokerMoney, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
+import { NEW_HIGH_KEY } from './_newhigh.js';
+import { runJob, retryJobs } from './_jobs.js'; // 예약 작업: 걸린 시간 기록·끊긴 작업 다시 돌리기
+import { EVOLVE_KEY, missedPlans } from './_nightplan.js'; // 오늘 살 종목 목록이 없는 전략 찾기
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
 import { fetchIndexDaily } from './_bear.js';
 import { JOURNAL_KEY, SIGNAL_SCORE_KEY, recordDay, gradeDays, scoreJournal } from './_signalscore.js'; // 시그널 성적표
@@ -81,8 +85,9 @@ import {
   normalizeAiConfig, loadAiUsage, modelFor
 } from './_ai.js';
 
-// 주간 AI 심층 평가서·AI 상담처럼 AI가 길게 생각하는 기능이 있어서 60초까지 기다려요(Vercel 무료 플랜에서도 가능한 값).
-export const config = { maxDuration: 60 };
+// 주간 AI 심층 평가서·AI 상담처럼 AI가 길게 생각하는 기능도 있어요.
+// 예약 작업이 여기서 돌아서 300초까지 기다려요(Vercel 무료 플랜 최댓값, vercel.json의 fluid가 켜져 있어야 해요). 바꾸면 _jobs.js의 JOB_LIMIT_MS도 같이 바꿔요.
+export const config = { maxDuration: 300 };
 
 const FIREBASE_API_KEY = 'AIzaSyCI9mlo-KCsDagXdP4h07sPufTIns2FfZc';
 const CONFIG_KEY = 'autotrade:config';
@@ -123,7 +128,7 @@ const DEFAULT_CONFIG = {
 /* ==================== action=config ==================== */
 
 async function verifyIdToken(idToken) {
-  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
+  const r = await fetchT(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken })
@@ -1463,7 +1468,7 @@ async function loadAccount(strategyId, marketKey) {
 async function fetchDomesticQuote(token, symbol) {
   try {
     const url = `${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-price?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=${symbol}`;
-    const r = await fetch(url, { headers: kisHeaders(token, 'FHKST01010100') });
+    const r = await fetchT(url, { headers: kisHeaders(token, 'FHKST01010100') });
     if (!r.ok) return null;
     const data = await r.json();
     if (data.rt_cd !== '0' || !data.output) return null;
@@ -1479,7 +1484,7 @@ async function fetchOverseasQuote(token, symbol, preferredExcd) {
   for (const excd of order) {
     try {
       const url = `${KIS_BASE}/uapi/overseas-price/v1/quotations/price-detail?AUTH=&EXCD=${excd}&SYMB=${symbol}`;
-      const r = await fetch(url, { headers: kisHeaders(token, 'HHDFS76200200') });
+      const r = await fetchT(url, { headers: kisHeaders(token, 'HHDFS76200200') });
       if (!r.ok) continue;
       const data = await r.json();
       const o = data && data.output;
@@ -1693,7 +1698,7 @@ async function handleHome(req, res) {
     const dailyKeys = [];
     for (let m = losingFrom.slice(0, 7); m <= now.date.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) dailyKeys.push(DAILY_KEY_PREFIX + m);
     const [snap, tradesGot, names] = await Promise.all([
-      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, HEALTH_KEY, DAILY_KEY, GATE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY].concat(dailyKeys)),
+      kvMGetJson([CONFIG_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, TOSS_SYNC_STATUS_KEY, HEARTBEAT_KEY, UNIVERSE_REVIEW_KEY, TODO_DISMISS_KEY, HEALTH_KEY, DAILY_KEY, GATE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, EVOLVE_KEY, NEW_HIGH_KEY].concat(dailyKeys)),
       kvMGetJson(days.map((d) => TRADES_KEY_PREFIX + d)),
       strategyNameMap()
     ]);
@@ -1745,6 +1750,12 @@ async function handleHome(req, res) {
       const hb = snap[HEARTBEAT_KEY];
       const agoMin = hb ? (Date.now() - hb.at) / 60000 : null;
       if (hb && agoMin > 25) add('urgent', '🛑', '자동매매가 멈춘 것 같아요', '장중인데 마지막으로 돈 지 ' + Math.round(agoMin) + '분 지났어요. cron-job.org에서 1분마다 부르는 작업이 켜져 있는지 확인해 주세요.', null, 'engine-stall', String(hb.at));
+    }
+
+    // 진화형·52주 신고가는 밤에 정해 둔 목록으로만 매매해요. 아침까지 못 정했으면 그날은 조용히 쉬게 되니 알려요.
+    if (cfg && cfg.enabled && todayTrading && now.min >= 8 * 60 && now.min < 15 * 60 + 30) {
+      const missed = missedPlans(enabledMapOf(cfg), { evolved: snap[EVOLVE_KEY], 'new-high': snap[NEW_HIGH_KEY] }, now.date);
+      if (missed.length) add('warn', '📋', '오늘 살 종목을 정하지 못했어요', missed.map((id) => names[id] || id).join('·') + ' 전략이 오늘은 매매를 쉬어요. 다른 전략은 그대로 움직여요. 내일도 뜨면 Claude에게 알려 주세요.', 'auto', 'plan-missed', now.date + '|' + missed.join(','));
     }
 
     // 모의투자 주문이 스스로 멈췄는지(이 주소는 누구나 볼 수 있어서 종목·금액은 적지 않아요)
@@ -2134,7 +2145,7 @@ async function handleWatchRun(req, res) {
     const syms = got[WATCH_SYMBOLS_KEY] || {};
     if (newsModeOf(got[CONFIG_KEY] || {}) === 'off') { res.status(200).json({ ok: true, skipped: 'off' }); return; }
     if (!watchDue(got[WATCH_KEY], syms.at || 0, Date.now())) { res.status(200).json({ ok: true, skipped: 'recent' }); return; }
-    if (!(await holdRun('watch-run', 90))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    if (!(await holdRun('watch-run'))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
     const w = await runNewsWatch(await getKisToken(), got[WATCH_KEY], syms.list || [], got[SIGNALS_KEY], { now: Date.now(), maxFetch: 60, timeoutMs: 25_000 });
     if (!(await kvSetJson(WATCH_KEY, w.state))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
     res.status(200).json({ ok: w.ok, added: w.added });
@@ -2211,7 +2222,8 @@ async function handleUsage(req, res) {
    gate        GET : 합격 기준표
    match-run   GET : 밤에 한 번 — 실제로 산 종목과 백테스트가 같은지 비교(_match.js)
    모두 AI를 부르지 않고, 매매에도 영향을 주지 않아요. */
-async function holdRun(name, sec) { return (await kvCommand(['SET', 'lock:' + name, '1', 'NX', 'EX', String(sec)])) === 'OK'; }
+// 잠금은 함수가 돌 수 있는 시간(300초)보다 길어야 겹쳐 돌지 않아요.
+async function holdRun(name, sec = 310) { return (await kvCommand(['SET', 'lock:' + name, '1', 'NX', 'EX', String(sec)])) === 'OK'; }
 /* ==================== action=broker (모의투자 주문) ====================
    GET : 상태(주인만 — 계좌 금액이 들어 있어요)
    POST: { op: 'check'(연결 확인) | 'start' | 'stop' | 'resume'(잔고에 맞추고 다시 시작) | 'limits', limits }
@@ -2294,7 +2306,7 @@ async function closeBroker(today) {
 async function handleDailyClose(req, res) {
   try {
     const now = kstNowParts(), ymd = now.date.replace(/-/g, '');
-    if (!(await holdRun('daily-close', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    if (!(await holdRun('daily-close'))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
     const got = await kvMGetJson([CONFIG_KEY, KR_HOLIDAYS_KEY, SIGNALS_KEY, JOURNAL_KEY, WATCH_KEY, HEALTH_KEY, DAILY_KEY, COST_CONFIG_KEY, TRADES_KEY_PREFIX + now.date]);
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; } // 빈 일지로 덮어쓰지 않게 멈춰요
     const token = await getKisToken();
@@ -2372,7 +2384,7 @@ async function callBacktest(path, ms) {
 // 백테스트용 과거 가격을 오늘 것까지 준비해요(이미 받은 건 다시 안 받아요).
 async function prepareBars(t0, limitMs) {
   for (let b = 0, n = 1; b < n && b < 12; b++) {
-    const d = Date.now() - t0 < limitMs ? await callBacktest('mode=strategy-prep&batch=' + b, 20_000) : null;
+    const d = Date.now() - t0 < limitMs ? await callBacktest('mode=strategy-prep&batch=' + b, 60_000) : null;
     if (!d || !d.ok) return false;
     n = d.batches;
   }
@@ -2381,7 +2393,7 @@ async function prepareBars(t0, limitMs) {
 // 마지막 거래일에 실제로 산 종목·시각과 백테스트를 비교해 저장하고, 어긋나면 점검표·홈 알림에 바로 보이게 해요.
 async function handleMatchRun(req, res) {
   try {
-    if (!(await holdRun('match', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    if (!(await holdRun('match'))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
     const t0 = Date.now(), got = await kvMGetJson([KR_HOLIDAYS_KEY, MATCH_KEY, CONFIG_KEY, CHANGES_KEY, CUSTOM_KEY]);
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
     if (!(got[CONFIG_KEY] || {}).enabled) { res.status(200).json({ ok: true, skipped: 'off', message: '자동매매가 꺼져 있어요.' }); return; }
@@ -2389,8 +2401,9 @@ async function handleMatchRun(req, res) {
     // ?date=YYYY-MM-DD: 토스 자료가 늦게 올라온 날을 다시 비교할 때(마지막 거래일보다 뒤는 안 돼요)
     const asked = String(req.query.date || '');
     const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= last ? asked : last;
-    if (!(await prepareBars(t0, 35_000))) { res.status(503).json({ error: '과거 가격을 준비하지 못했어요.' }); return; }
-    const d = await callBacktest('mode=reconcile&date=' + date, Math.max(5000, 55_000 - (Date.now() - t0)));
+    if (!(await prepareBars(t0, 180_000))) { res.status(503).json({ error: '과거 가격을 준비하지 못했어요.' }); return; }
+    if (enabledMapOf(got[CONFIG_KEY]).evolved) await callBacktest('mode=evolve', 30_000); // gate-run이 진화형 목록을 못 정했으면 여기서 한 번 더(이미 정했으면 바로 끝나요)
+    const d = await callBacktest('mode=reconcile&date=' + date, Math.max(5000, 270_000 - (Date.now() - t0)));
     if (!d || !d.ok) { res.status(503).json({ error: '백테스트를 돌리지 못했어요.' }); return; }
     // 지수 값이 없던 날은 시장 필터를 KODEX 200으로 대신 계산해서 멀쩡해도 어긋나 보여요(2026-12-14·15).
     // 2026-12-22부터는 엔진이 받은 코스피200 기록(INDEX_TAPE_KEY)이 있어 토스가 끊겨도 비교해요. 기록도 코스피 분봉도 없는 날만 빼요.
@@ -2423,7 +2436,7 @@ async function handleEveningRun(req, res) {
     if (!pre) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
     const due = eveningDue(now, (pre[KR_HOLIDAYS_KEY] || {}).dates);
     if (!due.ok) { res.status(200).json({ ok: true, skipped: due.why }); return; }
-    if (!(await holdRun('evening', 60))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    if (!(await holdRun('evening'))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
     const posKeys = STRATEGY_IDS.map((id) => keysFor(id, 'KR').positionsKey);
     const got = await kvMGetJson([EVENING_KEY, METHODS_KEY].concat(posKeys));
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
@@ -2454,11 +2467,11 @@ async function handleUsRun(req, res) {
     const got = await kvMGetJson([CONFIG_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY, US_STRONG_PLAN_KEY]);
     if (!got) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
     const cfg = got[CONFIG_KEY] || {}, on = enabledMapOf(cfg), ny = nyNow(Date.now()).date, strong = got[US_STRONG_STATE_KEY] || {}, plan = got[US_STRONG_PLAN_KEY];
-    // 강한 종목을 바꾸는 날이면 살 종목부터 정해요. 엔진(30초)이 하기엔 오래 걸려서 여기(60초)서 해 두고, 엔진은 읽기만 해요.
+    // 강한 종목을 바꾸는 날이면 살 종목부터 정해요. 엔진(60초)이 하기엔 오래 걸려서 여기(300초)서 해 두고, 엔진은 읽기만 해요.
     // 엔진이 먼저 돌아 "목록 없음"으로 10분 쉬고 있을 수 있어서, 그 쉬는 시간은 무시하고 확인해요.
     const needPlan = cfg.enabled && on[US_STRONG_ID] !== false && usIndexDue(Object.assign({}, strong, { lastTryAt: 0 }), true, Date.now()) && strongRebalanceDue(strong, ny) && !(plan && plan.date === ny);
     if (!needPlan && !usIndexDue(got[US_INDEX_STATE_KEY], on[US_INDEX_ID] !== false, Date.now()) && !usIndexDue(strong, on[US_STRONG_ID] !== false, Date.now())) { res.status(200).json({ ok: true, skipped: 'not-due' }); return; }
-    if (!(await holdRun('us-run', 60))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    if (!(await holdRun('us-run'))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
     let planned = null;
     if (needPlan) {
       try {
@@ -2475,9 +2488,16 @@ async function handleUsRun(req, res) {
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
   }
 }
+/* ==================== action=jobs-retry (끊긴 예약 작업 다시 돌리기) ====================
+   vercel.json 크론이 17시대·21시대·1시대에 불러요. 실패하거나 시간초과로 끊긴 작업이 없으면 바로 끝나요(_jobs.js). */
+async function handleJobsRetry(req, res) {
+  if (!(await holdRun('jobs-retry'))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+  const out = await retryJobs(SITE_URL);
+  res.status(out.error ? 503 : 200).json(out);
+}
 async function handleGateRun(req, res) {
   try {
-    if (!(await holdRun('gate', 120))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
+    if (!(await holdRun('gate'))) { res.status(200).json({ ok: true, skipped: 'busy' }); return; }
     const t0 = Date.now(), today = todayKST();
     const monthKeys = [];
     for (let m = GATE_FROM.slice(0, 7); m <= today.slice(0, 7); m = isoAddDays(m + '-01', 32).slice(0, 7)) monthKeys.push(DAILY_KEY_PREFIX + m);
@@ -2493,16 +2513,17 @@ async function handleGateRun(req, res) {
     list.forEach((s) => { s.real = realizedSince(months, s.id, s.since); s.market = indexSince(indexRows, s.since); s.sim = null; });
 
     // 같은 기간 백테스트: 과거 가격을 오늘 것까지 준비한 뒤, 시작일이 같은 전략끼리 한 번에 계산해요.
-    if (onMap['new-high']) await callBacktest('mode=newhigh', 20_000); // 52주 신고가: 20시대에 못 정했으면 여기서 한 번 더(이미 정했으면 바로 끝나요)
-    const api = callBacktest, ready = await prepareBars(t0, 30_000);
+    if (onMap['new-high']) await callBacktest('mode=newhigh', 60_000); // 52주 신고가: 20시대에 못 정했으면 여기서 한 번 더(이미 정했으면 바로 끝나요)
+    const api = callBacktest, ready = await prepareBars(t0, 150_000);
+    let cut = !ready; // 백테스트 비교까지 다 끝내지 못했는지. 그러면 jobs-retry가 다시 돌려요
     if (ready) {
-      await callBacktest('mode=evolve', 15_000); // 진화형: 다음 거래일에 살 종목을 정해요(이미 정했으면 바로 끝나요)
+      await callBacktest('mode=evolve', 30_000); // 진화형: 다음 거래일에 살 종목을 정해요(이미 정했으면 바로 끝나요)
       const groups = {};
       list.filter((s) => s.real.sells > 0).forEach((s) => { (groups[s.since] = groups[s.since] || []).push(s); });
       // 실제처럼 켜진 전략 모두가 1천만원을 함께 쓰게 돌리고, 그중 시작일이 같은 전략의 결과만 가져와요.
       for (const since of Object.keys(groups)) {
-        const part = groups[since], left = 54_000 - (Date.now() - t0);
-        if (left < 5000) break;
+        const part = groups[since], left = 270_000 - (Date.now() - t0);
+        if (left < 5000) { cut = true; break; }
         const d = await api('mode=strategy&ids=' + encodeURIComponent(ids.slice(0, 12).join(',')) + '&together=1&start=' + since + '&end=' + today + '&cash=10000000', left);
         ((d && d.results) || []).forEach((r) => {
           const s = part.find((x) => x.id === r.id);
@@ -2512,7 +2533,7 @@ async function handleGateRun(req, res) {
     }
     const doc = { at: Date.now(), date: today, rule: GATE_RULE, rows: list.map(judgeGate) };
     if (!(await kvSetJson(GATE_KEY, doc))) { res.status(503).json({ error: '저장하지 못했어요.' }); return; }
-    res.status(200).json(Object.assign({ ok: true, simReady: ready, ms: Date.now() - t0 }, doc));
+    res.status(200).json(Object.assign({ ok: true, simReady: ready, partial: cut, ms: Date.now() - t0 }, doc));
   } catch (e) {
     console.error('auto-trade-status.js(gate-run) error:', e);
     res.status(500).json({ error: '서버 오류가 발생했습니다.' });
@@ -2562,18 +2583,19 @@ export default async function handler(req, res) {
   if (action === 'avoid-list') return handleAvoidList(req, res);
   if (action === 'signals') return handleSignals(req, res);
   if (action === 'watch') return handleWatch(req, res);
-  if (action === 'watch-run') return handleWatchRun(req, res);
+  if (action === 'watch-run') return runJob('watch-run', handleWatchRun, req, res);
   if (action === 'health') return handleHealth(req, res);
-  if (action === 'health-run') return handleHealthRun(req, res);
+  if (action === 'health-run') return runJob('health-run', handleHealthRun, req, res);
   if (action === 'usage') return handleUsage(req, res);
-  if (action === 'daily-close') return handleDailyClose(req, res);
+  if (action === 'daily-close') return runJob('daily-close', handleDailyClose, req, res);
   if (action === 'daily') return handleDaily(req, res);
   if (action === 'broker') return handleBroker(req, res);
-  if (action === 'gate-run') return handleGateRun(req, res);
-  if (action === 'match-run') return handleMatchRun(req, res);
+  if (action === 'gate-run') return runJob('gate-run', handleGateRun, req, res);
+  if (action === 'match-run') return runJob('match-run', handleMatchRun, req, res);
   if (action === 'gate') return handleGate(req, res);
-  if (action === 'evening-run') return handleEveningRun(req, res);
+  if (action === 'evening-run') return runJob('evening-run', handleEveningRun, req, res);
   if (action === 'evening') return handleEvening(req, res);
-  if (action === 'us-run') return handleUsRun(req, res);
+  if (action === 'us-run') return runJob('us-run', handleUsRun, req, res);
+  if (action === 'jobs-retry') return handleJobsRetry(req, res);
   return handleConfig(req, res);
 }

@@ -129,7 +129,8 @@ test('규칙을 바꾼 전략은 바꾼 날부터 새로 센다', () => {
 test('점검표: 다음 거래일에 살 종목을 못 정하면 알린다', () => {
   const now = Date.parse('2026-12-23T22:00:00+09:00'), cfg = { enabled: true, lineup: 3, strategies: { evolved: true } };
   const item = (ev) => checkStored({ 'autotrade:config': cfg, 'backtest:evolution:v2': ev }, { byFeature: {}, totalUsd: 0, totalCalls: 0 }, {}, now).find((x) => x.id === 'evolve');
-  assert.equal(item({ date: '2026-12-23', state: 'downFall', picks: [] }).status, 'ok');
+  assert.equal(item({ date: '2026-12-24', state: 'downFall', picks: [] }).status, 'ok');
+  assert.equal(item({ date: '2026-12-23', state: 'downFall', picks: [] }).status, 'warn'); // 밤 10시엔 내일 것이 있어야 해요(2026-12-29에 이걸 놓쳤어요)
   assert.equal(item({ date: '2026-12-22', state: 'downFall', picks: [] }).status, 'warn');
   assert.equal(item({ week: '20261221', globalBest: {} }).status, 'warn'); // 예전 방식의 기록
 });

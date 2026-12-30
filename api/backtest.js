@@ -9,7 +9,7 @@
 // mode=strategy-prep / strategy / method-search: 고정 50종목으로 실제 자동매매 전략을 기간 백테스트하고,
 //   사는/파는 방법 조합을 비교해요(로직은 _strategy-sim.js, 설명은 아래 해당 함수 위 주석).
 // mode=evolve: 진화형 자동탐색. 사이클 지도(_cycle.js)로 다음 거래일에 살 종목을 정해요.
-//   밤마다 gate-run이 부르고, 화면 버튼도 같은 주소를 써요. 정해진 날은 다시 계산하지 않아요.
+//   prep=1이면 과거 가격부터 받아요(vercel.json 크론 19시대·아침 7시대). 밤의 gate-run·match-run과 화면 버튼도 불러요. 정해진 날은 다시 계산하지 않아요.
 
 import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson } from './_kis.js';
 import {
@@ -20,6 +20,8 @@ import { DEFAULT_LINEAGES, describeStrategy, advanceGeneration } from './_evolve
 import { MARKET_STATES, SHAPES, cyclePicks, cyclePlan } from './_cycle.js'; // 진화형 자동탐색: 사이클 지도로 살 종목 정하기
 import { NEW_HIGH, NEW_HIGH_KEY, newHighName, newHighPlan, newHighPool } from './_newhigh.js'; // 52주 신고가: 다음 거래일에 살 종목·팔 종목 정하기
 import { tradingDayFn, lastClosedDay } from './_healthcheck.js';
+import { runJob } from './_jobs.js'; // 예약 작업: 걸린 시간 기록
+import { EVOLVE_KEY, prepAll } from './_nightplan.js'; // 밤에 살 종목 목록을 놓치지 않게 과거 가격부터 다 받기
 import { kvCommand, kvGetJson, kvSetJson, kvReady, kvMGetJson, kvMSetJson } from './_kv.js';
 import { FIXED_UNIVERSE, INVERSE_ETF, universeName } from './_universe.js';
 import { METHODS_KEY } from './_methods.js';
@@ -39,10 +41,10 @@ const CUSTOM_KEY = 'autotrade:custom-strategies'; // auto-trade-status.js와 같
 import { loadCosts, buyCostPct, sellCostPct } from './_costs.js';
 import { askClaude } from './_ai.js'; // AI 호출 공용 창구(사용량·예산·실패 이유 기록)
 
-// 분봉으로 단타를 계산하면 저장소에서 읽는 양이 많아서 60초까지 기다려요(다른 모드는 여전히 금방 끝나요).
-export const config = { maxDuration: 60 };
+// 분봉으로 단타를 계산하면 저장소에서 읽는 양이 많아요.
+// 예약 작업이 여기서 돌아서 300초까지 기다려요(Vercel 무료 플랜 최댓값, vercel.json의 fluid가 켜져 있어야 해요). 바꾸면 _jobs.js의 JOB_LIMIT_MS도 같이 바꿔요.
+export const config = { maxDuration: 300 };
 
-const EVOLVE_KEY = 'backtest:evolution:v2';
 const CONFIG_KEY = 'autotrade:config';
 // 자동 실행 때마다 이 중 하나를 무작위로 골라서 백테스트해요 — 특정 구간(예: 최근 1년만 좋았던 시기)에만
 // 맞춰지는 걸 피하려고 1~4년 치 중 매번 다른 기간을 시도합니다.
@@ -173,7 +175,7 @@ async function handlePresets(req, res) {
 /* ==================== mode=evolve (진화형 자동탐색: 사이클 지도) ====================
    마지막 거래일 종가까지 보고 다음 거래일에 살 종목을 정해요(계산은 _cycle.js).
    조회·계산만 하고, 정한 뒤에는 그날 목록을 바꾸지 않아서 로그인 없이 여러 번 불려도 결과가 같아요.
-   밤마다 gate-run(auto-trade-status.js)이 과거 가격을 준비한 뒤 불러요. 화면의 "다음 거래일 보기" 버튼도 같은 주소예요. */
+   저녁 7시대 크론이 prep=1로 불러서 가격부터 받고 정해요. 못 정했으면 밤(gate-run·match-run)과 다음 날 아침 7시대에 다시 해요. 화면의 "다음 거래일 보기" 버튼도 같은 주소예요. */
 function freshLineages() {
   return DEFAULT_LINEAGES.map((l) => ({ id: l.id, label: l.label, head: l.head, bestEver: null, bestStats: null, generation: 0 }));
 }
@@ -191,12 +193,22 @@ async function handleEvolve(req, res) {
     while (!isTrading(next)) next = new Date(Date.parse(next) + 86400000).toISOString().slice(0, 10);
     if (saved && saved.date === next) { res.status(200).json(cycleView(saved)); return; }
 
+    if (req.query.prep === '1') {
+      // 장중에 받으면 덜 끝난 값이라 종가가 확정된 뒤에만 받아요(그날 저녁이거나 다음 날 장이 열리기 전).
+      const kst = new Date(now + 9 * 3600 * 1000), today = kst.toISOString().slice(0, 10), h = kst.getUTCHours();
+      if (isTrading(today) && h >= 9 && h < 16) { res.status(409).json({ error: '장이 끝난 뒤(16시부터) 정할 수 있어요.' }); return; }
+      if ((await kvCommand(['SET', 'lock:evolve-prep', '1', 'NX', 'EX', '310'])) !== 'OK') { res.status(409).json({ error: '지금 정하는 중이에요. 잠시 뒤 다시 해 주세요.' }); return; }
+      if (!(await prepAll(prepBatch, 200_000))) { res.status(503).json({ error: '과거 가격을 다 받지 못했어요. 다음 실행에서 이어서 해요.', needPrep: true }); return; }
+    }
     const input = await loadSimInputs();
     if (input.error) { res.status(503).json({ error: input.error }); return; }
     // 마지막 거래일 종가까지 있어야 정해요(장중에 받은 덜 끝난 값·하루 밀린 값으로 정하면 엉뚱한 종목을 사요).
+    // 새 값을 못 받은 종목은 빼고 정해요. 10개가 넘거나 지수가 옛 값이면 정하지 않고 다음 실행에 맡겨요.
+    const old = input.staleOf(last);
+    old.forEach((s) => { delete input.bars[s]; });
     const lastYmd = last.replace(/-/g, ''), have = Object.values(input.bars).filter((rows) => rows.some((r) => r.date === lastYmd)).length;
     const indexOk = (input.indexRows || []).some((r) => r.date === lastYmd);
-    if (input.missing.length > 10 || have < 40 || !indexOk || !input.barsClosed(last)) {
+    if (input.missing.length + old.length > 10 || have < 40 || !indexOk || old.includes(INDEX_BARS_SYMBOL)) {
       if (saved) { res.status(200).json(Object.assign(cycleView(saved), { waiting: true })); return; }
       res.status(409).json({ error: '과거 가격을 준비하는 중이에요. 오늘 밤에 자동으로 정해져요.', needPrep: true }); return;
     }
@@ -214,7 +226,7 @@ async function handleEvolve(req, res) {
 }
 /* ==================== mode=newhigh (52주 신고가: 다음 거래일에 살 종목·팔 종목) ====================
    그해 50종목의 1년 치 일봉을 받아 마지막 거래일 종가까지 보고 정해요(계산은 _newhigh.js, AI 안 씀).
-   평일 20시대 크론이 부르고, 못 정했으면 23시대 gate-run이 한 번 더 불러요. 정한 날은 다시 계산하지 않아서 여러 번 불려도 결과가 같아요. */
+   평일 20시대 크론이 부르고, 못 정했으면 23시대 gate-run과 다음 날 아침 6시대 크론이 한 번 더 불러요. 정한 날은 다시 계산하지 않아서 여러 번 불려도 결과가 같아요. */
 async function handleNewHigh(req, res) {
   try {
     const got = await kvMGetJson([NEW_HIGH_KEY, KR_HOLIDAYS_KEY]);
@@ -227,7 +239,7 @@ async function handleNewHigh(req, res) {
     // 장이 막 끝난 때는 종가가 아직 안 들어왔을 수 있어서 16시부터 정해요.
     const kst = new Date(now + 9 * 3600 * 1000);
     if (last === kst.toISOString().slice(0, 10) && kst.getUTCHours() < 16) { res.status(409).json({ error: '오늘 종가가 확정된 뒤(16시부터) 정할 수 있어요.' }); return; }
-    if ((await kvCommand(['SET', 'lock:newhigh', '1', 'NX', 'EX', '90'])) !== 'OK') { res.status(409).json({ error: '지금 정하는 중이에요. 잠시 뒤 다시 해 주세요.' }); return; }
+    if ((await kvCommand(['SET', 'lock:newhigh', '1', 'NX', 'EX', '310'])) !== 'OK') { res.status(409).json({ error: '지금 정하는 중이에요. 잠시 뒤 다시 해 주세요.' }); return; }
     const token = await getKisToken(), lastYmd = last.replace(/-/g, ''), nextYmd = next.replace(/-/g, ''), pool = newHighPool(nextYmd), bars = {};
     for (let i = 0; i < pool.length; i += 5) {
       await Promise.all(pool.slice(i, i + 5).map(async (s) => {
@@ -597,7 +609,7 @@ async function handleDetail(req, res) {
 /* ==================== 기간 백테스트(전략 선택) · 방법 찾기 ====================
    고정 50종목 + 인버스 ETF + 코스피200의 일봉을 저장소에 하루 동안 보관해 두고(bt:bars:v1:종목),
    화면에서 고른 전략·기간으로 _strategy-sim.js가 계산해요.
-   - mode=strategy-prep&batch=0..N : 일봉 준비(한 번에 다 받으면 30초 제한에 걸려서 나눠 받아요). 오늘 받은 건 건너뛰어요.
+   - mode=strategy-prep&batch=0..N : 일봉 준비(다 받는 데 40초쯤 걸려서 나눠 받아요). 마지막 장이 끝난 뒤에 받은 건 건너뛰어요.
    - mode=strategy&ids=a,b&start=YYYYMMDD&end=YYYYMMDD&cash=10000000 : 기간 백테스트
    - mode=method-search&id=...&start=...&end=... : 사는/파는 방법 조합 비교(앞 2/3 기간에서 고르고 뒤 1/3에서 확인)
    조회·계산만 하고 매매나 설정은 바꾸지 않아서 로그인 없이 쓸 수 있어요(방법 "적용"은 auto-trade-status.js에서 로그인 후). */
@@ -631,47 +643,52 @@ function unpackRows(s) {
 // 코스피200 일봉은 _bear.js의 fetchIndexDaily(자동매매의 하락장 판단과 같은 함수)로 받아요.
 
 async function handleStrategyPrep(req, res) {
-  const all = barsSymbols();
-  const batches = Math.ceil(all.length / PREP_BATCH);
-  const batch = Math.max(0, Math.min(batches - 1, Number(req.query.batch) || 0));
-  const list = all.slice(batch * PREP_BATCH, (batch + 1) * PREP_BATCH);
   try {
-    const today = kstToday();
-    const cached = (await kvMGetJson(list.map((s) => BARS_PREFIX + s))) || {};
-    // 장 마감 전에 받아 둔 건 오늘 종가가 아니라서, 마감 뒤(15:40~)엔 한 번 더 받아요.
-    const closedAt = Date.parse(today + 'T15:40:00+09:00');
-    const fresh0 = (v) => !!v && v.at === today && (Date.now() < closedAt || (v.ts || 0) >= closedAt);
-    const need = list.filter((s) => !fresh0(cached[BARS_PREFIX + s]));
-    const failed = [];
-    if (need.length) {
-      const token = await getKisToken();
-      const start = ymdDaysAgo(BARS_LOOKBACK_DAYS), end = ymdDaysAgo(0);
-      const fresh = {};
-      for (let i = 0; i < need.length; i += 3) {
-        await Promise.all(need.slice(i, i + 3).map(async (sym) => {
-          try {
-            const rows = sym === INDEX_BARS_SYMBOL ? await fetchIndexDaily(token, start, end) : await fetchSymbolHistoryRange(token, sym, start, end);
-            if (rows.length >= 20) fresh[BARS_PREFIX + sym] = { at: today, ts: Date.now(), rows: packRows(rows) };
-            else failed.push(sym);
-          } catch (e) {
-            failed.push(sym);
-          }
-        }));
-      }
-      if (Object.keys(fresh).length) await kvMSetJson(fresh);
-    }
-    res.status(200).json({ ok: true, batch, batches, done: batch === batches - 1, fetched: need.length - failed.length, failed });
+    res.status(200).json(await prepBatch(Number(req.query.batch) || 0));
   } catch (e) {
     console.error('backtest.js(strategy-prep) error:', e);
     res.status(500).json({ error: e.message === 'NO_KEYS' ? 'KIS 키가 설정되지 않았습니다.' : '서버 오류가 발생했습니다.' });
   }
+}
+async function prepBatch(wanted) {
+  const all = barsSymbols();
+  const batches = Math.ceil(all.length / PREP_BATCH);
+  const batch = Math.max(0, Math.min(batches - 1, wanted));
+  const list = all.slice(batch * PREP_BATCH, (batch + 1) * PREP_BATCH);
+  const today = kstToday();
+  const cached = (await kvMGetJson(list.map((s) => BARS_PREFIX + s).concat(KR_HOLIDAYS_KEY))) || {};
+  // 마지막 거래일의 장이 끝난 뒤(15:40~)에 받은 값이면 다음 장이 끝날 때까지 새로 받을 게 없어요.
+  // 예전엔 날짜가 바뀌면 같은 값을 40초 들여 또 받아서, 아침·주말 작업이 시간초과에 가까워졌어요.
+  const closedAt = Date.parse(lastClosedDay(Date.now(), tradingDayFn((cached[KR_HOLIDAYS_KEY] || {}).dates)) + 'T15:40:00+09:00');
+  const fresh0 = (v) => !!v && (v.ts || 0) >= closedAt;
+  const need = list.filter((s) => !fresh0(cached[BARS_PREFIX + s]));
+  const failed = [];
+  if (need.length) {
+    const token = await getKisToken();
+    const start = ymdDaysAgo(BARS_LOOKBACK_DAYS), end = ymdDaysAgo(0);
+    const fresh = {};
+    for (let i = 0; i < need.length; i += 3) {
+      await Promise.all(need.slice(i, i + 3).map(async (sym) => {
+        try {
+          const rows = sym === INDEX_BARS_SYMBOL ? await fetchIndexDaily(token, start, end) : await fetchSymbolHistoryRange(token, sym, start, end);
+          if (rows.length >= 20) fresh[BARS_PREFIX + sym] = { at: today, ts: Date.now(), rows: packRows(rows) };
+          else failed.push(sym);
+        } catch (e) {
+          failed.push(sym);
+        }
+      }));
+    }
+    if (Object.keys(fresh).length) await kvMSetJson(fresh);
+  }
+  return { ok: true, batch, batches, done: batch === batches - 1, fetched: need.length - failed.length, failed };
 }
 
 // 저장해 둔 일봉을 4번에 나눠 읽어요(한 번에 너무 큰 값을 주고받지 않게).
 async function loadSimInputs() {
   const syms = barsSymbols();
   const bars = {};
-  let indexRows = null, oldest = Infinity; // oldest: 가장 먼저 받은 종목의 받은 시각
+  let indexRows = null;
+  const gotAt = {}; // 종목마다 받은 시각
   const missing = [];
   for (let i = 0; i < syms.length; i += 14) {
     const part = syms.slice(i, i + 14);
@@ -681,7 +698,7 @@ async function loadSimInputs() {
       const v = got[BARS_PREFIX + s];
       if (!v) { missing.push(s); return; }
       const rows = unpackRows(v.rows);
-      oldest = Math.min(oldest, v.ts || 0);
+      gotAt[s] = v.ts || 0;
       if (s === INDEX_BARS_SYMBOL) indexRows = rows; else bars[s] = rows;
     });
   }
@@ -698,7 +715,7 @@ async function loadSimInputs() {
     ['positionPct', 'stopLossPct', 'takeProfitPct', 'maxTradesPerDay'].forEach((f) => { if (typeof o[f] === 'number') riskOverrides[id][f] = o[f]; });
   });
   return {
-    bars, indexRows, missing, barsClosed: (day) => oldest >= Date.parse(day + 'T15:40:00+09:00'), customs: Array.isArray(customs) ? customs : [],
+    bars, indexRows, missing, staleOf: (day) => Object.keys(gotAt).filter((s) => gotAt[s] < Date.parse(day + 'T15:40:00+09:00')), customs: Array.isArray(customs) ? customs : [],
     opts: {
       costs, methods: methods || {}, daytrade: cfg && cfg.daytrade, riskOverrides, dipAvgDays: dipAvgDaysOf(cfg), trendRest: trendRestOf(cfg), calmRest: calmRestOf(cfg)
     }
@@ -1109,13 +1126,13 @@ async function handleReconcile(req, res) {
 export default async function handler(req, res) {
   const mode = (req.query.mode || 'presets').trim();
 
-  if (mode === 'newhigh') return handleNewHigh(req, res);
+  if (mode === 'newhigh') return runJob('newhigh', handleNewHigh, req, res);
   if (mode === 'evolve') {
     if (!kvReady()) {
       res.status(500).json({ error: 'KV(Upstash Redis)가 설정되지 않았습니다.' });
       return;
     }
-    return handleEvolve(req, res);
+    return runJob('evolve', handleEvolve, req, res);
   }
 
   if (mode === 'regime-evolve') {
@@ -1143,7 +1160,7 @@ export default async function handler(req, res) {
       return;
     }
     if (mode === 'toss-upload') return handleTossUpload(req, res);
-    if (mode === 'minute-fill') return handleMinuteFill(req, res);
+    if (mode === 'minute-fill') return runJob('minute-fill', handleMinuteFill, req, res);
     if (mode === 'toss-status') return handleTossStatus(req, res);
     if (mode === 'walk-forward') return handleWalkForward(req, res);
     if (mode === 'minute-day') return handleMinuteDay(req, res);

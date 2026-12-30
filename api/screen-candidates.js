@@ -14,7 +14,7 @@ import {
   screenSlot, beforeFirstPick, screenIsFresh
 } from './_picks.js';
 
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
 const CONFIG_KEY = 'autotrade:config';
 

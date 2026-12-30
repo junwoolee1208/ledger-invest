@@ -15,7 +15,7 @@
 
 import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson } from './_kis.js';
 
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
 function todayYYYYMMDD() {
   const d = new Date();

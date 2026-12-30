@@ -14,6 +14,7 @@
 // 불리하게(살 땐 비싸게, 팔 땐 싸게) 체결되는 경우가 많아요. 매매가 잦을수록 이 차이가 쌓여 시뮬레이션이 실제보다
 // 좋아 보이므로, 살 때·팔 때 각각 이 비율만큼 비용으로 더 빼서 현실에 가깝게 맞춥니다. (증권사 수수료가 아니라 추정치)
 
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { kvGetJson } from './_kv.js';
 
 export const COST_CONFIG_KEY = 'autotrade:cost-config';
@@ -123,7 +124,7 @@ export function estimateOverseasTax(costs, annualPnlKrw) {
 // 원/달러 환율 (키 없는 공개 API). 실패하면 null — 호출하는 쪽에서 대체값을 정합니다.
 export async function fetchUsdKrw() {
   try {
-    const r = await fetch('https://open.er-api.com/v6/latest/USD');
+    const r = await fetchT('https://open.er-api.com/v6/latest/USD');
     if (!r.ok) return null;
     const d = await r.json();
     return d && d.rates && d.rates.KRW ? d.rates.KRW : null;

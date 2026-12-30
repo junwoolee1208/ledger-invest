@@ -4,6 +4,7 @@
 // 들고 있는 종목의 가격을 기록하고, 선에 닿은 순간을 남겨 뒀다가 그 종목을 실제로 판 가격과 비교해요.
 // **매매에는 쓰지 않아요.** 자동매매는 지금처럼 정규 시간(9:00~15:30) 한국거래소 가격으로만 사고팔아요.
 // 저녁 가격은 우리가 가진 백테스트 자료(9:00~15:30 분봉)에 없어서, 이렇게 모은 기록이 유일한 근거가 돼요.
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { KIS_BASE, kisHeaders, num } from './_kis.js';
 import { STRATEGY_IDS, keysFor } from './_strategies.js';
 import { baseRiskOf } from './_entryrules.js';
@@ -26,7 +27,7 @@ export async function fetchEveningQuote(token, symbol) {
   let krx = null, got = null;
   for (const code of QUOTE_CODES) {
     try {
-      const r = await fetch(`${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-price?FID_COND_MRKT_DIV_CODE=${code}&FID_INPUT_ISCD=${symbol}`,
+      const r = await fetchT(`${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-price?FID_COND_MRKT_DIV_CODE=${code}&FID_INPUT_ISCD=${symbol}`,
         { headers: kisHeaders(token, 'FHKST01010100') });
       if (!r.ok) continue;
       const d = await r.json();
@@ -39,7 +40,7 @@ export async function fetchEveningQuote(token, symbol) {
   }
   if (got && got.src !== 'J' && krx === null) {
     try {
-      const r = await fetch(`${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-price?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=${symbol}`, { headers: kisHeaders(token, 'FHKST01010100') });
+      const r = await fetchT(`${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-price?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=${symbol}`, { headers: kisHeaders(token, 'FHKST01010100') });
       const d = r.ok ? await r.json() : null;
       krx = d && d.rt_cd === '0' && d.output ? num(d.output.stck_prpr) : null;
     } catch (e) { krx = null; }

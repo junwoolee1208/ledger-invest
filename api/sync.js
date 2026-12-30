@@ -4,11 +4,12 @@
 // Firebase ID 토큰을 서버에서 직접 검증(identitytoolkit REST API)해서 uid를 확인한 뒤,
 // 그 uid를 키로 Vercel KV에 데이터를 저장/조회/삭제합니다.
 // (firebase-admin SDK나 서비스 계정 키가 필요 없습니다.)
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 
 const FIREBASE_API_KEY = 'AIzaSyCI9mlo-KCsDagXdP4h07sPufTIns2FfZc';
 
 async function verifyIdToken(idToken) {
-  const r = await fetch(
+  const r = await fetchT(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`,
     {
       method: 'POST',
@@ -67,7 +68,7 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      const r = await fetch(kvUrl(`/get/${encodeURIComponent(key)}`), { headers: kvHeaders() });
+      const r = await fetchT(kvUrl(`/get/${encodeURIComponent(key)}`), { headers: kvHeaders() });
       if (!r.ok) throw new Error('KV_GET_FAILED');
       const data = await r.json();
       if (!data.result) {
@@ -99,7 +100,7 @@ export default async function handler(req, res) {
         portfolio: body.portfolio || [],
         memos: (body.memos && typeof body.memos === 'object') ? body.memos : {}
       });
-      const r = await fetch(kvUrl(`/set/${encodeURIComponent(key)}`), {
+      const r = await fetchT(kvUrl(`/set/${encodeURIComponent(key)}`), {
         method: 'POST',
         headers: Object.assign({ 'Content-Type': 'text/plain' }, kvHeaders()),
         body: value
@@ -110,7 +111,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
-      const r = await fetch(kvUrl(`/del/${encodeURIComponent(key)}`), {
+      const r = await fetchT(kvUrl(`/del/${encodeURIComponent(key)}`), {
         method: 'POST',
         headers: kvHeaders()
       });

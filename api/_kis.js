@@ -2,6 +2,7 @@
 // 한국투자증권(KIS) Open API 공용 헬퍼 — 토큰 발급/캐싱을 모든 KIS 관련 함수에서 공유합니다.
 // Vercel 서버리스 함수는 각각 독립 실행되므로 모듈 스코프 캐시는 "웜" 상태 동안만 유지되지만,
 // 그래도 같은 함수가 짧은 시간 내 여러 번 불릴 때 재발급을 크게 줄여줍니다.
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 
 export const KIS_BASE = 'https://openapi.koreainvestment.com:9443';
 
@@ -24,7 +25,7 @@ const KV_TOKEN_KEY = 'kis_access_token';
 async function kvCommand(cmdArray) {
   if (!KV_REST_URL || !KV_REST_TOKEN) return null;
   try {
-    const r = await fetch(KV_REST_URL, {
+    const r = await fetchT(KV_REST_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${KV_REST_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(cmdArray)
@@ -52,7 +53,7 @@ async function kvSetToken(tokenObj, ttlSeconds) {
 }
 
 async function requestNewToken(appKey, appSecret) {
-  const res = await fetch(`${KIS_BASE}/oauth2/tokenP`, {
+  const res = await fetchT(`${KIS_BASE}/oauth2/tokenP`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -134,7 +135,7 @@ export async function fetchKisJson(url, headers) {
   for (let i = 0; i < delays.length; i++) {
     if (delays[i]) await sleep(delays[i]);
     try {
-      const r = await fetch(url, { headers });
+      const r = await fetchT(url, { headers });
       if (!r.ok) {
         if (r.status === 429 || r.status >= 500) continue; // 일시적 오류 → 재시도
         return null; // 4xx 등은 재시도해도 의미 없음

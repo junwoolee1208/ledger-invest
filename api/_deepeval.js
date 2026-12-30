@@ -51,7 +51,7 @@ ${scorecardText(scorecard)}
    "nextExperiments":[{"what":"무엇을 바꿔볼지","why":"왜","expected":"기대 효과"}],"recommendation":"keep|tune|pause|investigate"}],
  "system":{"picking":"종목 고르기 평가 2문장","learning":"자동조정 학습 평가 2문장"}}`;
 
-  const ai = await askClaude({ feature: 'deep-eval', prompt, maxTokens: 16000, timeoutMs: 55_000 });
+  const ai = await askClaude({ feature: 'deep-eval', prompt, maxTokens: 16000, timeoutMs: 120_000 });
   if (!ai.ok) return { ok: false, reason: ai.reason, message: ai.message };
   const parsed = extractJson(ai.text, 'object');
   const report = {

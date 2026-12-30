@@ -21,7 +21,7 @@ test('화면 스크립트 문법', () => {
 test('크론 주소가 실제로 있는 기능을 부른다', () => {
   const { crons } = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
   for (const c of crons) {
-    const [, file, name] = /^\/api\/([\w-]+)\?(?:action|mode)=([\w-]+)$/.exec(c.path);
+    const [, file, name] = /^\/api\/([\w-]+)\?(?:action|mode)=([\w-]+)(?:&[\w=&-]+)?$/.exec(c.path);
     assert.ok(fs.readFileSync(new URL(file + '.js', api), 'utf8').includes(`'${name}'`), c.path);
   }
 });

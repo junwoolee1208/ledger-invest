@@ -8,6 +8,7 @@
 // 차트 조회에서도 그대로 재사용해서 불필요한 중복 조회도 줄입니다.
 // 뉴스(Finnhub)는 한국투자증권과 무관한 별개 서비스라 시세/차트와 병렬로 호출해도 안전합니다.
 
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson, fetchKrName } from './_kis.js';
 import { universeName } from './_universe.js';
 import { scoreNewsSentiment } from './_sentiment.js';
@@ -16,7 +17,7 @@ import { TOSS_META_KEY } from './_minute-data.js';
 import { SIGNALS_KEY, SIGNAL_ONE_PREFIX, DART_MAP_KEY, buildOneSignal, fetchInvestorFlow, fetchKisNews, flowTone } from './_signals.js';
 
 // 여러 API를 순서대로 호출하다 보니 기본 실행시간 제한(10초)을 넘을 수 있어 여유를 둡니다.
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
 const EXCHANGES = ['NAS', 'NYS', 'AMS'];
 const PRDT_TYPE_CD = { NAS: '512', NYS: '513', AMS: '529' };
@@ -131,7 +132,7 @@ async function fetchNewsArticles(symbol, market, apiKey) {
     const url =
       `https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(fhSymbol)}` +
       `&from=${fmtDate(from)}&to=${fmtDate(to)}&token=${apiKey}`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) return [];
     const data = await r.json();
     if (!Array.isArray(data)) return [];
@@ -208,7 +209,7 @@ async function usEarningsDate(symbol, apiKey) {
     const from = new Date();
     const to = new Date(Date.now() + 100 * 86400000);
     const url = `https://finnhub.io/api/v1/calendar/earnings?symbol=${encodeURIComponent(symbol)}&from=${fmtDate(from)}&to=${fmtDate(to)}&token=${apiKey}`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) return null;
     const data = await r.json();
     const list = (data && Array.isArray(data.earningsCalendar) ? data.earningsCalendar : []).filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date));

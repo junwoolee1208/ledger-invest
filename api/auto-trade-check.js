@@ -16,6 +16,8 @@
 // 보안: 아무나 이 URL을 호출해서 매매를 조작하지 못하도록, 쿼리 파라미터 key가
 // 환경변수 AUTO_TRADE_SECRET과 일치할 때만 동작합니다.
 
+import { capture, reply } from './_jobs.js';
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { getKisToken, kisHeaders, num, KIS_BASE } from './_kis.js';
 import { kvCommand, kvGetJson, kvSetJson, kvMGetJson, kvMSetJson, kvReady } from './_kv.js';
 import { fetchOverseasHistoryRange, fetchSymbolHistory, scoreForStrategy, DAILY_LOOKBACK_DAYS, factorsAsOf, regimeAsOf } from './_backtest-core.js';
@@ -53,7 +55,7 @@ import { BROKER_CONFIG_KEY, BROKER_STATE_KEY, brokerBusy, brokerConfig, brokerSt
 import { KR_HOLIDAYS_KEY, HEARTBEAT_KEY, INDEX_TAPE_KEY, tapeAdd, krOpenMinOf } from './_minute-data.js';
 import { normalizeRule, ruleSignal, ruleDayRules } from './_rules.js'; // 화면에서 조립한 전략(전략연구실 "전략 조립") // 토스증권 장 운영 달력에서 받아 둔 국내 휴장일(tools/toss-sync.mjs meta)
 
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
 const CONFIG_KEY = 'autotrade:config';
 const LOG_KEY = 'autotrade:log';
@@ -76,7 +78,7 @@ const MAX_CHANGES = 200;
 
 // ---- 진화형(자동탐색) 전략 — 전략연구실의 "진화형 탐색"이 찾아낸 최신 조합을 실시간으로 그대로 따라감 ----
 import { NEW_HIGH_KEY, newHighName, newHighShouldExit } from './_newhigh.js'; // 52주 신고가: 밤에 정한 살 종목·팔 종목
-const EVOLVE_KEY = 'backtest:evolution:v2'; // 진화형(_cycle.js)이 오늘 살 종목 — backtest.js(mode=evolve)가 밤마다 저장하고 여기선 읽기만 함
+import { EVOLVE_KEY } from './_nightplan.js'; // 진화형이 다음 거래일에 살 종목(저장은 backtest.js mode=evolve)
 // 종목별 팩터는 "하루치 일봉" 기준이라 같은 날 안에서는 바뀌지 않습니다. 외부 스케줄러가 몇 분 간격으로
 // 자주 호출해도, 하루에 한 번만 계산해서 캐시해두고 재사용합니다(새 후보가 생기면 그 종목만 추가 계산).
 const EVOLVED_FACTORS_KEY = 'autotrade:evolved-factors:cache';
@@ -263,7 +265,7 @@ function marketClock(marketKey) {
 
 async function fetchDomesticQuote(token, symbol) {
   const url = `${KIS_BASE}/uapi/domestic-stock/v1/quotations/inquire-price?FID_COND_MRKT_DIV_CODE=J&FID_INPUT_ISCD=${symbol}`;
-  const r = await fetch(url, { headers: kisHeaders(token, 'FHKST01010100') });
+  const r = await fetchT(url, { headers: kisHeaders(token, 'FHKST01010100') });
   if (!r.ok) return null;
   const data = await r.json();
   if (data.rt_cd !== '0' || !data.output) return null;
@@ -284,7 +286,7 @@ async function fetchOverseasQuote(token, symbol, preferredExcd) {
   for (const excd of order) {
     try {
       const url = `${KIS_BASE}/uapi/overseas-price/v1/quotations/price-detail?AUTH=&EXCD=${excd}&SYMB=${symbol}`;
-      const r = await fetch(url, { headers: kisHeaders(token, 'HHDFS76200200') });
+      const r = await fetchT(url, { headers: kisHeaders(token, 'HHDFS76200200') });
       if (!r.ok) continue;
       const data = await r.json();
       const o = data && data.output;
@@ -312,7 +314,7 @@ async function explainStopLoss(ctx, apiKey) {
 매수가: ${ctx.avgPrice} → 손절가: ${ctx.price} (${ctx.pnlPct}%)
 보유 기간: ${ctx.holdingDays}일 (매수일 ${ctx.entryDate} → 매도일 ${ctx.today})`;
 
-  const ai = await askClaude({ feature: 'stoploss-reason', prompt, maxTokens: 2000, timeoutMs: 15_000 });
+  const ai = await askClaude({ feature: 'stoploss-reason', prompt, maxTokens: 2000, timeoutMs: 15_000, retries: 0 });
   return ai.ok ? ai.text : null;
 }
 
@@ -377,7 +379,7 @@ ${lessons}
 아래 JSON 형식으로만 답해(다른 설명 없이):
 {"action":"experiment 또는 hold 또는 buy-rule-problem","lessonUsed":"지금까지 실험에서 배운 점을 1문장으로","hypothesis":"이번에 바꾸면 왜 나아질지 1~2문장","expected":"어떤 숫자가 어떻게 변할지(예: 손절 비율 70%→50% 이하)","diagnosis":"지금 성적의 원인 2문장, 숫자 근거","stopLossPct":숫자,"takeProfitPct":숫자,"positionPct":숫자,"maxTradesPerDay":숫자}`;
 
-  const ai = await askClaude({ feature: 'adjust', prompt, maxTokens: 8000, timeoutMs: 20_000 });
+  const ai = await askClaude({ feature: 'adjust', prompt, maxTokens: 8000, timeoutMs: 20_000, retries: 0 });
   return ai.ok ? extractJson(ai.text, 'object') : null;
 }
 
@@ -1197,8 +1199,16 @@ async function runUsIndex(token, today, on, fetchQuote, costs) {
   return r.actions;
 }
 
+// 앞 실행이 도는 동안 겹치지 않게 잠가요. 잠금은 함수가 돌 수 있는 시간(60초)보다 길고, 끝나면 바로 풀어서 1분 뒤 실행을 막지 않아요.
+// 답을 보낸 뒤에는 서버가 멈출 수 있어서, 잠금을 푼 다음에 답을 보내요.
+const ENGINE_LOCK = 'lock:auto-trade', LOCK_SEC = 65;
 export default async function handler(req, res) {
-  const t0 = Date.now(); // 실행 시간 제한(30초) 안에서 뉴스 모으기를 할지 판단해요
+  const lock = {}, out = await capture((r) => runEngine(req, r, lock));
+  if (lock.at && Date.now() - lock.at < (LOCK_SEC - 5) * 1000) await kvCommand(['DEL', ENGINE_LOCK]); // 오래 걸렸으면 이미 풀려 남의 잠금일 수 있어서 두어요
+  reply(res, out);
+}
+async function runEngine(req, res, lock) {
+  const t0 = Date.now(); // 실행 시간 제한(60초) 안에서 뉴스 모으기를 할지 판단해요
   if (!kvReady()) {
     res.status(500).json({ error: 'KV(Upstash Redis)가 설정되지 않았습니다.' });
     return;
@@ -1262,14 +1272,15 @@ export default async function handler(req, res) {
     res.status(200).json({ skipped: true, reason: 'disabled' });
     return;
   }
-  // 앞 실행이 아직 도는 중이면 쉬어요. 이제 돈을 함께 쓰니, 겹쳐 돌면 같은 돈을 두 번 쓸 수 있어요(실행은 길어야 30초).
+  // 앞 실행이 아직 도는 중이면 쉬어요. 이제 돈을 함께 쓰니, 겹쳐 돌면 같은 돈을 두 번 쓸 수 있어요.
   // 미국 전략 둘은 하루 한 번 판단하는 그 실행만 잠가요(평소 밤 실행에서 저장소 명령이 늘지 않게).
   const usIndexNow = usOpen && usIndexDue(snap[US_INDEX_STATE_KEY], strategyEnabled(cfg, US_INDEX_ID), Date.now());
   const usStrongNow = usOpen && usIndexDue(snap[US_STRONG_STATE_KEY], strategyEnabled(cfg, US_STRONG_ID), Date.now());
-  if ((krOpen || usIndexNow || usStrongNow) && (await kvCommand(['SET', 'lock:auto-trade', '1', 'NX', 'EX', '35'])) !== 'OK') {
+  if ((krOpen || usIndexNow || usStrongNow) && (await kvCommand(['SET', ENGINE_LOCK, '1', 'NX', 'EX', String(LOCK_SEC)])) !== 'OK') {
     res.status(200).json({ skipped: true, reason: 'busy' });
     return;
   }
+  if (krOpen || usIndexNow || usStrongNow) lock.at = Date.now();
   cfg._lateMin = krOpenMin - KR_OPEN_MIN; // 오늘 장이 평소보다 몇 분 늦게 여는지
   cfg._krHoliday = krHoliday || krNotYet; // 이번 실행 동안만 쓰는 값(저장되지 않음)
 
@@ -1645,7 +1656,7 @@ export default async function handler(req, res) {
     }
 
     // 종목 시그널 모으기: 30분마다 한 바퀴, 한 번에 10종목(뉴스 제목·외국인/기관 매매·새 소식만 AI 점수).
-    // 30초 실행 제한에 걸리지 않게 앞 작업이 오래 걸린 실행에선 건너뛰고 다음 실행에서 해요.
+    // 실행 제한에 걸리지 않게 앞 작업이 오래 걸린 실행에선 건너뛰고 다음 실행에서 해요.
     // 매매 기록을 모두 저장한 뒤에 돌아요(느린 일이 먼저면, 끊겼을 때 기록이 늦어져요).
     if (krOpen && cfg._newsMode !== 'off' && Date.now() - t0 < 15000) {
       try {
@@ -1695,7 +1706,7 @@ export default async function handler(req, res) {
 
     // 홈 "지금 할 일"이 "자동매매가 멈췄는지"를 알 수 있게 장중 10분마다 한 번 시각을 남겨요(매번 쓰면 저장소 한도를 써서).
     if (krOpen && marketClock('KR').minutes % 10 === 0) {
-      try { await kvSetJson(HEARTBEAT_KEY, { at: Date.now(), date: today, idx: !!cfg._index }); } catch (e) { /* 기록 실패는 매매와 상관없어요 */ }
+      try { await kvSetJson(HEARTBEAT_KEY, { at: Date.now(), date: today, idx: !!cfg._index, ms: Date.now() - t0 }); } catch (e) { /* 기록 실패는 매매와 상관없어요 */ }
     }
 
     res.status(200).json({ ok: true, actions: allActions, strategies: results, checkedAt: Date.now() });

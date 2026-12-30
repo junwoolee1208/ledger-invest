@@ -35,7 +35,8 @@ import { US_STRONG_SINCE, US_STRONG_STATE_KEY, strongPoolYears } from './_usstro
 import { MARKET_STATES } from './_cycle.js';
 import { CYCLE_TABLE } from './_cycle-table.js';
 import { EVENING_KEY, EVENING_SINCE, eveningSummary } from './_evening.js';
-const EVOLVE_KEY = 'backtest:evolution:v2'; // 진화형이 다음 거래일에 살 종목(backtest.js mode=evolve)
+import { ENGINE_LIMIT_MS, JOBS, JOB_KEYS, jobKey, jobState } from './_jobs.js';
+import { EVOLVE_KEY } from './_nightplan.js'; // 진화형이 다음 거래일에 살 종목(저장은 backtest.js mode=evolve)
 const AVG_POS_KEY = keysFor('dip-avg', 'KR').positionsKey; // 급락 평단 낮추기 가상계좌의 보유 종목
 
 export const HEALTH_KEY = 'health:v1'; // { at, date, items, log:[{date,bad,warn}], index, reviewedAt }
@@ -71,6 +72,7 @@ export function lastClosedDay(now, isTrading) {
 // 상태: ok 정상 / warn 확인 필요 / bad 고장 / idle 쉬는 중(꺼 둠·선택 기능)
 // home:false = 홈에 이미 같은 내용의 알림이 따로 있어서 겹치지 않게 빼는 것
 export const STORED_KEYS = [
+  ...JOB_KEYS,
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
   SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY
 ];
@@ -150,17 +152,19 @@ export function checkStored(got, aiUsage, env, now) {
   else add(...S, 'ok', `미국 ${md(uss.date)}에 점검했어요${uss.rebalanced ? ` · 종목은 ${md(uss.rebalanced)}에 정했어요` : ''}`);
 
   // 진화형: 밤마다 다음 거래일에 살 종목을 정해요. 못 정하면 그날은 새로 사지 않으니 알려요.
+  // 종목 정하기는 저녁 7시대라 밤 9시부터는 다음 거래일 것이 있어야 해요(2026-12-29엔 이걸 안 봐서 놓쳤어요).
+  const lateNight = new Date(now + 9 * 3600 * 1000).getUTCHours() >= 21, noNext = (p) => lateNight && last === today && p.date <= last;
   const ev = got[EVOLVE_KEY], tableAge = CYCLE_TABLE.trainedTo ? Math.round((Date.parse(today) - Date.parse(CYCLE_TABLE.trainedTo.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))) / 86400000) : 9999;
   if (!on.evolved) add('evolve', '자동매매', '진화형 종목 고르기', 'idle', '전략이 꺼져 있어요');
-  else if (!ev || !ev.picks || behind(ev.date)) add('evolve', '자동매매', '진화형 종목 고르기', 'warn', '살 종목을 정하지 못해서 새로 사지 않고 있어요');
+  else if (!ev || !ev.picks || behind(ev.date) || noNext(ev)) add('evolve', '자동매매', '진화형 종목 고르기', 'warn', '살 종목을 정하지 못했어요. 내일 아침까지 다시 해 봐요', false); // 아침에도 못 정하면 홈이 따로 알려요
   else if (tableAge > 400) add('evolve', '자동매매', '진화형 종목 고르기', 'warn', '사이클 지도가 1년 넘게 지났어요. 클로드에게 "사이클 지도 새로 만들어줘"라고 해 주세요');
   else add('evolve', '자동매매', '진화형 종목 고르기', 'ok', `시장은 "${MARKET_STATES[ev.state]}" · 살 만한 종목 ${ev.picks.length}개`);
 
   // 52주 신고가: 평일 20시대에 다음 거래일 할 일을 정해요. 못 정하면 사지도 팔지도 않으니 알려요. 새해 50종목은 사람이 만들어야 해요.
-  const nh = got[NEW_HIGH_KEY], N = ['newhigh', '자동매매', '52주 신고가 종목 고르기'], lateNight = new Date(now + 9 * 3600 * 1000).getUTCHours() >= 21;
+  const nh = got[NEW_HIGH_KEY], N = ['newhigh', '자동매매', '52주 신고가 종목 고르기'];
   if (!on['new-high']) add(...N, 'idle', '전략이 꺼져 있어요');
   else if (!nh && last < STRATEGY_SINCE['new-high']) add(...N, 'idle', '저녁 8시쯤 처음으로 종목을 정해요');
-  else if (!nh || behind(nh.date) || (lateNight && last === today && nh.date <= last)) add(...N, 'warn', '살 종목과 팔 종목을 정하지 못해서 사고팔지 않고 있어요');
+  else if (!nh || behind(nh.date) || noNext(nh)) add(...N, 'warn', '살 종목과 팔 종목을 정하지 못했어요. 내일 아침까지 다시 해 봐요', false);
   else if (today.slice(5) >= '01-15' && !newHighPoolYears().includes(today.slice(0, 4))) add(...N, 'warn', '올해 50종목 목록을 만들어야 해요(Claude에게 "신고가 종목 목록 만들어줘")');
   else add(...N, 'ok', `${md(nh.date)}에 살 만한 종목 ${nh.buys.length}개`);
 
@@ -171,6 +175,17 @@ export function checkStored(got, aiUsage, env, now) {
   else if (isHalted(bs, bc)) add(...BK, 'bad', '문제가 생겨 스스로 멈췄어요', false);
   else if (behind(bs.checkedDate) && iso(bc.onAt || 0) < last) add(...BK, 'warn', bs.checkedDate ? `${md(bs.checkedDate)} 뒤로 모의계좌를 확인하지 못했어요` : '모의계좌를 아직 확인하지 못했어요');
   else add(...BK, 'ok', `주문 ${bs.stats.sent}번 · 잔고 어긋남 ${bs.stats.mismatch}번`);
+  // 예약 작업: 시간초과로 끊긴 것, 실패한 것, 제한 시간의 절반을 넘겨 곧 끊길 것 같은 것을 알려요.
+  const jobs = JOBS.map((j) => { const r = got[jobKey(j.id)]; return { name: j.name, s: jobState(r, now), sec: r && r.end ? Math.round((r.end - r.start) / 1000) : 0 }; });
+  const jobsOf = (s) => jobs.filter((j) => j.s === s), J = ['jobs', '자동매매', '예약 작업 시간'], engineSec = hb && hb.ms ? Math.round(hb.ms / 1000) : 0;
+  const trouble = [
+    ...jobsOf('cut').map((j) => `${j.name}: 시간이 모자라 끊겼어요`), ...jobsOf('failed').map((j) => `${j.name}: 실패했어요`),
+    ...jobsOf('slow').map((j) => `${j.name}: 느려졌어요(${j.sec}초)`), ...(hb && hb.ms > ENGINE_LIMIT_MS / 2 ? [`자동매매 한 번: 느려졌어요(${engineSec}초)`] : [])
+  ];
+  const ran = jobs.filter((j) => j.sec || j.s === 'ok').sort((a, b) => b.sec - a.sec);
+  if (trouble.length) add(...J, 'warn', trouble.join(' · ') + (jobsOf('cut').length + jobsOf('failed').length ? ' — 저절로 다시 돌려요' : ''));
+  else if (!ran.length) add(...J, 'idle', '아직 기록이 없어요');
+  else add(...J, 'ok', `모두 끝까지 돌았어요. 가장 오래 걸린 건 ${ran[0].name} ${ran[0].sec}초(제한 300초)`);
   // 주인 잠금: 없으면 아무도 설정을 못 바꿔요
   add('owner', '자동매매', '주인만 바꾸기', env.OWNER_EMAIL ? 'ok' : 'bad', env.OWNER_EMAIL ? '주인만 설정을 바꿀 수 있어요' : 'Vercel 환경변수에 OWNER_EMAIL을 넣어 주세요');
 

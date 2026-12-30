@@ -7,6 +7,7 @@
 // 자동매매(auto-trade-check.js)·종목분석(analysis.js)·홈(auto-trade-status.js)이 같은 계산을 써서
 // "화면에선 호재인데 자동매매는 악재로 봤다" 같은 일이 없게 해요.
 
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { kisHeaders, num, KIS_BASE, fetchKisJson } from './_kis.js';
 import { askClaude, extractJson } from './_ai.js';
 
@@ -90,7 +91,7 @@ export async function fetchDartDay(apiKey, ymd, maxPages) {
   for (let page = 1; page <= (maxPages || 5); page++) {
     try {
       const url = `https://opendart.fss.or.kr/api/list.json?crtfc_key=${encodeURIComponent(apiKey)}&bgn_de=${ymd}&end_de=${ymd}&page_no=${page}&page_count=100`;
-      const r = await fetch(url);
+      const r = await fetchT(url);
       if (!r.ok) break;
       const d = await r.json();
       if (d.status !== '000' || !Array.isArray(d.list)) break;
@@ -108,7 +109,7 @@ export async function fetchDartCorp(apiKey, corpCode, days) {
   try {
     const url = `https://opendart.fss.or.kr/api/list.json?crtfc_key=${encodeURIComponent(apiKey)}&corp_code=${corpCode}` +
       `&bgn_de=${kstYmd(Date.now() - (days || 30) * DAY_MS)}&end_de=${kstYmd()}&page_no=1&page_count=30`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) return [];
     const d = await r.json();
     return d.status === '000' && Array.isArray(d.list) ? d.list.map(dartItem) : [];
@@ -167,7 +168,7 @@ export async function scoreSignals(entries) {
     `각 항목: {"s":"종목코드","score":-1.0~1.0(음수=악재, 양수=호재, 0=중립 또는 근거 부족),"reason":"이유 한 줄(15자 안팎, '~로'로 끝내기. 예: 선박 2척 수주로, 유상증자 결정으로)"}\n` +
     `- 제목만으로 판단이 어렵거나 이미 지난 이야기면 0에 가깝게.\n- 광고성·단순 시황 기사는 무시.\n- 다른 설명 없이 JSON 배열만.\n\n${lines}`;
   try {
-    const ai = await askClaude({ feature: 'news-signal', prompt, maxTokens: 3000 });
+    const ai = await askClaude({ feature: 'news-signal', prompt, maxTokens: 3000, timeoutMs: 20_000, retries: 0 });
     if (!ai.ok) return {};
     const arr = extractJson(ai.text, 'array') || [];
     const out = {};

@@ -2,6 +2,7 @@
 // Vercel KV(Upstash Redis) REST API 공용 헬퍼. 자동매매 관련 함수들이 공통으로 사용합니다.
 // (기존 sync.js / _kis.js 는 각자 파일 안에 동일한 로직을 갖고 있어 그대로 두고,
 //  새로 추가하는 자동매매 파일들만 이 헬퍼를 공유합니다.)
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 
 const REST_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const REST_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -13,7 +14,7 @@ export function kvReady() {
 export async function kvCommand(cmdArray) {
   if (!kvReady()) return null;
   try {
-    const r = await fetch(REST_URL, {
+    const r = await fetchT(REST_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${REST_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(cmdArray)

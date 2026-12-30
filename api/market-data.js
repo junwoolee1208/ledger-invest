@@ -11,12 +11,13 @@
 //   source=finnhub, type=earnings     : symbol=AAPL (미국 종목만)
 //   source=finnhub, type=market-news  : (파라미터 없음)
 
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson, fetchKrName } from './_kis.js';
 import { universeName } from './_universe.js';
 import { scoreNewsSentiment } from './_sentiment.js';
 import { fetchIndexQuote } from './_bear.js';
 
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
 /* ==================== source=kis, type=quote-batch ==================== */
 
@@ -162,7 +163,7 @@ async function fetchFluctuation(token, sortCls) {
     fid_rsfl_rate2: ''
   });
   const url = `${KIS_BASE}/uapi/domestic-stock/v1/ranking/fluctuation?${params.toString()}`;
-  const r = await fetch(url, { headers: kisHeaders(token, 'FHPST01700000') });
+  const r = await fetchT(url, { headers: kisHeaders(token, 'FHPST01700000') });
   if (!r.ok) return null;
   const data = await r.json();
   if (data.rt_cd !== '0' || !Array.isArray(data.output)) return null;
@@ -189,7 +190,7 @@ async function fetchVolumeRank(token) {
     fid_input_date_1: ''
   });
   const url = `${KIS_BASE}/uapi/domestic-stock/v1/quotations/volume-rank?${params.toString()}`;
-  const r = await fetch(url, { headers: kisHeaders(token, 'FHPST01710000') });
+  const r = await fetchT(url, { headers: kisHeaders(token, 'FHPST01710000') });
   if (!r.ok) return null;
   const data = await r.json();
   if (data.rt_cd !== '0' || !Array.isArray(data.output)) return null;
@@ -282,7 +283,7 @@ async function handleEarnings(req, res) {
 
   try {
     const url = `https://finnhub.io/api/v1/stock/earnings?symbol=${encodeURIComponent(symbol)}&token=${apiKey}`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) {
       const text = await r.text();
       console.error('market-data.js(earnings) Finnhub error:', r.status, text);
@@ -319,7 +320,7 @@ async function handleMarketNews(req, res) {
 
   try {
     const url = `https://finnhub.io/api/v1/news?category=general&token=${apiKey}`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) {
       const text = await r.text();
       console.error('market-data.js(market-news) Finnhub error:', r.status, text);
@@ -357,7 +358,7 @@ let fxCache = { at: 0, rate: null };
 async function usdKrw() {
   const now = Date.now();
   if (fxCache.rate !== null && now - fxCache.at < 60_000) return fxCache.rate;
-  const r = await fetch('https://open.er-api.com/v6/latest/USD');
+  const r = await fetchT('https://open.er-api.com/v6/latest/USD');
   if (!r.ok) throw new Error('FX_FETCH_FAILED');
   const data = await r.json();
   const rate = data && data.rates ? data.rates.KRW : null;
@@ -391,7 +392,7 @@ async function handleEarningsCalendar(req, res) {
     const to = new Date(Date.now() + 30 * 86400000); // 앞으로 30일
     const fmt = (d) => d.toISOString().slice(0, 10);
     const url = `https://finnhub.io/api/v1/calendar/earnings?from=${fmt(from)}&to=${fmt(to)}&token=${apiKey}`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) {
       console.error('market-data.js(earnings-calendar) Finnhub error:', r.status, await r.text());
       res.status(200).json({ events: [], error: '실적 캘린더 조회에 실패했습니다.' });

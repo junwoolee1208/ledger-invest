@@ -4,10 +4,11 @@
 // 국내: KIS의 호가/투자자/종목투자의견 API. 해외: Finnhub의 추천의견/목표주가 API.
 // 일부 데이터(특히 국내 종목투자의견)는 API 스펙이 확실치 않아 실패해도 나머지 데이터로 계속 진행합니다.
 
+import { fetchT } from './_time.js'; // 기다리는 한도가 있는 fetch
 import { getKisToken, kisHeaders, num, KIS_BASE, fetchKisJson } from './_kis.js';
 import { askClaude, extractJson } from './_ai.js'; // AI 호출 공용 창구(사용량·예산·실패 이유 기록)
 
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
 /* ---------------- 국내: 호가 ---------------- */
 async function fetchAskingPrice(token, symbol) {
@@ -65,8 +66,8 @@ async function fetchFinnhubOpinion(symbol, apiKey) {
   if (!apiKey) return null;
   try {
     const [recRes, targetRes] = await Promise.all([
-      fetch(`https://finnhub.io/api/v1/stock/recommendation?symbol=${encodeURIComponent(symbol)}&token=${apiKey}`),
-      fetch(`https://finnhub.io/api/v1/stock/price-target?symbol=${encodeURIComponent(symbol)}&token=${apiKey}`)
+      fetchT(`https://finnhub.io/api/v1/stock/recommendation?symbol=${encodeURIComponent(symbol)}&token=${apiKey}`),
+      fetchT(`https://finnhub.io/api/v1/stock/price-target?symbol=${encodeURIComponent(symbol)}&token=${apiKey}`)
     ]);
     const rec = recRes.ok ? await recRes.json() : [];
     const target = targetRes.ok ? await targetRes.json() : null;
@@ -90,7 +91,7 @@ async function fetchEarnings(symbol, apiKey) {
   if (!apiKey) return null;
   try {
     const url = `https://finnhub.io/api/v1/stock/earnings?symbol=${encodeURIComponent(symbol)}&token=${apiKey}`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) return null;
     const data = await r.json();
     if (!Array.isArray(data) || !data.length) return null;
@@ -124,7 +125,7 @@ async function fetchNews(symbol, market, apiKey) {
     from.setDate(from.getDate() - 10);
     const fmtDate = (d) => d.toISOString().slice(0, 10);
     const url = `https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(fhSymbol)}&from=${fmtDate(from)}&to=${fmtDate(to)}&token=${apiKey}`;
-    const r = await fetch(url);
+    const r = await fetchT(url);
     if (!r.ok) return [];
     const data = await r.json();
     if (!Array.isArray(data)) return [];
