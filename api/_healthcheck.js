@@ -170,17 +170,19 @@ export function checkStored(got, aiUsage, env, now) {
 
   // 모의투자 주문. 점검표는 누구나 볼 수 있는 주소라 종목·금액은 적지 않아요.
   const bc = brokerConfig(got[BROKER_CONFIG_KEY]), bs = brokerState(got[BROKER_STATE_KEY]), BK = ['broker', '자동매매', '모의투자 주문'];
+  const restToday = bs.orders.filter((o) => o.rest && o.date === (bs.day && bs.day.date || '').replace(/-/g, '')), restBad = restToday.length && restToday.every((o) => o.status === 'rejected') ? restToday.length : 0;
   if (!bc.on) add(...BK, 'idle', '꺼져 있어요');
   else if (!paperReady(env)) add(...BK, 'bad', '모의투자 키가 없어요. Vercel 환경변수를 확인해 주세요');
   else if (isHalted(bs, bc)) add(...BK, 'bad', '문제가 생겨 스스로 멈췄어요', false);
   else if (behind(bs.checkedDate) && iso(bc.onAt || 0) < last) add(...BK, 'warn', bs.checkedDate ? `${md(bs.checkedDate)} 뒤로 모의계좌를 확인하지 못했어요` : '모의계좌를 아직 확인하지 못했어요');
+  else if (restBad) add(...BK, 'warn', `목표가에 걸어 둔 주문을 증권사가 받지 않았어요(${restBad}번). 팔기는 1분마다 보는 방식으로 돼요`);
   else add(...BK, 'ok', `주문 ${bs.stats.sent}번 · 잔고 어긋남 ${bs.stats.mismatch}번`);
   // 예약 작업: 시간초과로 끊긴 것, 실패한 것, 제한 시간의 절반을 넘겨 곧 끊길 것 같은 것을 알려요.
   const jobs = JOBS.map((j) => { const r = got[jobKey(j.id)]; return { name: j.name, s: jobState(r, now), sec: r && r.end ? Math.round((r.end - r.start) / 1000) : 0 }; });
   const jobsOf = (s) => jobs.filter((j) => j.s === s), J = ['jobs', '자동매매', '예약 작업 시간'], engineSec = hb && hb.ms ? Math.round(hb.ms / 1000) : 0;
   const trouble = [
     ...jobsOf('cut').map((j) => `${j.name}: 시간이 모자라 끊겼어요`), ...jobsOf('failed').map((j) => `${j.name}: 실패했어요`),
-    ...jobsOf('slow').map((j) => `${j.name}: 느려졌어요(${j.sec}초)`), ...(hb && hb.ms > ENGINE_LIMIT_MS / 2 ? [`자동매매 한 번: 느려졌어요(${engineSec}초)`] : [])
+    ...jobsOf('slow').map((j) => `${j.name}: 느려졌어요(${j.sec}초)`), ...(hb && hb.ms > ENGINE_LIMIT_MS / 2 ? [`자동매매 한 번: 느려졌어요(${engineSec}초)`] : []), ...(hb && hb.look === 'error' ? ['자동매매: 1분에 두 번째 확인이 실패했어요'] : [])
   ];
   const ran = jobs.filter((j) => j.sec || j.s === 'ok').sort((a, b) => b.sec - a.sec);
   if (trouble.length) add(...J, 'warn', trouble.join(' · ') + (jobsOf('cut').length + jobsOf('failed').length ? ' — 저절로 다시 돌려요' : ''));

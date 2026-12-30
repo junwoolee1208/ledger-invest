@@ -26,7 +26,8 @@ globalThis.fetch = async (url, opts) => {
   }
   return J({});
 };
-const { default: engine } = await import('../api/auto-trade-check.js');
+const { default: engine, SECOND_LOOK } = await import('../api/auto-trade-check.js');
+SECOND_LOOK.atMs = 0; // 20초 기다리지 않게(두 번 보기는 resting.test.mjs가 시험해요)
 const { FIXED_UNIVERSE } = await import('../api/_universe.js');
 const { LINEUP_VERSION, keysFor } = await import('../api/_strategies.js');
 const A = FIXED_UNIVERSE[0].symbol, B = FIXED_UNIVERSE[1].symbol, K = keysFor('dip-avg', 'KR');

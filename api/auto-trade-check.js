@@ -31,7 +31,7 @@ import {
 import { cycleReason } from './_cycle.js'; // 진화형: 산 이유 글
 import { STRATEGY_RULES, gateOf, restOf, baseRiskOf, swingBuySignal, evolvedRiskFrom } from './_entryrules.js'; // 전략 규칙 한 곳(백테스트와 공용)
 import { FIXED_UNIVERSE, universeCandidates, INVERSE_ETF } from './_universe.js';
-import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields, shouldSwing } from './_methods.js';
+import { METHODS_KEY, methodOf, normalizeMethod, exitDecision, addDecision, applyAdd, firstBuyShare, newPositionFields, shouldSwing, levelsOf, REST_IDS, restFilled, restPriceOf } from './_methods.js';
 import { fetchIndexQuote, marketGate, inverseShouldExit, reentryAllowed, REENTRY, BEAR_TREND_KEY, bearTrendOf, fetchIndexDaily } from './_bear.js';
 import { INTRADAY_STATE_KEY, INTRADAY_RULES, DAY_CLOSE_RULES, sizeByVolatility, updateIntradayState, dayRulesFor, intradayBuySignal } from './_intraday.js';
 import {
@@ -688,10 +688,16 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   }
 
   // 1) 보유 종목 점검 — 당일 청산 / 흐름 전환 / 손절·익절·나눠 팔기·따라가는 손절 / 보유 기한 / 장 마감 전 위험 줄이기
+  const rests = marketKey === 'KR' && !strategyDef.closeOnly && REST_IDS.includes(strategyDef.id); // 목표가에 미리 걸어 두는 전략
   for (const symbol of Object.keys(positions)) {
     let pos = positions[symbol];
     const q = await fetchQuote(symbol, pos.excd);
     if (!q || q.price === null) continue;
+    // 걸어 둔 주문이 먼저예요: 지난번에 본 뒤로 목표가를 지났으면 걸어 둔 가격에 팔린 거예요.
+    if (rests && restFilled(pos, q, today)) {
+      recordSell(symbol, pos, Object.assign({}, q, { price: pos.rest.p }), 'TAKE_PROFIT', pos.qty).note = '목표가에 걸어 둔 주문';
+      continue;
+    }
     const m = methodFor(pos);
     // 평단 낮추기: 더 빠졌거나 다음 날까지 목표에 못 닿았으면 "스윙"으로 바꿔요(목표가 올라가고 더 사기가 열려요).
     if (pos.entryDate && shouldSwing(pos, m, q.price, weekdaysBetween(pos.entryDate, today))) {
@@ -744,6 +750,14 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
     } else if (q.price < (pos.trough || pos.avgPrice) * 0.995) {
       positions[symbol] = Object.assign({}, pos, { trough: q.price });
       dirty = true;
+    }
+    // 오늘 걸어 둘 가격. 하루에 한 번, 그리고 목표가가 바뀔 때만 새로 적어요.
+    if (rests) {
+      const p = restPriceOf(levelsOf(pos, m, stopPct, takePct, today).take, q), old = pos.rest;
+      if (p ? !(old && old.d === today && old.p === p) : old) {
+        positions[symbol] = Object.assign({}, positions[symbol], { rest: p ? { d: today, p, hi: Math.max(q.high || 0, q.price) } : null });
+        dirty = true;
+      }
     }
   }
 
@@ -875,6 +889,15 @@ async function processStrategyMarket(strategyDef, marketKey, fetchQuote, cfg, ca
   }
 
   if (wallet) wallet.set(strategyDef.id, cash);
+  if (marketKey === 'KR') {
+    // 저장까지 된 계좌만 적어 둬요: 20초쯤 뒤 한 번 더 볼 목록(secondLook)과, 모의투자에 걸어 둘 주문
+    accounts[keys.positionsKey] = positions; accounts[keys.cashKey] = cash;
+    if (cfg._held && Object.keys(positions).length) cfg._held.push({ def: strategyDef, risk, accounts, pend: pendingKeyOf(keys), symbols: Object.keys(positions) });
+    if (cfg._rests && REST_IDS.includes(strategyDef.id)) {
+      cfg._rests.known.push(strategyDef.id);
+      if (rests) Object.entries(positions).forEach(([symbol, p]) => { if (p.rest && p.rest.d === today) cfg._rests.want.push({ strategy: strategyDef.id, symbol, name: p.name, price: p.rest.p }); });
+    }
+  }
   return { actions, cash, positions, gate: gate.ok ? null : gate.why };
 }
 
@@ -1202,6 +1225,7 @@ async function runUsIndex(token, today, on, fetchQuote, costs) {
 // 앞 실행이 도는 동안 겹치지 않게 잠가요. 잠금은 함수가 돌 수 있는 시간(60초)보다 길고, 끝나면 바로 풀어서 1분 뒤 실행을 막지 않아요.
 // 답을 보낸 뒤에는 서버가 멈출 수 있어서, 잠금을 푼 다음에 답을 보내요.
 const ENGINE_LOCK = 'lock:auto-trade', LOCK_SEC = 65;
+export const SECOND_LOOK = { atMs: 20_000, lateMs: 21_000 }; // 시작하고 몇 초 뒤에 한 번 더 보는지(시험에선 0으로 꺼요)
 export default async function handler(req, res) {
   const lock = {}, out = await capture((r) => runEngine(req, r, lock));
   if (lock.at && Date.now() - lock.at < (LOCK_SEC - 5) * 1000) await kvCommand(['DEL', ENGINE_LOCK]); // 오래 걸렸으면 이미 풀려 남의 잠금일 수 있어서 두어요
@@ -1336,6 +1360,7 @@ async function runEngine(req, res, lock) {
 
     const results = {};
     const allActions = [];
+    cfg._held = []; cfg._rests = { known: [], want: [] };
 
     // 전체 매매 로그는 이번 실행에서 딱 한 번만 읽어옵니다. 각 전략이 "오늘 몇 번 매매했는지" 셀 때
     // 이 메모리 안의 log만 참조하고, 새로 생긴 매매는 맨 끝에서 한 번만 합쳐서 저장합니다
@@ -1569,20 +1594,22 @@ async function runEngine(req, res, lock) {
     // 손절 이유 AI: 매매는 이미 저장돼 있어서, 여기서 끊겨도 다음 실행이 기록을 되살려요(설명만 빠져요).
     if (cfg._askLater && Date.now() - t0 < 12_000) await Promise.all(cfg._askLater.map((ask) => ask().catch(() => null)));
 
-    // 이번 실행에서 생긴 모든 매매 기록을 한 번에 합쳐서 딱 한 번만 저장합니다.
+    const brokerCfg = brokerConfig(snap[BROKER_CONFIG_KEY]), broker = krOpen ? brokerState(snap[BROKER_STATE_KEY]) : null;
+    // 매매를 기록·장부에 적기. 1분에 두 번 봐서 두 번 불릴 수 있어요. 기록 저장에 실패하면 false(다음 실행에서 다시 해요).
+    const settle = async (acts, recovered, leftKeys) => {
+    // 이번에 생긴 모든 매매 기록을 한 번에 합쳐서 딱 한 번만 저장합니다.
     // 되살린 기록(recovered)은 이미 log에 있어요. 저장과 "옮기지 못한 매매" 비우기를 한 번에 해서 두 번 적히지 않아요.
     // 저장에 실패하면 장부에도 더하지 않고, 다음 실행이 통째로 다시 해요.
-    let newEntries = recovered.concat(allActions);
+    let newEntries = recovered.concat(acts);
     // 모의투자: 이번 매매를 주문 줄에 세워요. 기록과 같은 명령으로 저장해서 빠지거나 두 번 서지 않아요.
-    const brokerCfg = brokerConfig(snap[BROKER_CONFIG_KEY]), broker = krOpen ? brokerState(snap[BROKER_STATE_KEY]) : null;
     const brokerAdded = broker ? enqueueTrades(broker, newEntries, brokerCfg, Date.now()) : 0;
-    let brokerOk = true;
+    let ok = true;
     if (newEntries.length || leftKeys.length) {
-      for (const entry of allActions) log.unshift(entry);
+      for (const entry of acts) log.unshift(entry);
       if (log.length > MAX_LOG) log.length = MAX_LOG;
-      const done = new Set(leftKeys.concat(allActions.map((e) => pendingKeyOf(keysFor(e.strategy, e.market)))));
+      const done = new Set(leftKeys.concat(acts.map((e) => pendingKeyOf(keysFor(e.strategy, e.market)))));
       const savedLog = await kvMSetJson(Object.assign({ [LOG_KEY]: log }, brokerAdded ? { [BROKER_STATE_KEY]: broker } : {}, Object.fromEntries([...done].map((k) => [k, []]))));
-      if (!savedLog) { console.error('auto-trade-check.js: 매매 기록 저장 실패(다음 실행에서 다시 해요)'); newEntries = []; brokerOk = false; } // 주문도 다음 실행에서
+      if (!savedLog) { console.error('auto-trade-check.js: 매매 기록 저장 실패(다음 실행에서 다시 해요)'); newEntries = []; ok = false; } // 주문도 다음 실행에서
     }
 
     // 학습하는 자동조정: 이번 매도들을 진행 중인 실험의 표본으로 더해요(계산만, AI 호출 없음).
@@ -1636,16 +1663,21 @@ async function runEngine(req, res, lock) {
         console.error('auto-trade-check.js(realized ledger) error:', e);
       }
     }
+    return ok;
+    };
+    const settled = await settle(allActions, recovered, leftKeys);
 
     // 모의투자 주문: 가상 매매·장부를 모두 저장한 뒤에만 해요. 실패해도 가상 매매에는 영향이 없어요.
-    if (broker && brokerOk && paperReady(process.env) && (brokerCfg.on || brokerBusy(broker))) {
+    // again: 20초 뒤 두 번째로 볼 때. 새로 판 것만 바로 보내고, 정기 확인(잔고·남은 주식 찾기)은 하지 않아요.
+    const sendOrders = async (deadline, again) => {
+    if (broker && paperReady(process.env) && (brokerCfg.on || brokerBusy(broker))) {
       try {
         // 가상계좌는 팔았는데 모의계좌에 남은 주식 찾기. 꺼진 전략의 보유는 10분마다만 읽어요(저장소 명령 아끼기).
-        const missing = krMinutes % 10 === 0 ? Object.keys(broker.book).filter((id) => !results[id]) : [];
+        const missing = !again && krMinutes % 10 === 0 ? Object.keys(broker.book).filter((id) => !results[id]) : [];
         const extra = missing.length ? await kvMGetJson(missing.map((id) => keysFor(id, 'KR').positionsKey)) : null;
-        catchUp(broker, (id) => (results[id] ? results[id].kr.positions : extra && missing.includes(id) ? extra[keysFor(id, 'KR').positionsKey] || {} : null), brokerCfg, Date.now(), today);
+        if (!again) catchUp(broker, (id) => (results[id] ? results[id].kr.positions : extra && missing.includes(id) ? extra[keysFor(id, 'KR').positionsKey] || {} : null), brokerCfg, Date.now(), today);
         const out = await runBroker({
-          state: broker, cfg: brokerCfg, client: paperClient(process.env), today, minutes: krMinutes, canSend: true, deadline: t0 + 22_000,
+          state: broker, cfg: brokerCfg, client: paperClient(process.env), today, minutes: again ? -1 : krMinutes, canSend: true, deadline, rests: cfg._rests,
           save: (s) => kvSetJson(BROKER_STATE_KEY, s),
           readConfig: async () => { const got = await kvMGetJson([BROKER_CONFIG_KEY]); return got && brokerConfig(got[BROKER_CONFIG_KEY]); }
         });
@@ -1654,6 +1686,8 @@ async function runEngine(req, res, lock) {
         console.error('auto-trade-check.js(broker) error:', e);
       }
     }
+    };
+    if (settled) await sendOrders(t0 + 22_000, false);
 
     // 종목 시그널 모으기: 30분마다 한 바퀴, 한 번에 10종목(뉴스 제목·외국인/기관 매매·새 소식만 AI 점수).
     // 실행 제한에 걸리지 않게 앞 작업이 오래 걸린 실행에선 건너뛰고 다음 실행에서 해요.
@@ -1704,9 +1738,36 @@ async function runEngine(req, res, lock) {
       }
     }
 
+    const mainMs = Date.now() - t0; // 두 번째 확인을 기다리는 시간은 "느려졌는지"에 넣지 않아요
+    // 1분에 두 번 보기(2026-12-30 사용자 요청): 가진 종목만 시세를 새로 받아 팔 때가 됐는지 한 번 더 봐요. 새로 사거나 더 사지는 않아요.
+    // 예약 서비스(cron-job.org)가 30초까지만 기다려서, 앞 일이 오래 걸린 실행에선 건너뛰어요. 저장소는 팔았을 때만 써요.
+    let look = null;
+    const held = krOpen && settled && SECOND_LOOK.atMs ? cfg._held : [];
+    if (held.length && mainMs <= SECOND_LOOK.lateMs) {
+      try {
+        await new Promise((r) => setTimeout(r, Math.max(0, SECOND_LOOK.atMs - mainMs)));
+        const fetchAgain = makeQuoteFetcher(token, 'KR', new Map()), symbols = [...new Set(held.flatMap((h) => h.symbols))], acts = [];
+        for (let i = 0; i < symbols.length; i += 10) await Promise.all(symbols.slice(i, i + 10).map((s) => fetchAgain(s)));
+        cfg._held = null; cfg._askLater = null; cfg._rests = { known: [], want: [] };
+        for (const h of held) {
+          h.accounts[h.pend] = []; // 앞에서 기록에 옮겼어요
+          const r = await processStrategyMarket(Object.assign({}, h.def, { noNewBuy: true }), 'KR', fetchAgain, cfg, [], today, h.risk, apiKey, log, costs, h.accounts);
+          acts.push(...r.actions);
+        }
+        if (acts.length) {
+          allActions.push(...acts);
+          if (await settle(acts, [], [])) await sendOrders(t0 + 26_000, true);
+        }
+        look = 'ok';
+      } catch (e) {
+        look = 'error';
+        console.error('auto-trade-check.js(second look) error:', e);
+      }
+    }
+
     // 홈 "지금 할 일"이 "자동매매가 멈췄는지"를 알 수 있게 장중 10분마다 한 번 시각을 남겨요(매번 쓰면 저장소 한도를 써서).
     if (krOpen && marketClock('KR').minutes % 10 === 0) {
-      try { await kvSetJson(HEARTBEAT_KEY, { at: Date.now(), date: today, idx: !!cfg._index, ms: Date.now() - t0 }); } catch (e) { /* 기록 실패는 매매와 상관없어요 */ }
+      try { await kvSetJson(HEARTBEAT_KEY, { at: Date.now(), date: today, idx: !!cfg._index, ms: mainMs, look }); } catch (e) { /* 기록 실패는 매매와 상관없어요 */ }
     }
 
     res.status(200).json({ ok: true, actions: allActions, strategies: results, checkedAt: Date.now() });

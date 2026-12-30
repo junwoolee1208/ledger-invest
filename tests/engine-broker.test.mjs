@@ -23,6 +23,7 @@ globalThis.fetch = async (url, opts = {}) => {
     assert.equal(opts.headers.appkey, 'paperkey');
     if (u.includes('/order-cash')) {
       const b = JSON.parse(opts.body), buy = opts.headers.tr_id === 'VTTC0012U', q = Number(b.ORD_QTY);
+      if (!buy && b.ORD_DVSN === '00') return J({ rt_cd: '1', msg_cd: 'X', msg1: '여기선 받지 않아요' }); // 목표가에 걸어 두는 주문은 resting.test.mjs가 봐요
       orders.push({ odno: String(orders.length + 1), ord_dt: new Date(clock + 324e5).toISOString().slice(0, 10).replace(/-/g, ''), ord_tmd: '150100', pdno: b.PDNO, sll_buy_dvsn_cd: buy ? '02' : '01', ord_qty: b.ORD_QTY, tot_ccld_qty: b.ORD_QTY, avg_prvs: b.ORD_UNPR === '0' ? '9900' : b.ORD_UNPR, rmn_qty: '0' });
       held[b.PDNO] = (held[b.PDNO] || 0) + (buy ? q : -q);
       return J({ rt_cd: '0', output: { ODNO: String(orders.length), KRX_FWDG_ORD_ORGNO: '1' } });
@@ -38,7 +39,8 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   return J({});
 };
-const { default: engine } = await import('../api/auto-trade-check.js');
+const { default: engine, SECOND_LOOK } = await import('../api/auto-trade-check.js');
+SECOND_LOOK.atMs = 0; // 20초 기다리지 않게(두 번 보기는 resting.test.mjs가 시험해요)
 const { FIXED_UNIVERSE } = await import('../api/_universe.js');
 const { LINEUP_VERSION } = await import('../api/_strategies.js');
 const A = FIXED_UNIVERSE[0].symbol;

@@ -8,6 +8,8 @@
 // 파는 방법:  single(한 번에) / split(목표 절반에서 반 팔고 나머지는 본전 지키기) / trail(최고가에서 일정 % 밀리면 팔기)
 // 숫자는 정답이 아니라 출발점이에요. 전략연구실의 "방법 찾기"로 수익이 더 나은 조합을 찾으면 바꿔요.
 
+import { tickSize } from './_costs.js';
+
 export const METHODS_KEY = 'autotrade:methods'; // { [전략 id]: method } — 화면/방법 찾기에서 바꾼 값
 
 export const BREAKEVEN_PCT = 0.4; // "본전" 손절선: 왕복 비용(약 0.33%)을 빼도 손해가 거의 없는 가격
@@ -187,6 +189,24 @@ export function applyAdd(pos, kind, qty, price, total, today) {
   else if (kind === 'avgdown') { next.adds = (pos.adds || 0) + 1; next.addDate = today || null; } // 평단 낮추기는 손절선을 올리지 않아요
   else { next.adds = (pos.adds || 0) + 1; next.breakeven = true; } // 오를 때 더 샀으면 손절선을 본전으로 올려요
   return next;
+}
+
+// ---- 목표가에 미리 걸어 두는 팔기 주문(2026-12-30 사용자 요청) ----
+// 1분에 한두 번 보는 사이에 목표가를 스치고 내려오면 놓치니까, 목표가에 팔기 주문을 미리 걸어 둬요. 백테스트는 원래 목표가에 닿으면 그 가격에 팔아서 그대로예요.
+// 2026-12 1분봉 시험에서 급락 전략들만 조금 나았고(한 번 팔 때 +0.04~0.06%), 진화형·강한 돌파·신중한 선별은 조금 손해라 넣지 않아요.
+export const REST_IDS = ['dip-avg', 'dip-solo', 'crash-rebound'];
+// 걸어 둘 가격: 목표가를 호가 단위로 올림. 오늘 상한가를 넘으면 증권사가 받지 않으니 null
+export function restPriceOf(take, q) {
+  if (!(take > 0) || !q || !(q.price > 0)) return null;
+  const tick = tickSize(take), p = Math.ceil(Math.round(take / tick * 1e6) / 1e6) * tick;
+  const prevClose = typeof q.changePct === 'number' ? q.price / (1 + q.changePct / 100) : q.price;
+  return p <= prevClose * 1.29 ? p : null;
+}
+// 오늘 걸어 둔 주문(pos.rest = { d: 날짜, p: 가격, hi: 걸 때까지의 오늘 최고가 })이 체결됐는지.
+// 확인하는 사이에 스친 것은 "오늘 최고가가 새로 높아졌고 목표가를 넘었을 때"만 인정해요(딱 닿기만 하면 내 차례가 안 왔을 수 있어요).
+export function restFilled(pos, q, today) {
+  const r = pos.rest;
+  return !!(r && r.d === today && q && (q.price >= r.p || (q.high > r.p && q.high > r.hi)));
 }
 
 // 평단 낮추기: 지금 "스윙"으로 바꿔야 하는지(처음 산 값보다 swingAtPct 더 빠졌거나, 산 다음 날까지 목표에 못 닿았을 때).

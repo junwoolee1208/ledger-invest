@@ -34,7 +34,8 @@ globalThis.fetch = async (url, opts) => {
   }
   return J({});
 };
-const { default: engine } = await import('../api/auto-trade-check.js');
+const { default: engine, SECOND_LOOK } = await import('../api/auto-trade-check.js');
+SECOND_LOOK.atMs = 0; // 20초 기다리지 않게(두 번 보기는 resting.test.mjs가 시험해요)
 const { default: status } = await import('../api/auto-trade-status.js');
 const { LINEUP_VERSION, STARTING_CASH_US, keysFor } = await import('../api/_strategies.js');
 const { DEFAULT_COSTS } = await import('../api/_costs.js');

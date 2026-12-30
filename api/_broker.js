@@ -6,6 +6,8 @@
 //  - 주문은 PAPER_BASE(모의투자 주소)로만 보내요. 실전 주소·실전 거래 코드(TTTC…)를 넣지 말 것(tests/broker.test.mjs가 막아요).
 //  - 보내기 "전에" 보낸다고 먼저 저장하고, 답을 못 받으면 다시 보내지 않고 주문 목록에서 찾아봐요(같은 주문이 두 번 나가지 않게).
 //  - 저장이 안 되면 보내지 않아요. 우리 장부와 증권사 잔고가 두 번 이어서 다르면 스스로 멈춰요.
+//  - 목표가에 미리 걸어 두는 팔기(rest: true, 2026-12-30)는 하루짜리 지정가예요. 다른 주문(손절·기한·더 사기)을 낼 땐 먼저 취소하고,
+//    취소한 뒤 몇 주가 팔렸는지 다시 확인한 다음 남은 만큼만 팔아요(같은 주식을 두 번 팔지 않게).
 //  - 사용자가 바꾸는 값(BROKER_CONFIG_KEY)과 엔진이 바꾸는 값(BROKER_STATE_KEY)을 나눠서, 서로 덮어쓰지 않아요.
 
 import { kvGetJson, kvSetJson } from './_kv.js';
@@ -29,6 +31,7 @@ export const BROKER_RULE = {
   maxOrdersPerDay: 150, // 하루 전체 주문 상한. 넘으면 고장으로 보고 멈춰요
   rejectStreak: 3,      // 연달아 거절되면 멈춰요
   catchUpPerDay: 3,     // 못 판 주식을 다시 파는 횟수(종목마다 하루)
+  restPerDay: 5,        // 같은 종목을 하루에 다시 걸어 두는 횟수
   keep: 100             // 끝난 주문을 남기는 개수
 };
 export const BROKER_DEFAULTS = { on: false, maxOrder: 3_100_000, maxBuys: 30, maxLossPct: 3, capital: 10_000_000 };
@@ -107,7 +110,7 @@ export function catchUp(s, positionsOf, cfg, now, today) {
     const pos = positionsOf(strategy);
     if (!pos) continue;
     for (const [symbol, b] of Object.entries(list)) {
-      if (!b.qty || pos[symbol] || s.orders.some((o) => isLive(o) && o.strategy === strategy && o.symbol === symbol)) continue;
+      if (!b.qty || pos[symbol] || s.orders.some((o) => isLive(o) && !o.rest && o.strategy === strategy && o.symbol === symbol)) continue; // 걸어 둔 주문은 팔 때 먼저 취소돼요
       const tries = s.orders.filter((o) => o.catchUp === today && o.at > since && o.strategy === strategy && o.symbol === symbol).length;
       if (tries >= BROKER_RULE.catchUpPerDay) { halt(s, 'sell', `${b.name || symbol}을(를) ${tries}번 팔려고 했지만 팔리지 않았어요`, now); continue; }
       s.orders.push({ id: `catch|${now}|${strategy}|${symbol}`, strategy, symbol, name: b.name || symbol, side: 'sell', qty: b.qty, all: true, ref: null, at: now, status: 'queued', tries: 0, catchUp: today });
@@ -125,7 +128,8 @@ function halt(s, kind, text, now) {
 
 /* ---------------- 체결 반영 ---------------- */
 // rows: 증권사 주문 목록. 체결이 늘어난 만큼만 장부(book)에 더하거나 빼요.
-export function applyFills(s, rows, complete, now, today) {
+// over: 오늘 장이 끝났는지(끝났으면 걸어 둔 주문은 저절로 없어져요)
+export function applyFills(s, rows, complete, now, today, over) {
   let changed = false;
   const claimed = new Set(s.orders.filter((o) => o.ordNo && isActive(o) || o.date === today).map((o) => noKey(o.ordNo)).filter(Boolean));
   for (const o of s.orders.filter(isActive)) {
@@ -143,9 +147,9 @@ export function applyFills(s, rows, complete, now, today) {
       o.filled = r.filled; o.avg = r.avg; s.dirty = true; changed = true;
     }
     if ((o.filled || 0) >= o.sentQty) { finish(o, 'done', null, now); changed = true; }
-    else if (r && r.left === 0 && now - o.sentAt > 30_000) { finish(o, o.filled ? 'done' : r.rejected ? 'rejected' : 'canceled', o.filled ? '일부만 체결됐어요' : r.rejected ? '거절됐어요' : '안 사져서 취소했어요', now); changed = true; }
+    else if (r && r.left === 0 && (now - o.sentAt > 30_000 || o.cancelAt)) { finish(o, o.filled ? 'done' : r.rejected ? 'rejected' : 'canceled', o.filled ? '일부만 체결됐어요' : r.rejected ? '거절됐어요' : '안 사져서 취소했어요', now); changed = true; }
     // 지난 거래일 주문이거나 취소하고 2분이 지났으면 더 체결될 일이 없어요
-    else if (complete && (o.date < today || (o.cancelAt && now - o.cancelAt > 120_000))) { finish(o, o.filled ? 'done' : 'canceled', o.filled ? '일부만 체결됐어요' : '체결되지 않았어요', now); changed = true; }
+    else if (complete && (o.date < today || (over && o.rest) || (o.cancelAt && now - o.cancelAt > 120_000))) { finish(o, o.filled ? 'done' : 'canceled', o.filled ? '일부만 체결됐어요' : '체결되지 않았어요', now); changed = true; }
   }
   return changed;
 }
@@ -269,7 +273,7 @@ export function paperClient(env, { gapMs = 1100, timeoutMs = 5000 } = {}) {
   const n = (v) => Number(v) || 0;
   return {
     order: async (o) => {
-      const r = await call('POST', 'order-cash', TR[o.side], { ...own, PDNO: o.symbol, ORD_DVSN: o.side === 'buy' ? '00' : '01', ORD_QTY: String(o.sentQty), ORD_UNPR: String(o.side === 'buy' ? o.price : 0), EXCG_ID_DVSN_CD: 'KRX', SLL_TYPE: o.side === 'sell' ? '01' : '', CNDT_PRIC: '' });
+      const r = await call('POST', 'order-cash', TR[o.side], { ...own, PDNO: o.symbol, ORD_DVSN: o.side === 'buy' || o.rest ? '00' : '01', ORD_QTY: String(o.sentQty), ORD_UNPR: String(o.side === 'buy' || o.rest ? o.price : 0), EXCG_ID_DVSN_CD: 'KRX', SLL_TYPE: o.side === 'sell' ? '01' : '', CNDT_PRIC: '' });
       const out = r.ok ? r.d.output || {} : {};
       return r.ok ? { ok: true, no: out.ODNO || null, org: out.KRX_FWDG_ORD_ORGNO || '' } : r;
     },
@@ -293,32 +297,47 @@ export function paperClient(env, { gapMs = 1100, timeoutMs = 5000 } = {}) {
 }
 
 /* ---------------- 한 번 실행 ---------------- */
-// 1) 낸 주문 확인 → 2) 잔고 맞춰보기 → 3) 새 주문. canSend=false면 확인만 해요(장이 끝난 뒤).
+// 1) 낸 주문 확인 → 2) 잔고 맞춰보기 → 3) 새 주문 → 4) 목표가에 걸어 두기. canSend=false면 확인만 해요(장이 끝난 뒤).
+// rests: { known: [이번에 계산한 전략], want: [{ strategy, symbol, name, price }] } — known에 없는 전략의 걸어 둔 주문은 그대로 둬요.
 // save(state)는 저장에 성공해야 참, readConfig()는 지금 막 누른 멈춤까지 읽어요.
-export async function runBroker({ state: s, cfg, client, save, readConfig, today, minutes, canSend, deadline }) {
+export async function runBroker({ state: s, cfg, client, save, readConfig, today, minutes, canSend, deadline, rests = null }) {
   const ymd = today.replace(/-/g, ''), now = () => Date.now(), time = () => now() < deadline;
   const done = () => { const text = s._notify || null; delete s._notify; return { state: s, notify: text }; };
   let changed = false;
-  if (!s.day || s.day.date !== today) { s.day = { date: today, start: s.total, buys: 0, sent: 0 }; s.dirty = true; changed = true; }
+  if (!s.day || s.day.date !== today) { s.day = { date: today, start: s.total, buys: 0, sent: 0 }; s.dirty = true; changed = true;
+    s.orders = s.orders.filter((o) => !(o.rest && !o.filled && !isLive(o))); // 지난날 걸어 뒀다가 안 팔린 주문은 내역에서 비워요(매일 새로 걸어서 쌓여요)
+  }
   const stopped = () => !cfg.on || isHalted(s, cfg);
 
   // 사용자가 다시 시작을 눌렀으면 잔고에 맞추고 풀어요
   const resuming = !!(s.halt && cfg.resumeAt > s.halt.at);
 
-  // 1) 낸 주문이 체결됐는지
+  // 1) 낸 주문이 체결됐는지. 취소가 "초당 횟수 초과"로 막히면 취소된 게 아니라서 다음 실행에서 다시 취소해요
   const active = s.orders.filter(isActive);
   if (active.length && time()) {
     const got = await client.orders(active.map((o) => o.date).sort()[0], ymd);
-    if (got.ok && applyFills(s, got.rows, got.complete, now(), ymd)) changed = true;
+    if (got.ok && applyFills(s, got.rows, got.complete, now(), ymd, !canSend)) changed = true;
+    // 걸어 둔 주문: 멈췄거나, 같은 종목의 다른 주문을 내야 하거나, 걸어 둘 가격이 바뀌었으면 취소해요.
+    const drop = (o) => stopped() || s.orders.some((x) => x.status === 'queued' && same(x, o)) ||
+      (rests && rests.known.includes(o.strategy) && !rests.want.some((w) => same(w, o) && w.price === o.price));
+    let dropped = 0;
+    for (const o of got.ok && canSend ? s.orders.filter((x) => x.rest && x.status === 'open' && !x.cancelAt && x.date === ymd && drop(x)) : []) {
+      if (!time()) break;
+      const r = await client.cancel(o); // 그 사이 다 팔렸으면 거절돼요
+      if (r.ok || !(r.unknown || RETRY_CODES.includes(r.code))) { o.cancelAt = now(); dropped++; changed = true; }
+    }
+    // 취소하기 직전에 몇 주가 팔렸을 수 있어서, 다시 확인한 뒤에만 남은 주식을 팔아요
+    if (dropped && time()) { const again = await client.orders(ymd, ymd); if (again.ok) applyFills(s, again.rows, again.complete, now(), ymd); }
     for (const o of s.orders.filter((x) => x.status === 'open' && isBuy(x) && !x.cancelAt && x.date === ymd)) {
       if (!time() || (!stopped() && now() - o.sentAt < BROKER_RULE.cancelAfterMs)) continue;
       const r = await client.cancel(o); // 이미 다 사졌으면 거절돼요. 다음 확인에서 체결로 잡혀요
-      if (r.ok || !r.unknown) { o.cancelAt = now(); changed = true; }
+      if (r.ok || !(r.unknown || RETRY_CODES.includes(r.code))) { o.cancelAt = now(); changed = true; }
     }
   }
 
   // 2) 잔고: 하루 첫 실행, 체결 뒤, 10분마다. 낸 주문이 남아 있으면 숫자가 움직이는 중이라 기다려요
-  if (!s.orders.some(isActive) && (s.dirty || s.mis === 1 || s.base === null || resuming || minutes % 10 === 0) && time()) {
+  // (걸어 둔 주문은 팔리기 전까지 잔고를 안 바꿔서 괜찮아요. 하필 그 순간 팔리면 다음 실행에서 다시 맞춰 봐요)
+  if (!s.orders.some((o) => isActive(o) && !(o.rest && o.status === 'open')) && (s.dirty || s.mis === 1 || s.base === null || resuming || minutes % 10 === 0) && time()) {
     const b = await client.balance();
     if (b.ok) {
       if (s.base === null || resuming) { rebase(s, b.held); if (resuming) { s.halt = null; s.rejects = 0; s.mis = 0; } }
@@ -336,8 +355,30 @@ export async function runBroker({ state: s, cfg, client, save, readConfig, today
     changed = true;
   }
 
+  // 주문 하나 보내기: 보낸다고 먼저 저장하고 보내요. 이번 실행을 여기서 끝내야 하면 false
+  const submit = async (o) => {
+    const undo = () => { o.status = 'queued'; s.day.sent--; if (isBuy(o)) s.day.buys--; s.stats.sent--; if (o.rest) s.orders = s.orders.filter((x) => x !== o); }; // 걸어 두기는 다음 실행이 새로 만들어요
+    o.status = 'sending'; o.sentAt = now(); o.date = ymd;
+    s.day.sent++; if (isBuy(o)) s.day.buys++;
+    s.stats.sent++;
+    if (!(await save(s))) { undo(); return false; } // 보냈다는 표시를 못 남기면 보내지 않아요
+    const r = await client.order(o);
+    if (r.ok && r.no) { o.ordNo = r.no; o.org = r.org; o.status = 'open'; if (!o.rest) s.rejects = 0; }
+    else if (r.ok || r.unknown) { s.stats.unknown++; o.why = '답을 못 받아서 주문 목록에서 확인 중'; await save(s); return false; }
+    else if (RETRY_CODES.includes(r.code) && ++o.tries < BROKER_RULE.maxTries) { undo(); await save(s); return false; } // 다음 실행에서 다시
+    else {
+      finish(o, 'rejected', r.msg, now());
+      // 걸어 두기가 거절되면 1분마다 보는 예전 방식으로 팔면 되니, 멈출 이유로는 세지 않아요
+      if (!o.rest && ++s.rejects >= BROKER_RULE.rejectStreak) halt(s, 'reject', `주문이 ${s.rejects}번 이어서 거절됐어요: ${r.msg}`, now());
+    }
+    changed = true;
+    await save(s);
+    return true;
+  };
+  const tooMany = () => { if (s.day.sent < BROKER_RULE.maxOrdersPerDay) return false; halt(s, 'count', `하루 주문이 ${BROKER_RULE.maxOrdersPerDay}번을 넘었어요`, now()); changed = true; return true; };
+
   // 3) 새 주문: 오늘 잔고를 확인한 뒤에만. 팔기 먼저(돈이 생겨야 사요)
-  const queue = s.orders.filter((o) => o.status === 'queued').sort((a, b) => (isBuy(a) ? 1 : 0) - (isBuy(b) ? 1 : 0));
+  const queue = s.orders.filter((o) => o.status === 'queued' && !o.rest).sort((a, b) => (isBuy(a) ? 1 : 0) - (isBuy(b) ? 1 : 0));
   if (canSend && queue.length && s.checkedDate === today && !s.halt) {
     for (const o of queue) {
       if (!time() || o.status !== 'queued') continue;
@@ -354,30 +395,28 @@ export async function runBroker({ state: s, cfg, client, save, readConfig, today
         o.sentQty = o.qty;
       } else {
         const have = bookQty(s, o);
-        if (!have) { finish(o, 'skipped', '모의계좌에 없는 주식이에요', now()); changed = true; continue; }
+        if (!have) { finish(o, 'skipped', s.orders.some((x) => x.rest && x.filled && x.date === ymd && same(x, o)) ? '걸어 둔 주문으로 이미 팔렸어요' : '모의계좌에 없는 주식이에요', now()); changed = true; continue; }
         o.sentQty = o.all ? have : Math.min(o.qty, have);
       }
-      if (s.day.sent >= BROKER_RULE.maxOrdersPerDay) { halt(s, 'count', `하루 주문이 ${BROKER_RULE.maxOrdersPerDay}번을 넘었어요`, now()); changed = true; break; }
-      o.status = 'sending'; o.sentAt = now(); o.date = ymd;
-      s.day.sent++; if (isBuy(o)) s.day.buys++;
-      s.stats.sent++;
-      if (!(await save(s))) { // 보냈다는 표시를 못 남기면 보내지 않아요
-        o.status = 'queued'; s.day.sent--; if (isBuy(o)) s.day.buys--; s.stats.sent--;
-        return done();
-      }
-      const r = await client.order(o);
-      if (r.ok && r.no) { o.ordNo = r.no; o.org = r.org; o.status = 'open'; s.rejects = 0; }
-      else if (r.ok || r.unknown) { s.stats.unknown++; o.why = '답을 못 받아서 주문 목록에서 확인 중'; await save(s); return done(); }
-      else if (RETRY_CODES.includes(r.code) && ++o.tries < BROKER_RULE.maxTries) {
-        o.status = 'queued'; s.day.sent--; if (isBuy(o)) s.day.buys--; s.stats.sent--;
-        await save(s); return done(); // 다음 실행에서 다시
-      } else {
-        finish(o, 'rejected', r.msg, now());
-        if (++s.rejects >= BROKER_RULE.rejectStreak) halt(s, 'reject', `주문이 ${s.rejects}번 이어서 거절됐어요: ${r.msg}`, now());
-      }
-      changed = true;
-      await save(s);
+      if (tooMany()) break;
+      if (!(await submit(o))) return done();
       if (s.halt) break;
+    }
+  }
+
+  // 4) 목표가에 팔기 주문 걸어 두기: 급한 주문을 다 낸 뒤, 그 종목에 남은 주문이 없을 때만
+  if (canSend && rests && s.checkedDate === today && !s.halt && !s.mis && cfg.on) {
+    for (const w of rests.want) {
+      const have = bookQty(s, w), mine = s.orders.filter((o) => same(o, w)), past = mine.filter((o) => o.rest && o.date === ymd);
+      if (!time() || !have || mine.some(isLive) || past.length >= BROKER_RULE.restPerDay) continue;
+      if (past.some((o) => o.price === w.price && (o.status === 'rejected' || o.status === 'failed'))) continue; // 거절된 가격은 오늘 다시 걸지 않아요
+      const fresh = await readConfig();
+      if (!fresh) break;
+      cfg = fresh;
+      if (stopped() || tooMany()) break;
+      const o = { id: `rest|${now()}|${w.strategy}|${w.symbol}`, strategy: w.strategy, symbol: w.symbol, name: w.name || w.symbol, side: 'sell', rest: true, qty: have, sentQty: have, price: w.price, ref: w.price, at: now(), status: 'queued', tries: 0 };
+      s.orders.push(o);
+      if (!(await submit(o))) return done();
     }
   }
   trim(s);
@@ -410,6 +449,6 @@ export function brokerView(s, cfg, ready, names, seen) {
     money, startTotal: s.startTotal || null, lastError, day: s.day, stats: s.stats,
     gapPct: gap === null ? null : Math.round(gap * 100) / 100, gapN: filled.length,
     holdings: Object.entries(s.book).flatMap(([id, l]) => Object.entries(l).map(([symbol, b]) => ({ strategy: names[id] || id, symbol, name: b.name || symbol, qty: b.qty, avg: b.qty ? Math.round(b.cost / b.qty) : 0 }))),
-    orders: s.orders.slice(-60).reverse().map((o) => ({ at: o.sentAt || o.at, strategy: names[o.strategy] || o.strategy, name: o.name, side: o.side, qty: o.sentQty || o.qty, filled: o.filled || 0, avg: o.avg || null, ref: o.ref, status: o.status, why: o.why || '' }))
+    orders: s.orders.filter((o) => !(o.rest && o.status === 'canceled' && !o.filled)).slice(-60).reverse().map((o) => ({ ...(o.rest ? { rest: true, price: o.price } : {}), at: o.sentAt || o.at, strategy: names[o.strategy] || o.strategy, name: o.name, side: o.side, qty: o.sentQty || o.qty, filled: o.filled || 0, avg: o.avg || null, ref: o.ref, status: o.status, why: o.why || '' }))
   };
 }
