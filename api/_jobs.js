@@ -21,6 +21,7 @@ export const JOBS = [
   { id: 'gate-run', name: '전략 합격 기준표', path: '/api/auto-trade-status?action=gate-run' },
   { id: 'match-run', name: '실제와 백테스트 비교', path: '/api/auto-trade-status?action=match-run' },
   { id: 'minute-fill', name: '분봉 백업', path: '/api/backtest?mode=minute-fill' },
+  { id: 'flow-run', name: '외국인·기관 장중 기록', path: '/api/backtest?mode=flow-run' },
   { id: 'evening-run', name: '저녁 가격 기록', path: '/api/auto-trade-status?action=evening-run' },
   { id: 'us-run', name: '미국 전략 예비 실행', path: '/api/auto-trade-status?action=us-run' },
   { id: 'watch-run', name: '아침 뉴스 요약', path: '/api/auto-trade-status?action=watch-run' },

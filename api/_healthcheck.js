@@ -12,6 +12,7 @@ const AI_TRANSIENT = new Set(['timeout', 'network', 'rate', 'empty', 'error', 'r
 const FEATURE_LABEL = (f) => (AI_FEATURES[f] && AI_FEATURES[f].label) || f || 'AI';
 import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY, EXAM_DAYS } from './_minute-data.js';
 export const TAPE_SINCE = '2026-12-22'; // 엔진이 코스피200 값을 기록하기 시작한 날
+import { FLOW_STATE_KEY, FLOW_SINCE } from './_flow.js';
 import { FILL_STATE_KEY } from './_minute-fill.js';
 import { SIGNALS_KEY, newsModeOf } from './_signals.js';
 import { WATCH_KEY } from './_newswatch.js';
@@ -75,7 +76,7 @@ export function lastClosedDay(now, isTrading) {
 export const STORED_KEYS = [
   ...JOB_KEYS,
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY, REPORT_INDEX_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY, REPORT_INDEX_KEY, FLOW_STATE_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -209,6 +210,12 @@ export function checkStored(got, aiUsage, env, now) {
   const minIso = lastMin ? `${lastMin.slice(0, 4)}-${lastMin.slice(4, 6)}-${lastMin.slice(6, 8)}` : null;
   const minLate = behind(minIso);
   add('minutes', '자료', '분봉 저장', !minIso || minLate >= 5 ? 'bad' : minLate >= 2 ? 'warn' : 'ok', minIso ? `${md(minIso)}까지 있어요` + (minLate >= 2 ? `(${minLate}거래일 밀림)` : '') : '받은 자료가 없어요', false);
+  // 외국인·기관 장중 기록(기록만): 지난 날 것은 다시 못 받아서, 하루만 빠져도 알려요
+  const flow = got[FLOW_STATE_KEY], F = ['flow', '자료', '외국인·기관 장중 기록'];
+  if (!flow && last < FLOW_SINCE) add(...F, 'idle', `${md(FLOW_SINCE)} 저녁에 처음 모아요`);
+  else if (!flow || behind(flow.date)) add(...F, 'warn', flow ? `${md(flow.date)} 뒤로 모으지 못했어요` : '모은 적이 없어요');
+  else if (flow.symbols < FIXED_UNIVERSE.length * 0.8) add(...F, 'warn', `${FIXED_UNIVERSE.length}종목 중 ${flow.symbols}종목만 받았어요`);
+  else add(...F, 'ok', `${flow.days}일 모았어요(하루 ${flow.slots}번 값)`);
   const fill = got[FILL_STATE_KEY];
   if (!fill) add('fill', '자료', '분봉 백업', 'idle', '아직 채울 일이 없었어요');
   else add('fill', '자료', '분봉 백업', fill.ok ? 'ok' : 'warn', fill.ok ? `마지막으로 채운 날 ${md(iso(fill.at))}` : (fill.error || '채우지 못했어요'));

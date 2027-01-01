@@ -36,6 +36,7 @@ import {
   MIN5_PREFIX, MIN5_INDEX_KEY, TOSS_META_KEY, KR_HOLIDAYS_KEY, INDEX_MIN_SYMBOL, INDEX_PROXY_SYMBOL, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY,
   validPacked, validMonth, validYmd, monthsBetween, minuteAccessor, unpackDay, MIN5_SUM_PREFIX, tapeQuoteFn
 } from './_minute-data.js';
+import { FLOW_STATE_KEY, flowMonthKey, collectDays, recordEstimates } from './_flow.js'; // 외국인·기관 매매 기록 모으기(기록만)
 import { saveMinuteDocs, runMinuteFill, FILL_STATE_KEY } from './_minute-fill.js'; // 토스가 멈췄을 때 한국투자증권으로 분봉 채우기
 const CUSTOM_KEY = 'autotrade:custom-strategies'; // auto-trade-status.js와 같은 키 — 조립한 전략(type:'rule')도 여기 있어요
 import { loadCosts, buyCostPct, sellCostPct } from './_costs.js';
@@ -1121,6 +1122,36 @@ async function handleReconcile(req, res) {
   }
 }
 
+/* ==================== 외국인·기관 매매 기록 (규칙은 _flow.js, 기록만) ====================
+   - mode=flow-history (헤더 x-ledger-key): 종목 하나의 지난 기록. tools/flow-sync.mjs가 불러요. 장중엔 자동매매와 겹쳐서 쉬어요.
+   - mode=flow-run (평일 17시대 크론): 오늘 장중 추정치를 모아요.  - mode=flow-est&month=YYYYMM: 모아 둔 추정치 */
+async function handleFlow(req, res, mode) {
+  const now = new Date(Date.now() + 9 * 3600 * 1000), today = now.toISOString().slice(0, 10), ymd = today.replace(/-/g, ''), min = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (mode === 'flow-est') {
+    const month = String(req.query.month || ymd.slice(0, 6));
+    if (!/^\d{6}$/.test(month)) { res.status(400).json({ error: '달은 YYYYMM으로 적어 주세요.' }); return; }
+    res.status(200).json({ ok: true, month, days: (await kvGetJson(flowMonthKey(month), null)) || {} }); return;
+  }
+  const head = await kvMGetJson([KR_HOLIDAYS_KEY, FLOW_STATE_KEY, flowMonthKey(ymd)]);
+  if (!head) { res.status(503).json({ error: '저장소를 읽지 못했어요.' }); return; }
+  const open = tradingDayFn((head[KR_HOLIDAYS_KEY] || {}).dates)(today);
+  if (mode === 'flow-history') {
+    const secret = process.env.AUTO_TRADE_SECRET, sym = String(req.query.sym || ''), from = String(req.query.from || '20170101'), to = String(req.query.to || ymd);
+    if (!secret || (req.headers['x-ledger-key'] || '') !== secret) { res.status(401).json({ error: '열쇠(LEDGER_UPLOAD_KEY)가 맞지 않아요.' }); return; }
+    if (!/^\d{6}$/.test(sym) || !validYmd(from) || !validYmd(to)) { res.status(400).json({ error: '종목이나 날짜가 올바르지 않아요.' }); return; }
+    if (open && min >= 8 * 60 + 30 && min < 16 * 60) { res.status(409).json({ error: '장중에는 자동매매와 겹쳐서 받지 않아요. 16시 뒤에 다시 해 주세요.' }); return; }
+    res.status(200).json({ ok: true, sym, ...(await collectDays(await getKisToken(), sym, from, to)) }); return;
+  }
+  // flow-run
+  if (!open) { res.status(200).json({ ok: true, skipped: '쉬는 날이에요.' }); return; }
+  if (min < 15 * 60 + 40) { res.status(200).json({ ok: true, skipped: '장이 끝난 뒤에 모아요.' }); return; }
+  const doc = head[flowMonthKey(ymd)] || {}, old = doc[ymd] || {}, need = FIXED_UNIVERSE.map((u) => u.symbol).filter((s) => !old[s]);
+  if (need.length) doc[ymd] = { ...old, ...(await recordEstimates(await getKisToken(), need)) };
+  const got = doc[ymd] || {}, n = Object.keys(got).length, enough = n >= FIXED_UNIVERSE.length * 0.8, prev = head[FLOW_STATE_KEY] || {};
+  if (need.length && n) await kvMSetJson({ [flowMonthKey(ymd)]: doc, [FLOW_STATE_KEY]: { date: today, symbols: n, slots: Math.max(...Object.values(got).map((r) => r.length)), days: (prev.days || 0) + (prev.date === today ? 0 : 1) } });
+  res.status(200).json({ ok: true, date: today, symbols: n, ...(enough ? {} : { partial: true }) });
+}
+
 /* ==================== 진입점 ==================== */
 
 export default async function handler(req, res) {
@@ -1152,6 +1183,8 @@ export default async function handler(req, res) {
     return handleRegimeStatus(req, res);
   }
 
+  if (mode === 'flow-run') return runJob('flow-run', (q, r) => handleFlow(q, r, mode), req, res);
+  if (mode === 'flow-history' || mode === 'flow-est') return handleFlow(req, res, mode);
   if (mode === 'detail') return handleDetail(req, res);
 
   if (['toss-upload', 'toss-status', 'minute-fill', 'walk-forward', 'minute-day', 'data-check', 'reconcile'].includes(mode)) {
