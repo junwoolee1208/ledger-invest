@@ -13,6 +13,7 @@ const FEATURE_LABEL = (f) => (AI_FEATURES[f] && AI_FEATURES[f].label) || f || 'A
 import { HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, INDEX_TAPE_KEY, EXAM_DAYS } from './_minute-data.js';
 export const TAPE_SINCE = '2026-12-22'; // 엔진이 코스피200 값을 기록하기 시작한 날
 import { FLOW_STATE_KEY, FLOW_SINCE } from './_flow.js';
+import { MIX_KEY, MIX_SINCE } from './_mix-rule.js';
 import { FILL_STATE_KEY } from './_minute-fill.js';
 import { SIGNALS_KEY, newsModeOf } from './_signals.js';
 import { WATCH_KEY } from './_newswatch.js';
@@ -76,7 +77,7 @@ export function lastClosedDay(now, isTrading) {
 export const STORED_KEYS = [
   ...JOB_KEYS,
   'autotrade:config', HEARTBEAT_KEY, KR_HOLIDAYS_KEY, MIN5_INDEX_KEY, TOSS_META_KEY, TOSS_SYNC_STATUS_KEY, FILL_STATE_KEY,
-  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY, REPORT_INDEX_KEY, FLOW_STATE_KEY
+  SIGNALS_KEY, WATCH_KEY, DROPS_KEY, BEAR_TREND_KEY, SIGNAL_SCORE_KEY, DAILY_KEY, GATE_KEY, MATCH_KEY, AI_CONFIG_KEY, AI_LAST_OK_KEY, AI_LAST_ERROR_KEY, AVG_POS_KEY, EVENING_KEY, EVOLVE_KEY, NEW_HIGH_KEY, INDEX_TAPE_KEY, BROKER_CONFIG_KEY, BROKER_STATE_KEY, US_INDEX_STATE_KEY, US_STRONG_STATE_KEY, REPORT_INDEX_KEY, FLOW_STATE_KEY, MIX_KEY
 ];
 export function checkStored(got, aiUsage, env, now) {
   const items = [];
@@ -210,6 +211,12 @@ export function checkStored(got, aiUsage, env, now) {
   const minIso = lastMin ? `${lastMin.slice(0, 4)}-${lastMin.slice(4, 6)}-${lastMin.slice(6, 8)}` : null;
   const minLate = behind(minIso);
   add('minutes', '자료', '분봉 저장', !minIso || minLate >= 5 ? 'bad' : minLate >= 2 ? 'warn' : 'ok', minIso ? `${md(minIso)}까지 있어요` + (minLate >= 2 ? `(${minLate}거래일 밀림)` : '') : '받은 자료가 없어요', false);
+  // 나눠 담기: 그달 첫 거래일에 비율을 맞추고, 거래일마다 저녁에 하루 값을 적어요
+  const mix = got[MIX_KEY], MX = ['mix', '자동매매', '나눠 담기'], mixLast = mix && mix.curve.length ? mix.curve[mix.curve.length - 1][0] : null;
+  if (!mix && last < MIX_SINCE) add(...MX, 'idle', `${md(MIX_SINCE)} 낮에 처음 사요`);
+  else if (!mix || mix.month < last.slice(0, 7)) add(...MX, 'warn', '이번 달 비율을 맞추지 못했어요. 다음 거래일 낮에 다시 해요');
+  else if (behind(mixLast)) add(...MX, 'warn', `${md(mixLast)} 뒤로 하루 값을 적지 못했어요`);
+  else add(...MX, 'ok', `${+mix.month.slice(5)}월 비율을 맞췄어요`);
   // 외국인·기관 장중 기록(기록만): 지난 날 것은 다시 못 받아서, 하루만 빠져도 알려요
   const flow = got[FLOW_STATE_KEY], F = ['flow', '자료', '외국인·기관 장중 기록'];
   if (!flow && last < FLOW_SINCE) add(...F, 'idle', `${md(FLOW_SINCE)} 저녁에 처음 모아요`);
@@ -413,6 +420,7 @@ export const USE_LIST = [
   { id: 'portfolio', name: '포트폴리오', views: ['portfolio'] },
   { id: 'calc', name: '계산기', views: ['calc'] },
   { id: 'strategyinfo', name: '전략 정보', views: ['strategyinfo'] },
+  { id: 'mix', name: '나눠 담기', views: ['mix'] },
   { id: 'chat', name: 'AI 상담', ai: ['chat'] },
   { id: 'deep-eval', name: '주간 AI 심층 평가서', ai: ['deep-eval'] }
 ];

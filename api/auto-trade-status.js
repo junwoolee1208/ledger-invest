@@ -48,6 +48,7 @@ import { BEAR_TREND_KEY, bearTrendOf } from './_bear.js';
 import { BROKER_CONFIG_KEY, BROKER_MONEY_KEY, BROKER_STATE_KEY, MONEY_FRESH_MS, brokerBusy, brokerConfig, brokerEmpty, brokerMoney, brokerState, brokerView, isHalted, paperClient, paperReady, runBroker } from './_broker.js';
 import { WATCH_KEY, WATCH_SYMBOLS_KEY, TELEGRAM_KEY, cleanSymbols, watchDue, viewItems, runNewsWatch, linkTelegram, unlinkTelegram, sendTelegramText } from './_newswatch.js';
 import { NEW_HIGH_KEY } from './_newhigh.js';
+import { handleMix, handleMixRun } from './_mix.js'; // 나눠 담기(별도 1천만원 가상계좌)
 import { runJob, retryJobs } from './_jobs.js'; // 예약 작업: 걸린 시간 기록·끊긴 작업 다시 돌리기
 import { EVOLVE_KEY, missedPlans } from './_nightplan.js'; // 오늘 살 종목 목록이 없는 전략 찾기
 import { HEALTH_KEY, tradingDayFn, lastClosedDay, refreshMatchItem, runHealthCheck, loadHealth, healthTodos, recordUsage, markUsageSince, markReviewed } from './_healthcheck.js'; // 기능 점검표
@@ -2723,6 +2724,8 @@ export default async function handler(req, res) {
   if (action === 'gate') return handleGate(req, res);
   if (action === 'evening-run') return runJob('evening-run', handleEveningRun, req, res);
   if (action === 'evening') return handleEvening(req, res);
+  if (action === 'mix') return handleMix(req, res);
+  if (action === 'mix-run') return runJob('mix-run', handleMixRun, req, res);
   if (action === 'us-run') return runJob('us-run', handleUsRun, req, res);
   if (action === 'jobs-retry') return handleJobsRetry(req, res);
   return handleConfig(req, res);

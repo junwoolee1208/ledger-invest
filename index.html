@@ -88,7 +88,7 @@
   .an-quick{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:16px; font-size:12.5px; color:var(--muted-2); } .an-quick button{ border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:999px; padding:6px 12px; font-family:inherit; font-size:13px; cursor:pointer; } .an-quick button:hover{ color:var(--brand); border-color:var(--brand); }
   @media (max-width:760px){ #pfTable{ min-width:640px; } #wlTable td, #wlTable th{ padding-left:10px; padding-right:8px; } }
   #wlTable .num{ text-align:right; } #wlTable .nw{ white-space:nowrap; }
-  @media (max-width:560px){ .wl-memo{ display:none; } }
+  @media (max-width:560px){ .wl-memo{ display:none; } #view-mix th, #view-mix td{ padding-left:4px; padding-right:4px; font-size:12.5px; } #view-mix td.mono{ white-space:nowrap; } }
 
   /* ---- 홈 "지금 할 일" ---- */
   /* ---- 칸 맞추기(입력칸 이름은 한 줄, 긴 괄호 설명은 입력칸 아래로, 표 머리글은 줄바꿈 없이) ---- */
@@ -732,6 +732,7 @@
     <button data-view="dashboard" data-group="home" class="active">오늘</button>
     <button data-view="report" data-group="home">보고서</button>
     <button data-view="autotrade" data-group="auto">현황</button>
+    <button data-view="mix" data-group="auto">나눠 담기</button>
     <button data-view="trades" data-group="auto">매매 기록</button>
     <button data-view="calendar" data-group="auto">캘린더</button>
     <button data-view="strategyinfo" data-group="strategy">전략 정보</button>
@@ -943,6 +944,33 @@
 
   <!-- SETTINGS -->
   <!-- AUTO TRADE -->
+  <!-- 나눠 담기: 따로 쓰는 1천만원 가상계좌(loadMix가 채워요) -->
+  <section class="view" id="view-mix">
+    <div class="section-head">
+      <div><span class="eyebrow">자동매매</span><h2>나눠 담기</h2></div>
+      <span id="mxState" style="font-size:12.5px; color:var(--muted);"></span>
+    </div>
+    <div class="panel pad" style="margin-bottom:20px;">
+      <div class="stat-grid" id="mxStats"><div class="stat"><div class="k">지금 총액</div><div class="v">—</div></div></div>
+      <div id="mxChartBox" style="height:240px; margin-top:16px; display:none;"><canvas id="mxChart"></canvas></div>
+      <details class="more" style="margin-top:10px;"><summary>자세히 보기</summary><div class="more-body">
+        <p>가짜 돈 1,000만원을 따로 써요. 다른 전략의 지갑이나 모의투자와 섞이지 않아요.</p>
+        <p>미국 주식·한국 주식·미국 국채·금은 서로 다르게 움직일 때가 많아요. 네 가지를 함께 담고, 지난 1년 동안 덜 출렁인 것을 더 많이 담아요. 달마다 첫 거래일 낮에 비율을 다시 맞춰요.</p>
+        <p><b>시험 성적(2015~2026년):</b> 1년 평균 +8.3%, 가장 크게 빠졌을 때 -19%. 미국 주식만 가졌으면 1년 평균 +12.5%였지만 더 크게 출렁였어요. 과거 성적이라 앞으로도 같다는 뜻은 아니에요.</p>
+        <p>시험은 미국에 상장된 ETF로 했고, 여기서는 같은 자산을 담은 국내 ETF를 사요. 2022~2026년에 둘을 비교하니 결과가 거의 같았어요.</p>
+        <p>수수료와, 팔 때 번 돈에 붙는 세금(한국 주식 ETF 빼고 15.4%)을 빼고 계산해요. 미국 주식·국채 ETF가 주는 분배금(1년에 1%쯤)은 넣지 않아서 실제보다 조금 적게 나와요.</p>
+      </div></details>
+    </div>
+    <div class="panel pad" style="margin-bottom:20px;">
+      <h3 style="margin:0 0 10px; font-size:15px;">담은 것</h3>
+      <div style="overflow-x:auto;"><table><thead><tr><th>자산</th><th style="text-align:right;">비율</th><th style="text-align:right;">금액</th><th style="text-align:right;">번 돈</th></tr></thead><tbody id="mxBody"></tbody></table></div>
+    </div>
+    <div class="panel pad" id="mxTradeBox" style="display:none;">
+      <h3 style="margin:0 0 10px; font-size:15px;">매매 기록</h3>
+      <div style="overflow-x:auto;"><table><thead><tr><th>날짜</th><th>한 일</th><th style="text-align:right;">수량 × 가격</th><th style="text-align:right;">번 돈</th></tr></thead><tbody id="mxTrades"></tbody></table></div>
+    </div>
+  </section>
+
   <section class="view" id="view-autotrade">
     <div class="with-rail">
     <div class="rail-main">
@@ -2289,6 +2317,7 @@
       loadCalendar();
     }
     if(btn.dataset.view === 'report') loadReport();
+    if(btn.dataset.view === 'mix') loadMix();
     if(btn.dataset.view === 'strategyinfo') loadStrategyInfo();
     if(btn.dataset.view === 'analysis') renderAnQuick();
     // AI 연결 상태는 자동매매 탭(경고 띠)과 설정 탭(사용량 계기판) 둘 다에서 보여줘요.
@@ -5110,6 +5139,38 @@
   function atLoadFx(){
     if(Date.now() - atFx.at < 600000) return Promise.resolve(atFx.rate);
     return fetch('/api/market-data?source=fx&type=usdkrw').then(function(r){ return r.json(); }).then(function(d){ if(d.rate) atFx = { at:Date.now(), rate:d.rate }; return atFx.rate; }).catch(function(){ return atFx.rate; });
+  }
+  // 나눠 담기: 따로 쓰는 1천만원 가상계좌
+  var mxChart = null;
+  function loadMix(){
+    var $ = function(id){ return document.getElementById(id); };
+    fetch('/api/auto-trade-status?action=mix').then(function(r){ return r.json(); }).then(function(d){
+      if(d.error) throw new Error(d.error);
+      var won = function(v){ return fmt(v,0)+'원'; }, sg = function(v, f){ return '<span class="'+(v > 0 ? 'up' : v < 0 ? 'down' : '')+'">'+(v > 0 ? '+' : '')+f(v)+'</span>'; };
+      var pct = function(v){ return fmt(v,2)+'%'; }, cell = function(k, v){ return '<div class="stat"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>'; }, kind = {};
+      var day = function(s){ return (+s.slice(5,7))+'월 '+(+s.slice(8,10))+'일'; };
+      d.assets.forEach(function(a){ kind[a.s] = a.kind; });
+      $('mxState').textContent = d.none ? day(d.since)+' 낮에 처음 사요' : day(d.since)+' 시작 · '+(d.month.slice(5) % 12 + 1)+'월 첫 거래일에 다시 맞춰요'+(d.live ? '' : ' · 지금 가격을 못 받아 지난 가격이에요');
+      var pnl = d.none ? 0 : d.value - d.start;
+      $('mxStats').innerHTML = cell('지금 총액', won(d.none ? d.start : d.value)) + (d.none ? '' : cell('번 돈', sg(pnl, won)+' <span class="wl-sub">('+(pnl > 0 ? '+' : '')+pct(pnl / d.start * 100)+')</span>') + cell('한국 주식만 샀다면', sg(d.bench, pct))) + cell('남은 돈', won(d.none ? d.start : d.cash));
+      $('mxBody').innerHTML = d.assets.map(function(a){
+        return '<tr><td><b>'+escapeHtml(a.kind)+'</b><div style="font-size:12px; color:var(--muted);">'+escapeHtml(a.name)+'</div></td>'
+          + '<td class="mono" style="text-align:right;">'+(d.none ? (a.target === null ? '—' : fmt(a.target,0)+'%') : fmt(a.now,0)+'%<div style="font-size:12px; color:var(--muted);">목표 '+fmt(a.target,0)+'%</div>')+'</td>'
+          + '<td class="mono" style="text-align:right;">'+(d.none ? '—' : won(a.value)+'<div style="font-size:12px; color:var(--muted);">'+a.qty+'주</div>')+'</td>'
+          + '<td class="mono" style="text-align:right;">'+(d.none ? '—' : sg(a.pnl, won)+'<div style="font-size:12px;">'+sg(a.pct, pct)+'</div>')+'</td></tr>';
+      }).join('');
+      var trades = d.trades || [], curve = d.curve || [];
+      $('mxTradeBox').style.display = trades.length ? '' : 'none';
+      $('mxTrades').innerHTML = trades.map(function(t){ return '<tr><td style="white-space:nowrap;">'+day(t.date)+'</td><td style="white-space:nowrap;">'+escapeHtml(kind[t.s])+' '+(t.side === 'BUY' ? '삼' : '팖')+'</td><td class="mono" style="text-align:right; white-space:nowrap;">'+t.qty+'주 × '+won(t.price)+'</td><td class="mono" style="text-align:right;">'+(t.side === 'SELL' ? sg(t.pnl, won) : '')+'</td></tr>'; }).join('');
+      if(mxChart){ mxChart.destroy(); mxChart = null; }
+      $('mxChartBox').style.display = curve.length > 1 ? '' : 'none'; // 하루치로는 선이 안 그려져요
+      if(curve.length > 1){
+        var line = function(label, i, color, dash){ return { label:label, data:curve.map(function(c){ return c[i]; }), borderColor:color, borderDash:dash, borderWidth:2, pointRadius:0, pointHitRadius:12, tension:0 }; };
+        mxChart = new Chart($('mxChart').getContext('2d'), { type:'line', data:{ labels:curve.map(function(c){ return c[0].slice(5).replace('-', '/'); }), datasets:[line('나눠 담기', 1, '#1D9E75', []), line('한국 주식만', 2, '#9AA3AF', [5,4])] },
+          options:{ responsive:true, maintainAspectRatio:false, interaction:{ mode:'index', intersect:false }, plugins:{ legend:{ position:'bottom', labels:{ boxWidth:10, font:{ size:11 } } }, tooltip:{ callbacks:{ label:function(c){ return c.dataset.label+' '+won(c.parsed.y); } } } },
+            scales:{ x:{ grid:{ display:false }, ticks:{ maxTicksLimit:8 } }, y:{ ticks:{ callback:function(v){ return fmt(v / 10000, 0)+'만'; } } } } } });
+      }
+    }).catch(function(e){ $('mxState').textContent = errMsg(e); });
   }
   // 국내 지갑과 미국 지갑. 돈은 섞지 않고, 합계만 지금 환율로 어림해서 보여줘요.
   function renderWallets(kr, us){
